@@ -11,6 +11,7 @@ inc = include_directories(
   'src',
   '../../core/include',
   '../../hal/include',
+  '../../hal/userspace',
   '../../transport/udp',
 )
 
@@ -19,6 +20,17 @@ core_src = files(
   '../../core/util/hash.c',
   '../../core/util/addr.c',
   '../../transport/udp/gmtp_udp.c',
+  '../../core/core.c',
+  '../../core/fsm/fsm.c',
+  '../../core/relay/relay.c',
+  '../../core/cc/mcc/mcc_equation.c',
+  '../../core/cc/mcc/mcc.c',
+  '../../core/cc/ucc/ucc.c',
+  '../../core/cc/cc.c',
+  '../../core/cc/cc_math.c',
+  '../../core/cc/cc_wire.c',
+  '../../core/cc/ccid0/ccid0.c',
+  '../../hal/userspace/gmtp_hal_libc.c',
   'src/libgmtp.c',
   'src/loop.c',
 )

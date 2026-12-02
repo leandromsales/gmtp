@@ -10,7 +10,7 @@
  * embedded stacks) implements it once, under os/<os>/ (or, for the shared
  * user-space backends, under lib/libgmtp/backends/).
  *
- * Status: HAL contract 0.2 (draft until the ADR is merged). See section 2
+ * Status: HAL contract 0.3 (draft until the ADR is merged). See section 2
  * for the compatibility rule while the major version is 0.
  *
  * Rules that apply to every declaration below:
@@ -66,6 +66,23 @@
 #define gmtp_hal_memmove(d, s, n) memmove((d), (s), (n))
 #define gmtp_hal_memset(d, c, n)  memset((d), (c), (n))
 #define gmtp_hal_memcmp(a, b, n)  memcmp((a), (b), (n))
+/*
+ * linux/types.h does not provide the C11 stdint limit macros (and
+ * i386 kernel builds in particular do not pull them in from elsewhere).
+ * Mirror tests/ci/env_stub.h so core/ can use UINT64_MAX / INT64_* portably.
+ */
+#ifndef UINT32_MAX
+#define UINT32_MAX (~(uint32_t)0)
+#endif
+#ifndef UINT64_MAX
+#define UINT64_MAX (~(uint64_t)0)
+#endif
+#ifndef INT64_MAX
+#define INT64_MAX  ((int64_t)(UINT64_MAX >> 1))
+#endif
+#ifndef INT64_MIN
+#define INT64_MIN  (-INT64_MAX - 1)
+#endif
 #else
 #include <stdbool.h>
 #include <stddef.h>
@@ -99,6 +116,15 @@
 #define GMTP_HAL_STATIC_ASSERT(expr, msg) _Static_assert(expr, msg)
 #endif
 
+/* Freestanding offsetof (no <stddef.h>). */
+#ifndef GMTP_HAL_OFFSETOF
+# if defined(_MSC_VER) && !defined(__clang__)
+#  define GMTP_HAL_OFFSETOF(type, member) ((size_t)&(((type *)0)->member))
+# else
+#  define GMTP_HAL_OFFSETOF(type, member) __builtin_offsetof(type, member)
+# endif
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -107,7 +133,7 @@ extern "C" {
 /* 2. Versioning                                                       */
 /* ------------------------------------------------------------------ */
 #define GMTP_HAL_VERSION_MAJOR 0
-#define GMTP_HAL_VERSION_MINOR 2
+#define GMTP_HAL_VERSION_MINOR 3
 #define GMTP_HAL_VERSION \
 	((uint32_t)((GMTP_HAL_VERSION_MAJOR << 16) | GMTP_HAL_VERSION_MINOR))
 
@@ -575,6 +601,7 @@ enum gmtp_hal_tp_kind {
 #define GMTP_HAL_TP_CAP_CSUM_OFFLOAD (1u << 4) /* TX csum by NIC/stack */
 #define GMTP_HAL_TP_CAP_L2_REUSE     (1u << 5) /* honours tx_meta.ref_pkt */
 #define GMTP_HAL_TP_CAP_HOOK_REWRITE (1u << 6) /* honours PASS_REWRITTEN */
+#define GMTP_HAL_TP_CAP_ECN          (1u << 7) /* read and set IP ECN bits */
 
 /* Receive metadata, filled by the adapter for every input packet. */
 #define GMTP_HAL_RX_F_CSUM_OK   (1u << 0) /* lower layer verified checksum */
@@ -588,7 +615,8 @@ struct gmtp_hal_rx_meta {
 	uint16_t encap_dport;
 	uint8_t ip_proto;      /* 100, 254 (compat) or 17 (UDP) */
 	uint8_t ttl;           /* IPv4 TTL / IPv6 hop limit, 0 if unknown */
-	uint16_t reserved;
+	uint8_t ecn;           /* 2-bit IP ECN, 0 if unknown (HAL 0.3) */
+	uint8_t reserved;
 	uint32_t ifindex;      /* ingress interface, 0 if unknown */
 	uint32_t flags;        /* GMTP_HAL_RX_F_* */
 	uint64_t rx_time_ns;   /* gmtp_hal_now_ns() at reception */
@@ -611,6 +639,7 @@ enum gmtp_hal_tx_dir {
 /* Link-layer destination := l2_dst[0..l2_len-1] (needs TP_CAP_L2_REUSE);
  * gmtp-inter/output-inter.c:179,367 send a copy to relay->mac_addr. */
 #define GMTP_HAL_TX_F_L2_DST       (1u << 3)
+#define GMTP_HAL_TX_F_ECN          (1u << 4) /* tx_meta.ecn is set */
 
 struct gmtp_hal_tx_meta {
 	struct gmtp_hal_addr src;   /* AF_UNSPEC: chosen by the route */
@@ -619,7 +648,8 @@ struct gmtp_hal_tx_meta {
 	uint16_t encap_dport;
 	uint8_t ttl;                /* 0: port default */
 	uint8_t dir;                /* enum gmtp_hal_tx_dir */
-	uint16_t reserved;
+	uint8_t ecn;                /* IP ECN bits when TX_F_ECN is set */
+	uint8_t reserved;
 	uint32_t ifindex;           /* 0: chosen by the route */
 	uint32_t flags;             /* GMTP_HAL_TX_F_* */
 	uint8_t l2_len;             /* TX_F_L2_DST: 1..GMTP_HAL_LLADDR_MAX */

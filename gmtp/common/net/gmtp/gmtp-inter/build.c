@@ -196,8 +196,11 @@ struct gmtp_hdr *gmtp_inter_make_register_reply_hdr(struct sk_buff *skb,
 	struct gmtp_hdr_register_reply *gh_reply;
 	__u8 *transport_header;
 
+	int relay_len = sizeof(struct gmtp_hdr_relay);
 	int gmtp_hdr_len = sizeof(struct gmtp_hdr)
-			+ sizeof(struct gmtp_hdr_register_reply);
+			+ sizeof(struct gmtp_hdr_register_reply)
+			+ relay_len;
+	struct gmtp_hdr_relay *relay;
 
 	gmtp_pr_func();
 
@@ -220,6 +223,17 @@ struct gmtp_hdr *gmtp_inter_make_register_reply_hdr(struct sk_buff *skb,
 	gh_reply = (struct gmtp_hdr_register_reply*)(transport_header
 				+ sizeof(struct gmtp_hdr));
 	gh_reply->ucc_type = entry->ucc_type;
+	/* CCID-capable builder must append its own relay-list entry
+	 * (#138 / Section 8.5) so the expected selector id is this relay. */
+	gh_reply->nrelays = 1;
+	relay = (struct gmtp_hdr_relay *)(transport_header
+			+ sizeof(struct gmtp_hdr)
+			+ sizeof(struct gmtp_hdr_register_reply));
+	if (gmtp_info)
+		memcpy(relay->relay_id, gmtp_info->relay_id,
+		       sizeof(gmtp_info->relay_id));
+	if (skb->dev)
+		relay->relay_ip = gmtp_dev_ip(skb->dev);
 
 	return gh_cpy;
 }

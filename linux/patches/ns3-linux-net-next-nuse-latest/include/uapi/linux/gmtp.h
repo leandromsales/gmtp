@@ -264,6 +264,19 @@ struct gmtp_hdr_delegate {
 };
 
 /**
+ * struct gmtp_hdr_cc - congestion-control negotiation (GMTP_PKT_CC = 21)
+ * @version: 1
+ * @reserved: 0
+ * @elem_len: octets of elements that follow, including PAD (big-endian)
+ */
+struct gmtp_hdr_cc {
+	__u8   version;
+	__u8   reserved;
+	__be16 elem_len;
+};
+
+
+/**
  * see www.gmtp-protocol.org
  */
 enum gmtp_pkt_type {
@@ -289,6 +302,7 @@ enum gmtp_pkt_type {
 	GMTP_PKT_FEEDBACK,
 	GMTP_PKT_DELEGATE,
 	GMTP_PKT_DELEGATE_REPLY,
+	GMTP_PKT_CC,
 
 	GMTP_PKT_INVALID,
 	GMTP_PKT_MAX_STATES
@@ -353,6 +367,9 @@ static inline unsigned int gmtp_packet_hdr_variable_len(const __u8 type)
 	case GMTP_PKT_RESET:
 		len = sizeof(struct gmtp_hdr_reset);
 		break;
+	case GMTP_PKT_CC:
+		len = sizeof(struct gmtp_hdr_cc);
+		break;
 	}
 	
 	return len;
@@ -379,8 +396,93 @@ enum gmtp_sockopt_codes {
 	GMTP_SOCKOPT_RELAY_ENABLED,
 	GMTP_SOCKOPT_NDP_RCV,
 	GMTP_SOCKOPT_NDP_SENT,
-	GMTP_SOCKOPT_UCC_TYPE
+	GMTP_SOCKOPT_UCC_TYPE,
+	GMTP_SOCKOPT_CCID = 14,
+	GMTP_SOCKOPT_CCID_PREF_LIST = 15,
+	GMTP_SOCKOPT_CC_PARAMS = 16,
+	GMTP_SOCKOPT_CC_INFO = 17
 };
+
+
+
+#define GMTP_CC_P_FB_INTERVAL   (1u << 0)
+#define GMTP_CC_P_MIN_INTERVAL  (1u << 1)
+#define GMTP_CC_P_S_NOMINAL     (1u << 2)
+#define GMTP_CC_P_HEADER_H      (1u << 3)
+#define GMTP_CC_P_T_MBI         (1u << 4)
+#define GMTP_CC_P_CUBIC_C       (1u << 5)
+#define GMTP_CC_P_CUBIC_BETA    (1u << 6)
+#define GMTP_CC_P_BBR_STARTUP   (1u << 7)
+#define GMTP_CC_P_BBR_LOSS      (1u << 8)
+#define GMTP_CC_P_BBR_BETA      (1u << 9)
+#define GMTP_CC_P_BBR_HEADROOM  (1u << 10)
+#define GMTP_CC_P_NADA_XREF     (1u << 11)
+#define GMTP_CC_P_NADA_QTH      (1u << 12)
+#define GMTP_CC_P_RATE_MIN      (1u << 13)
+#define GMTP_CC_P_RATE_MAX      (1u << 14)
+#define GMTP_CC_P_ECN           (1u << 15)
+#define GMTP_CC_P_UCC_MODE      (1u << 16)
+#define GMTP_CC_P_PROBE_RTT     (1u << 17)
+#define GMTP_CC_P_FLAGS         (1u << 18)
+#define GMTP_CC_P_ALL           ((1u << 19) - 1)
+#define GMTP_CC_F_FAST_CONV     (1u << 0)
+#define GMTP_CC_F_HYSTART       (1u << 1)
+#define GMTP_CC_PREF_STRICT     (1u << 31)
+
+struct gmtp_cc_params_user {
+	__u32 struct_size;
+	__u32 flags;
+	__u32 mask;
+	__u32 fb_interval_ms;
+	__u32 min_interval_us;
+	__u32 s_nominal;
+	__u32 header_h;
+	__u32 t_mbi_s;
+	__u32 cubic_c_q10;
+	__u32 cubic_beta_q16;
+	__u32 bbr_startup_gain_q16;
+	__u32 bbr_loss_thresh_ppm;
+	__u32 bbr_beta_q16;
+	__u32 bbr_headroom_q16;
+	__u32 nada_xref_us;
+	__u32 nada_qth_us;
+	__aligned_u64 rate_min;
+	__aligned_u64 rate_max;
+	__u8  ecn;
+	__u8  ucc_mode;
+	__u8  probe_rtt;
+	__u8  reserved[5];
+};
+
+struct gmtp_cc_info {
+	__u32 struct_size;
+	__u8  ccid;
+	__u8  ecn;
+	__u8  state;
+	__u8  flags;
+	__aligned_u64 allowed_rate;
+	__aligned_u64 pacing_rate;
+	__aligned_u64 recv_rate;
+	__u32 srtt_us;
+	__u32 min_rtt_us;
+	__u32 qdelay_us;
+	__u32 loss_ppm;
+	__u32 ce_ppm;
+	__u32 n_feedback;
+	__u32 n_nofeedback;
+	__u32 n_cong_events;
+	__u32 n_floor_excluded;
+	__u8  limiting_reporter;
+	__u8  reserved[3];
+};
+
+#ifdef __linux__
+_Static_assert(sizeof(struct gmtp_cc_params_user) == 88, "gmtp_cc_params_user");
+_Static_assert(sizeof(struct gmtp_cc_info) == 72, "gmtp_cc_info");
+_Static_assert(__builtin_offsetof(struct gmtp_cc_params_user, rate_min) == 64, "rate_min");
+_Static_assert(__builtin_offsetof(struct gmtp_cc_params_user, ecn) == 80, "ecn");
+_Static_assert(__builtin_offsetof(struct gmtp_cc_info, allowed_rate) == 8, "allowed_rate");
+#endif
 
 
 #endif /* UAPI_LINUX_GMTP_H */

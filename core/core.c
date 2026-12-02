@@ -32,6 +32,7 @@ int gmtp_core_create(const struct gmtp_core_cfg *cfg, struct gmtp_core **out)
 		return GMTP_ENOMEM;
 	c->hal_version = gmtp_hal_version();
 	c->cfg = local;
+	gmtp_cc_registry_init(c);
 	rc = gmtp_relay_store_init(&c->relays, local.max_flows, local.max_clients);
 	if (rc != GMTP_OK) {
 		gmtp_hal_free(c);

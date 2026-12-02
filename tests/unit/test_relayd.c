@@ -348,6 +348,9 @@ GMTP_TEST(test_format)
 	GMTP_CHECK(strstr(buf, "gmtp_join_latency_ms 4") != 0);
 	GMTP_CHECK(strstr(buf, "gmtp_packet_loss_total 0") != 0);
 	GMTP_CHECK(strstr(buf, "gmtp_continuity_ratio") != 0);
+	GMTP_CHECK(strstr(buf, "gmtp_cc_floor_excluded_total") != 0);
+	GMTP_CHECK(strstr(buf, "gmtp_cc_l4s_classic_detected") != 0);
+	GMTP_CHECK(strstr(buf, "gmtp_cc_events_total") != 0);
 	GMTP_CHECK(strstr(buf, "# EOF") != 0);
 	n = relayd_format_metrics(&m, buf, sizeof(buf), 1);
 	GMTP_CHECK(n > 0);
@@ -371,6 +374,11 @@ GMTP_TEST(test_config)
 	fputs("allow-peer 127.0.0.1\n", f);
 	fputs("allow-flow a0a1a2a3a4a5a6a7a8a9aaabacadaeaf\n", f);
 	fputs("log-level debug\n", f);
+	fputs("cc.up.prefer 0 1\n", f);
+	fputs("cc.down.prefer 0\n", f);
+	fputs("cc.allowed 0 1 2 3 4\n", f);
+	fputs("cc.ecn off\n", f);
+	fputs("cc.params rate_min=10000\n", f);
 	fclose(f);
 	GMTP_CHECK_EQ_U(relayd_config_load(&c, path), GMTP_OK);
 	GMTP_CHECK_EQ_U(c.listen_port, 61231);
@@ -381,6 +389,11 @@ GMTP_TEST(test_config)
 	GMTP_CHECK_EQ_U(c.n_allow_flow, 1);
 	GMTP_CHECK_EQ_U(c.allow_flow[0][0], 0xa0);
 	GMTP_CHECK_EQ_U(c.log_level, RELAYD_LOG_DEBUG);
+	GMTP_CHECK_EQ_U(c.n_cc_up_prefer, 2);
+	GMTP_CHECK_EQ_U(c.cc_up_prefer[0], 0);
+	GMTP_CHECK_EQ_U(c.cc_up_prefer[1], 1);
+	GMTP_CHECK_EQ_U(c.n_cc_allowed, 5);
+	GMTP_CHECK_EQ_U(c.cc_ecn, 0);
 	remove(path);
 }
 

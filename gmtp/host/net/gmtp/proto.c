@@ -73,6 +73,7 @@ const char *gmtp_packet_name(const __u8 type)
         [GMTP_PKT_FEEDBACK]    = "REPORTER_FEEDBACK",
         [GMTP_PKT_DELEGATE]    = "DELEGATE",
         [GMTP_PKT_DELEGATE_REPLY]    = "DELEGATE_REPLY",
+        [GMTP_PKT_CC]          = "CC",
     };
 
     if (type >= GMTP_NR_PKT_TYPES)
@@ -607,6 +608,13 @@ int gmtp_init_sock(struct sock *sk)
     gp->tx_ucc_rate     = UINT_MAX; /* Unlimited */
     gp->tx_byte_budget  = INT_MIN;
     gp->tx_adj_budget   = 0;
+
+    gp->ccid = 0;
+    gp->n_ccid_pref = 1;
+    gp->ccid_pref[0] = 0;
+    gp->cc_strict = 0;
+    memset(&gp->cc_params, 0, sizeof(gp->cc_params));
+    gp->cc_params.struct_size = sizeof(gp->cc_params);
 
     return ret;
 }
@@ -1436,6 +1444,10 @@ static int __init gmtp_init(void)
     	goto out;
 
     rc = gmtp_create_sk_hashtable();
+    if (rc)
+        goto out;
+
+    rc = gmtp_sysctl_register();
 
 out:
     return rc;
@@ -1454,6 +1466,7 @@ static void __exit gmtp_exit(void)
     inet_ehash_locks_free(&gmtp_inet_hashinfo);
     kmem_cache_destroy(gmtp_inet_hashinfo.bind_bucket_cachep);
 
+    gmtp_sysctl_unregister();
     if(gmtp_info != NULL)
     	kfree_gmtp_info(gmtp_info);
 

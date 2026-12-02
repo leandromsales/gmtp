@@ -257,7 +257,15 @@ struct gmtp_sock {
 	enum gmtp_ucc_type		tx_ucc_type;
 
 	struct timer_list		xmit_timer;
+
+	/* CCID framework (#138) */
+	u8				ccid;
+	u8				n_ccid_pref;
+	u8				ccid_pref[8];
+	u8				cc_strict;
+	struct gmtp_cc_params_user	cc_params;
 };
+
 
 struct gmtp_packet_info {
 	struct sock			*sk;

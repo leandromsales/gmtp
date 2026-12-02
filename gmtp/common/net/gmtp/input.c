@@ -626,6 +626,9 @@ static int __gmtp_rcv_established(struct sock *sk, struct sk_buff *skb,
 	case GMTP_PKT_DATA:
 		gmtp_enqueue_skb(sk, skb);
 		return 0;
+	case GMTP_PKT_CC:
+		/* Negotiation packet: consumed at the connected peer, never queued. */
+		goto discard;
 	case GMTP_PKT_ACK:
 	case GMTP_PKT_FEEDBACK:
 		if(gp->role == GMTP_ROLE_SERVER) {

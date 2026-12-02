@@ -60,7 +60,7 @@ static const char *type_name[GMTP_NR_PKT_TYPES] = {
 	"ROUTE_NOTIFY", "RELAYQUERY", "RELAYQUERY_REPLY", "DATA", "ACK",
 	"DATAACK", "MEDIADESC", "DATAPULL_REQUEST", "DATAPULL_RESPONSE",
 	"ELECT_REQUEST", "ELECT_RESPONSE", "CLOSE", "RESET", "FEEDBACK",
-	"DELEGATE", "DELEGATE_REPLY",
+	"DELEGATE", "DELEGATE_REPLY", "CC",
 };
 
 /* ---------- shim (spec section 4); all shim fields are network order ---------- */
@@ -392,7 +392,8 @@ static void positives(void)
 	int type, v;
 	char name[64], desc[256];
 
-	for (type = 0; type < GMTP_NR_PKT_TYPES; type++) {
+	/* Types 0..20 only: type 21 (GMTP_PKT_CC) is native-only (P3). */
+	for (type = 0; type <= 20; type++) {
 		for (v = 0; v < 2; v++) {
 			size_t varlen = 0, plen = 0, glen, optlen = 0;
 			char optdesc[160] = "";
@@ -1019,7 +1020,7 @@ static void negatives(void)
 	ulen = mk_inner(udp, GMTP_PKT_REQUEST, 0, NULL, 0, p_ver2, NULL, 0);
 	emit_raw("NEG-P2-version2", C_NEGATIVE, "version 2", "P2", udp, ulen);
 	ulen = mk_inner(udp, GMTP_PKT_REQUEST, 0, NULL, 0, p_type21, NULL, 0);
-	emit_raw("NEG-P3-type21", C_NEGATIVE, "type 21 (GMTP_PKT_INVALID)", "P3", udp, ulen);
+	emit_raw("NEG-P3-type21", C_NEGATIVE, "type 21 (GMTP_PKT_CC, not carried over UDP)", "P3", udp, ulen);
 	ulen = mk_inner(udp, GMTP_PKT_REQUEST, 0, NULL, 0, p_type31, NULL, 0);
 	emit_raw("NEG-P3-type31", C_NEGATIVE, "type 31 (largest 5-bit value)", "P3", udp, ulen);
 	ulen = mk_inner(udp, GMTP_PKT_REQUEST, 0, NULL, 0, p_oct0b7, NULL, 0);

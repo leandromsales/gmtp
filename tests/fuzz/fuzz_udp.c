@@ -29,7 +29,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 	FUZZ_ASSERT(csum == u.shim.checksum || csum == 0xffff);
 	if (u.has_inner) {
 		FUZZ_ASSERT(u.inner.hdr.hdrlen <= u.shim.inner_len);
-		FUZZ_ASSERT(u.inner.hdr.type < GMTP_WIRE_INVALID);
+		FUZZ_ASSERT(u.inner.hdr.type <= GMTP_UDP_MAX_TYPE);
 	}
 	return 0;
 }

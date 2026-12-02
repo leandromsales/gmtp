@@ -408,7 +408,7 @@
      "udp_payload_hex": "0e471402010064cd010024004000c03007d000000100000048e80100"},
     {"name": "NEG-P2-version2", "class": "negative", "description": "version 2", "expect": "discard", "rule": "P2",
      "udp_payload_hex": "0e4714020100598b020024004000c03007d000000100000048e8010010171e252c333a41484f565d646b7279"},
-    {"name": "NEG-P3-type21", "class": "negative", "description": "type 21 (GMTP_PKT_INVALID)", "expect": "discard", "rule": "P3",
+    {"name": "NEG-P3-type21", "class": "negative", "description": "type 21 (GMTP_PKT_CC, not carried over UDP)", "expect": "discard", "rule": "P3",
      "udp_payload_hex": "0e4714020100068b550024004000c03007d000000100000048e8010010171e252c333a41484f565d646b7279"},
     {"name": "NEG-P3-type31", "class": "negative", "description": "type 31 (largest 5-bit value)", "expect": "discard", "rule": "P3",
      "udp_payload_hex": "0e4714020100de8a7d0024004000c03007d000000100000048e8010010171e252c333a41484f565d646b7279"},

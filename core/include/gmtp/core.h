@@ -28,10 +28,18 @@ struct gmtp_core_cfg {
 	uint32_t max_clients;
 };
 
+struct gmtp_cc_registry {
+	const struct gmtp_cc_ops *extra[GMTP_CC_MAX_EXTRA];
+	uint32_t extra_use[GMTP_CC_MAX_EXTRA];
+	uint32_t allowed[8];
+	uint8_t cc_default;
+};
+
 struct gmtp_core {
 	uint32_t hal_version;
 	struct gmtp_core_cfg cfg;
 	struct gmtp_relay_store relays;
+	struct gmtp_cc_registry cc;
 };
 
 struct gmtp_core_sizes {

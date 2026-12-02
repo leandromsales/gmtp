@@ -57,6 +57,7 @@ unsigned int gmtp_wire_varlen(unsigned int type)
 	case GMTP_WIRE_DELEGATE:
 	case GMTP_WIRE_DELEGATE_REPLY:  return 24;
 	case GMTP_WIRE_RESET:           return 4;
+	case GMTP_WIRE_CC:              return GMTP_WIRE_CC_VAR_LEN;
 	default:                        return 0;
 	}
 }
@@ -77,6 +78,11 @@ unsigned int gmtp_wire_needed_hdrlen(const struct gmtp_wire_pkt *p)
 
 	if (has_relay_list(p->hdr.type))
 		n += (unsigned int)p->v.route.nrelays * GMTP_WIRE_RELAY_LEN;
+	if (p->hdr.type == GMTP_WIRE_CC)
+		n += (unsigned int)p->v.cc.elem_len;
+	if ((p->hdr.type == GMTP_WIRE_ACK || p->hdr.type == GMTP_WIRE_FEEDBACK) &&
+	    p->ext_len)
+		n += (unsigned int)p->ext_len;
 	return n;
 }
 
@@ -146,6 +152,14 @@ enum gmtp_wire_err gmtp_wire_parse(const uint8_t *buf, size_t len,
 		break;
 	case GMTP_WIRE_ACK:
 		out->v.ack.orig_tstamp = ld32le(v);
+		if (h->hdrlen > min_len) {
+			size_t el = h->hdrlen - min_len;
+
+			if (el > sizeof(out->ext))
+				el = sizeof(out->ext);
+			gmtp_hal_memcpy(out->ext, v + 4, el);
+			out->ext_len = el;
+		}
 		break;
 	case GMTP_WIRE_DATAACK:
 		out->v.dataack.tstamp = ld32le(v);
@@ -154,6 +168,30 @@ enum gmtp_wire_err gmtp_wire_parse(const uint8_t *buf, size_t len,
 	case GMTP_WIRE_FEEDBACK:
 		out->v.feedback.orig_tstamp = ld32le(v);
 		out->v.feedback.nclients = v[4];
+		if (h->hdrlen > min_len) {
+			size_t el = h->hdrlen - min_len;
+
+			if (el > sizeof(out->ext))
+				el = sizeof(out->ext);
+			gmtp_hal_memcpy(out->ext, v + 8, el);
+			out->ext_len = el;
+		}
+		break;
+	case GMTP_WIRE_CC:
+		out->v.cc.version = v[0];
+		out->v.cc.reserved = v[1];
+		out->v.cc.elem_len = (uint16_t)((v[2] << 8) | v[3]);
+		if (h->hdrlen < min_len + out->v.cc.elem_len)
+			return GMTP_WIRE_EHDRLEN;
+		{
+			size_t el = out->v.cc.elem_len;
+
+			if (el > sizeof(out->ext))
+				el = sizeof(out->ext);
+			if (el)
+				gmtp_hal_memcpy(out->ext, v + 4, el);
+			out->ext_len = el;
+		}
 		break;
 	case GMTP_WIRE_RESET:
 		out->v.reset.code = v[0];
@@ -283,8 +321,21 @@ size_t gmtp_wire_build(const struct gmtp_wire_pkt *p, uint8_t *buf, size_t cap)
 		build_relay(v, &p->v.delegate.relay);
 		st16be(v + 20, p->v.delegate.port);
 		break;
+	case GMTP_WIRE_CC:
+		v[0] = p->v.cc.version ? p->v.cc.version : 1;
+		v[1] = p->v.cc.reserved;
+		st16be(v + 2, p->v.cc.elem_len);
+		if (p->ext_len)
+			gmtp_hal_memcpy(v + 4, p->ext, p->ext_len);
+		break;
 	default:
 		break;
+	}
+	if ((h->type == GMTP_WIRE_ACK || h->type == GMTP_WIRE_FEEDBACK) &&
+	    p->ext_len) {
+		unsigned int off = gmtp_wire_varlen(h->type);
+
+		gmtp_hal_memcpy(v + off, p->ext, p->ext_len);
 	}
 	return h->hdrlen;
 }
@@ -294,7 +345,7 @@ static const char *const gmtp_wire_type_names[] = {
 	"ROUTE_NOTIFY", "RELAYQUERY", "RELAYQUERY_REPLY", "DATA", "ACK",
 	"DATAACK", "MEDIADESC", "DATAPULL_REQUEST", "DATAPULL_RESPONSE",
 	"ELECT_REQUEST", "ELECT_RESPONSE", "CLOSE", "RESET", "FEEDBACK",
-	"DELEGATE", "DELEGATE_REPLY"
+	"DELEGATE", "DELEGATE_REPLY", "CC"
 };
 
 const char *gmtp_wire_type_name(unsigned int type)

@@ -203,6 +203,10 @@ static unsigned int hook_func_pre_routing(void *priv,
         case GMTP_PKT_ACK:
             ret = gmtp_inter_ack_rcv(skb, entry);
             break;
+        case GMTP_PKT_CC:
+            /* Per-hop: intercept like ACKs and do not forward across legs. */
+            ret = NF_DROP;
+            break;
         case GMTP_PKT_FEEDBACK:
             ret = gmtp_inter_feedback_rcv(skb, entry);
             break;
