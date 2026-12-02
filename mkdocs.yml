@@ -41,6 +41,7 @@ exclude_docs: |
   related-work-ccn/
   setup-instructions/
   requirements.txt
+  constraints.txt
 
 nav:
   - Home: index.md
@@ -49,3 +50,5 @@ nav:
       - Platform document template: platforms/TEMPLATE.md
       - Adding a platform: platforms/CONTRIBUTING.md
       - Browser GMTP: web-browser-gmtp.md
+  - Decisions:
+      - Multi-OS licensing analysis: decisions/licensing.md
