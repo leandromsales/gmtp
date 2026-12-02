@@ -433,7 +433,7 @@ their own code for the App Store ([S3]).
   registered by a verified developer, and the global rollout begins in January
   2027 ([S52], which names Google Play, Galaxy Store, Honor, Oppo, Xiaomi,
   Transsion and Vivo). Unregistered apps can still be installed with the Android
-  Debug Bridge, or with an "advanced flow": enable developer options, confirm
+  Debug Bridge ([S56]), or with an "advanced flow": enable developer options, confirm
   the choice, restart and reauthenticate, wait 24 hours, then choose to keep
   the setting for seven days or indefinitely ([S57], [S58]). Whether that friction satisfies the
   "in no case prevented or interfered with" test for an AGPL/GPLv3 app on a
