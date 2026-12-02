@@ -1,0 +1,6 @@
+# GMTP CLOSE captured from the Linux kernel GMTP
+# source: runD/segB-router.pcap frame 1598
+# ip_proto: 254 gmtp_len_on_wire: 36 kept: 36
+# expect: version=1 type=16 hdrlen=36 server_rtt=153 pull=0 relay=1 sport=5001 dport=57944 seq=952826070 transm_r=4294967295 flowname=31323334353637383132333435363738
+ip: 450000380000000040fe62a80a0a01020a0a020b
+gmtp: 4100240099201389e2580000d6f8ca38ffffffff31323334353637383132333435363738

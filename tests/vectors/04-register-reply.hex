@@ -1,0 +1,6 @@
+# GMTP REGISTER_REPLY captured from the Linux kernel GMTP
+# source: runD/segA-server.pcap frame 35
+# ip_proto: 254 gmtp_len_on_wire: 38 kept: 38
+# expect: version=0 type=4 hdrlen=38 server_rtt=64 pull=0 relay=0 sport=5001 dport=57944 seq=952825085 transm_r=4294967295 flowname=31323334353637383132333435363738 ucc_type=0 nrelays=0
+ip: 4500003a0000400040fe23b00a0a01020a0a0101
+gmtp: 1000260040001389e2580000fdf4ca38ffffffff313233343536373831323334353637380000

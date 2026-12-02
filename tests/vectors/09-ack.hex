@@ -1,0 +1,6 @@
+# GMTP ACK captured from the Linux kernel GMTP
+# source: runD/segB-router.pcap frame 50
+# ip_proto: 254 gmtp_len_on_wire: 40 kept: 40
+# expect: version=1 type=9 hdrlen=40 server_rtt=64 pull=0 relay=0 sport=57944 dport=5001 seq=952825085 transm_r=0 flowname=31323334353637383132333435363738
+ip: 4500003c0000400040fe22a40a0a020b0a0a0102
+gmtp: 250028004000e25813890000fdf4ca38000000003132333435363738313233343536373800000000

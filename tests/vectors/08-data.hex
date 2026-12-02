@@ -1,0 +1,6 @@
+# GMTP DATA captured from the Linux kernel GMTP
+# source: runD/segB-router.pcap frame 53
+# ip_proto: 254 gmtp_len_on_wire: 1356 kept: 56
+# expect: version=1 type=8 hdrlen=40 server_rtt=4095 pull=0 relay=1 sport=5001 dport=5001 seq=952825087 transm_r=4294967295 flowname=31323334353637383132333435363738
+ip: 45000560000040003ffe3ad40a0a0102efc00000
+gmtp: 21002800ff2f138913890000fff4ca38ffffffff31323334353637383132333435363738cffdfcff470041169b93939386301c0023b9e99f

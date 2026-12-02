@@ -1,0 +1,6 @@
+# GMTP DATA captured from the Linux kernel GMTP, IP protocol 100 (#59)
+# source: p100-relay-c2/segB-router.pcap frame 63
+# ip_proto: 100 gmtp_len_on_wire: 1356 kept: 56
+# expect: version=1 type=8 hdrlen=40 server_rtt=4095 pull=0 relay=1 sport=5001 dport=5001 seq=1232856262 transm_r=4294967295 flowname=31323334353637383132333435363738
+ip: 45000560000040003f643b6e0a0a0102efc00000
+gmtp: 21002800ff2f138913890000c6e47b49ffffffff31323334353637383132333435363738d41cfdff470041169b93939386301c0023b9e99f
