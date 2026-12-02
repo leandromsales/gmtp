@@ -20,7 +20,7 @@ Only the maintainers change a row's status, and only with a link to the merged P
 
 Licence column: the repository today is GPL-2.0-only for kernel code and AGPL-3.0-only for user-space code (see [`LICENSE`](https://github.com/leandromsales/gmtp/blob/main/LICENSE)). The licence of the future shared `core/` and `lib/` is an open decision ([#92](https://github.com/leandromsales/gmtp/issues/92), [#60](https://github.com/leandromsales/gmtp/issues/60)); until it is taken, new shared code defaults to GPL-2.0-only.
 
-Wire identity column: GMTP currently uses IP protocol number 254, which [RFC 3692](https://www.rfc-editor.org/rfc/rfc3692) reserves for experiments (such numbers are "not intended to be used in general deployments or be enabled by default in products"; quoted from the study at `bot-gmtp` `a41f7b5fe33f230e431b115351167799ebb3ac75`, not re-read for this page **[assessment]**); [#59](https://github.com/leandromsales/gmtp/issues/59) tracks the move to IANA number 100, and [#62](https://github.com/leandromsales/gmtp/issues/62) specifies GMTP over UDP.
+Wire identity column: GMTP uses the IANA-assigned IP protocol number 100 by default since [#59](https://github.com/leandromsales/gmtp/issues/59) (see [IANA protocol number 100](../iana-protocol-100.md)); the number 254, which [RFC 3692](https://www.rfc-editor.org/rfc/rfc3692) reserves for experiments, stays available as the `GMTP_IPPROTO_EXPERIMENTAL` compatibility build option; and [#62](https://github.com/leandromsales/gmtp/issues/62) specifies GMTP over UDP.
 
 ### Linux
 

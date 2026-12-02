@@ -1,7 +1,7 @@
 # GStreamer over GMTP: demo
 
 A live H.264 + AAC stream sent with `gmtpserversink` and received with
-`gmtpclientsrc` over real GMTP sockets (`IPPROTO_GMTP` 254, `SOL_GMTP`
+`gmtpclientsrc` over real GMTP sockets (`IPPROTO_GMTP` 100, `SOL_GMTP`
 300), on a Linux kernel built with GMTP, with or without a GMTP relay in
 the path. Everything runs on one Linux machine in QEMU. No cloud resources.
 

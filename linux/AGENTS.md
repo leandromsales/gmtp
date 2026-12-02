@@ -51,7 +51,7 @@ Edit the tracked copies when the protocol changes, then `gmtp/gmtp.sh --apply` i
 
 The paths under `host/linux-net-next-latest/net/gmtp` and `ns3/linux-net-next-nuse-latest/net/gmtp` are those symlinks. The 5.4.21 tree is the source this port was taken from. Do not keep editing it as the current protocol. Files that both kernels build are symlinks to `gmtp/common`. When an edit would break the other kernel, follow the fork steps in `.cursor/rules/about-gmpt-source-code.mdc`: replace that tree's symlink with its own copy and remove the symlink. Do not paste the breaking edit into the other tree.
 
-Registration also touches `include/linux/gmtp.h`, `include/uapi/linux/gmtp.h`, `include/net/netns/gmtp.h`, `include/linux/net.h` (`SOCK_GMTP` 7), `include/linux/socket.h` (`SOL_GMTP` 300), `include/uapi/linux/in.h` (`IPPROTO_GMTP` 254), `include/net/net_namespace.h`, `include/net/secure_seq.h`, and `net/core/secure_seq.c`.
+Registration also touches `include/linux/gmtp.h`, `include/uapi/linux/gmtp.h`, `include/net/netns/gmtp.h`, `include/linux/net.h` (`SOCK_GMTP` 7), `include/linux/socket.h` (`SOL_GMTP` 300), `include/uapi/linux/in.h` (`IPPROTO_GMTP` 100, IANA; `CONFIG_GMTP_IPPROTO_EXPERIMENTAL` selects 254, see `docs/iana-protocol-100.md`), `include/net/net_namespace.h`, `include/net/secure_seq.h`, and `net/core/secure_seq.c`.
 
 ## Modules
 

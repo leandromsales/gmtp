@@ -65,7 +65,7 @@ index d1b327036..8a86c42e2 100644
  #define IPPROTO_MPLS		IPPROTO_MPLS
    IPPROTO_ETHERNET = 143,	/* Ethernet-within-IPv6 Encapsulation	*/
  #define IPPROTO_ETHERNET	IPPROTO_ETHERNET
-+  IPPROTO_GMTP = 254,		/* Global Media Transmission Protocol */
++  IPPROTO_GMTP = 100,		/* Global Media Transmission Protocol */
 +#define IPPROTO_GMTP		IPPROTO_GMTP
    IPPROTO_RAW = 255,		/* Raw IP packets			*/
  #define IPPROTO_RAW		IPPROTO_RAW

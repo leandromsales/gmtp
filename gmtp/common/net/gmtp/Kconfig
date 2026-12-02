@@ -5,6 +5,29 @@ menuconfig GMTP
 
 if GMTP
 
+config GMTP_IPPROTO_EXPERIMENTAL
+	bool "Use the experimental IP protocol number 254 (compatibility)"
+	default n
+	help
+	  GMTP uses IP protocol number 100, assigned to GMTP by IANA
+	  (keyword GMTP in the IANA protocol-numbers registry).
+
+	  Say Y only to reproduce ns-3/DCE experiments and the 2014-2016
+	  thesis results, which used the experimental value 254
+	  (RFC 3692). A kernel built with this option registers GMTP on
+	  protocol 254 only. It does not interoperate with peers or relays
+	  that use 100, because the two numbers are different IP protocols.
+	  Userspace must then open sockets with protocol 254 (see
+	  docs/iana-protocol-100.md). RFC 3692 forbids shipping 254 enabled
+	  by default.
+
+	  If unsure, say N.
+
+config GMTP_IPPROTO
+	int
+	default 254 if GMTP_IPPROTO_EXPERIMENTAL
+	default 100
+
 source "net/gmtp/gmtp-inter/Kconfig"
 
 endif

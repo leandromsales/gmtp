@@ -50,6 +50,8 @@ nav:
       - Platform document template: platforms/TEMPLATE.md
       - Adding a platform: platforms/CONTRIBUTING.md
       - Browser GMTP: web-browser-gmtp.md
+  - Protocol:
+      - IANA IP protocol 100: iana-protocol-100.md
   - Decisions:
       - Multi-OS licensing analysis: decisions/licensing.md
       - Windows mechanisms (NDIS, LSP, TDI): decisions/windows-mechanisms.md

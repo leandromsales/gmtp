@@ -16,7 +16,8 @@
 # --relay on the router runs GMTP-Inter, the in-kernel relay; with --relay
 # off it only forwards IP. Guest links are QEMU socket multicast hubs, so
 # no host bridge or tap is needed. QEMU dumps both segments to pcap so the
-# IP protocol 254 traffic can be counted outside the guests.
+# GMTP traffic (IP protocol 100, or 254 with GMTP_IPPROTO=254 and a
+# CONFIG_GMTP_IPPROTO_EXPERIMENTAL kernel) can be counted outside the guests.
 #
 # Guests use TCG (software emulation) by default; --kvm uses KVM, which
 # needs working (nested) virtualization on the host.
@@ -55,7 +56,12 @@ log "encoding a ${SECS}s test clip"
 sh "$HERE/make-clip.sh" "$OUT/clip.ts" "$SECS"
 
 # Static helper and initramfs
-cc -O2 -Wall -static -I"$REPO/app/include" -o "$OUT/gmtp-relay-ctl" \
+# GMTP_IPPROTO=254 runs the demo on a CONFIG_GMTP_IPPROTO_EXPERIMENTAL
+# kernel (#59); the default is the IANA number 100.
+GMTP_IPPROTO=${GMTP_IPPROTO:-100}
+export GMTP_IPPROTO
+COMPAT=""; [ "$GMTP_IPPROTO" = 254 ] && COMPAT=-DGMTP_IPPROTO_COMPAT_254
+cc -O2 -Wall -static $COMPAT -I"$REPO/app/include" -o "$OUT/gmtp-relay-ctl" \
   "$HERE/gmtp-relay-ctl.c"
 IR=$(mktemp -d)
 mkdir -p "$IR"/{bin,proc,sys,dev,tmp}
@@ -65,7 +71,7 @@ cp "$HERE/guest-init" "$IR/init"; chmod +x "$IR/init"
 rm -rf "$IR"
 
 # Per-role scripts (run inside the chroot, so host paths work as-is)
-ENV="export HOME=/tmp GST_REGISTRY=/tmp/gst-registry.bin GST_PLUGIN_PATH=$PLUGIN_DIR GST_DEBUG=gmtp*:4,GST_ELEMENT_FACTORY:1 GST_DEBUG_NO_COLOR=1"
+ENV="export GMTP_IPPROTO=$GMTP_IPPROTO HOME=/tmp GST_REGISTRY=/tmp/gst-registry.bin GST_PLUGIN_PATH=$PLUGIN_DIR GST_DEBUG=gmtp*:4,GST_ELEMENT_FACTORY:1 GST_DEBUG_NO_COLOR=1"
 # Behind a relay the server sees one upstream connection for all clients.
 SRV_CLIENTS=$CLIENTS; [ "$RELAY" = on ] && SRV_CLIENTS=1
 cat > "$OUT/guest-server.sh" <<EOS

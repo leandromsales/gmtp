@@ -11,12 +11,12 @@ A browser page cannot do what GMTP needs on the wire:
 
 | Need | Plain web page | Why |
 | --- | --- | --- |
-| Raw IP protocol 100 (or 254) | no | no raw sockets |
+| Raw IP protocol 100 | no | no raw sockets |
 | UDP / multicast join | no | no UDP API, no IGMP/MLD |
 | Unordered, loss-tolerant datagrams | only through WebTransport / WebRTC | the web platform exposes them to a *server*, not to a LAN peer |
 
 So the browser track has two parts: a **portable GMTP core compiled to WebAssembly** on the client, and a **last-hop
-transport** to a node that speaks real GMTP (IP protocol 100/254 or GMTP-over-UDP, #62) and multicast on the network.
+transport** to a node that speaks real GMTP (IP protocol 100, or GMTP-over-UDP, #62) and multicast on the network.
 The one exception is a signed **Isolated Web App** with the Direct Sockets API, which can speak UDP and join multicast groups itself.
 
 ## 2. Architecture
@@ -96,7 +96,7 @@ Included by decision of Leandro (2 Dec 2026). Facts to respect:
 - Manifest `permissions_policy`: `direct-sockets`, `direct-sockets-private`, `cross-origin-isolated`, plus `direct-sockets-multicast` for multicast (see `examples/iwa/manifest.webmanifest`, validated by a test).
 - Multicast = bound-mode `UDPSocket` + `multicastController.joinGroup(group)`; options such as `multicastTimeToLive` / `multicastAllowAddressSharing` need the multicast policy or throw `NotAllowedError`.
 - Availability depends on Chrome version, OS and IWA deployment (originally ChromeOS; enterprise policy elsewhere): re-verify before shipping and keep the compatibility table in `examples/iwa/README.md` current.
-- Only the UDP encapsulation of GMTP is possible (raw protocol 100/254 stays out of reach of the browser).
+- Only the UDP encapsulation of GMTP is possible (raw IP protocol 100 stays out of reach of the browser).
 - The signing key never enters the repository (`build.sh` keeps it in `~/.gmtp-iwa`).
 - If `UDPSocket` is undefined the same app falls back to the gateway transports.
 
