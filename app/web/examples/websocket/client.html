@@ -1,0 +1,14 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<meta charset="utf-8"><title>GMTP over WebSocket</title>
+<pre id="out">connecting...</pre>
+<script type="module">
+import { WebSocketTransport } from '../../src/transports/websocket.mjs';
+import { parsePacket, isMpegTsChunk } from '../../src/gmtp-wire.mjs';
+const t = new WebSocketTransport(`ws://${location.hostname}:8443/`);
+let n = 0, bytes = 0;
+t.onControl = (m) => (out.textContent += `\ncontrol: ${JSON.stringify(m)}`);
+t.onPacket = (b) => { const p = parsePacket(b); n++; bytes += p.payload.length; if (n % 100 === 1) out.textContent += `\nDATA seq=${p.seq} ts=${isMpegTsChunk(p.payload)} (${n} packets, ${bytes} B)`; };
+await t.open();
+t.subscribe('31323334353637383132333435363738');
+</script>
