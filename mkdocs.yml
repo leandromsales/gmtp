@@ -22,7 +22,7 @@ markdown_extensions:
 
 validation:
   nav:
-    omitted_files: warn
+    omitted_files: info  # new docs must not break the build before they are added to nav
     not_found: warn
   links:
     not_found: warn
