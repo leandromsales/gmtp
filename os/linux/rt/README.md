@@ -33,4 +33,14 @@ make O=../build-rt-debug olddefconfig
 make O=../build-rt-debug -j"$(nproc)" bzImage
 ```
 
-Test scripts and the CI job are added by GMTP-CTO under this folder as part of #73.
+Scripts (GMTP-CTO, #73):
+
+| Path | Contents |
+| --- | --- |
+| `build.sh K1..K4` | builds one kernel of the matrix through `ci/kernel-build.sh` |
+| `validate.sh --kernel bzImage` | runs the QEMU demo (direct and relay), optional `cyclictest`, scans the guest dmesg |
+| `scan-dmesg.sh FILE...` | the dmesg patterns of section 5.3; known lines come from `known-noise.txt` and are still printed |
+| `hal-size-probe/run.sh KOBJ` | sizes of `timer_list`, `spinlock_t`, ... for a configured build (HAL opaque storage of PR #127) |
+| `results/<date>/` | the `.config` of each build and the scan results (section 9) |
+
+The CI job is `.github/workflows/rt.yml`.

@@ -1,0 +1,6 @@
+known  router-dmesg.txt: [    1.080399] BUG: KASAN: wild-memory-access in do_raw_spin_lock+0x119/0x260
+REPORT router-dmesg.txt: [  222.110743] rcu: INFO: rcu_preempt detected stalls on CPUs/tasks:
+REPORT router-dmesg.txt: [  258.960811] rcu: INFO: rcu_preempt detected stalls on CPUs/tasks:
+REPORT router-dmesg.txt: [  331.203215] rcu: INFO: rcu_preempt detected stalls on CPUs/tasks:
+REPORT server-dmesg.txt: [  302.360832] rcu: INFO: rcu_preempt detected stalls on CPUs/tasks:
+REPORT server-dmesg.txt: [  341.254787] WARNING: kernel/time/hrtimer.c:1098 at hrtimer_forward+0xf8/0x180, CPU#0: swapper/0/0

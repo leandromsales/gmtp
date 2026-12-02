@@ -189,7 +189,21 @@ struct sk_buff *gmtp_inter_build_ack(struct gmtp_inter_entry *entry);
  */
 static inline void gmtp_inter_wait_ms(unsigned int delay)
 {
-	unsigned int timeout = jiffies_to_msecs(jiffies) + delay;
+	unsigned int timeout;
+
+	/*
+	 * Callers run in netfilter hooks (atomic, softirq). A real kernel
+	 * must not sleep or busy-wait here: schedule_timeout() is "scheduling
+	 * while atomic", and a busy loop of up to "delay" ms in softirq would
+	 * ruin PREEMPT_RT latency (#73). Only the ns-3/DCE library build
+	 * (CONFIG_LIB), where time is simulated, keeps the delay.
+	 */
+	if (!IS_ENABLED(CONFIG_LIB)) {
+		pr_warn_once("GMTP-Inter: MCC delay of %u ms skipped (atomic context)\n",
+			     delay);
+		return;
+	}
+	timeout = jiffies_to_msecs(jiffies) + delay;
 	while(jiffies_to_msecs(jiffies) < timeout) {
 		/*cond_resched(); *//* Do nothing, just wait... */
 		schedule_timeout(1L);

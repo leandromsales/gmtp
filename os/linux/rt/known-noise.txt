@@ -1,0 +1,19 @@
+# Extended regexes for dmesg lines that os/linux/rt/scan-dmesg.sh reports as
+# "known" instead of failing. Every entry needs a reason and an issue; the
+# lines are still printed. Remove an entry as soon as its bug is fixed.
+#
+# Not RT-specific: gmtp_inter_close_out() (gmtp-inter/output-inter.c)
+# returns NF_REPEAT from the NF_INET_POST_ROUTING hook when a relay
+# forwards CLOSE/RESET; nf_hook_slow() accepts only DROP/ACCEPT/STOLEN/QUEUE
+# there and warns. Seen on PREEMPT_DYNAMIC and PREEMPT_RT alike, relay
+# runs only. Needs its own issue (reported with #73).
+WARNING: net/netfilter/core\.c:[0-9]+ at nf_hook_slow
+
+# Not GMTP: a boot-time KASAN report that appears intermittently (4 of 21
+# guest boots of K1/K2 in QEMU TCG) at 0.005-1.1 s, before
+# GMTP is loaded: handle_edge_irq() -> do_raw_spin_lock() fires while
+# identify_cpu() is still running (stack: asm_common_interrupt ->
+# identify_cpu). It is in the debug options' early-boot handling, and the
+# kernel core is the only code on the stack. Not yet reproduced on a kernel
+# without GMTP; to be checked before it is reported upstream.
+BUG: KASAN: wild-memory-access in do_raw_spin_lock

@@ -1,0 +1,85 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# PREEMPT_RT correctness job (#73, docs/platforms/linux-rt.md section 7):
+# builds K1 (rt-debug: PREEMPT_RT + lockdep + sleep-in-atomic + KASAN),
+# boots it in the QEMU demo topology with KVM, runs the direct and relay
+# scenarios and fails on any unlisted lockdep, sleep-in-atomic, KASAN,
+# WARNING, RCU-stall or ODEBUG report. A 30 s cyclictest on the relay only
+# proves the tooling works; latency is not a CI result. Standard
+# GitHub-hosted runners only (free for this public repository).
+name: preempt-rt
+
+on:
+  pull_request:
+    paths:
+      - "gmtp/**"
+      - "linux/patches/**"
+      - "os/linux/rt/**"
+      - "ci/kernel-build.sh"
+      - "ci/kernel/**"
+      - ".github/workflows/rt.yml"
+  schedule:
+    - cron: "47 7 * * 1"   # Mondays 04:47 America/Maceio
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rt-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rt-debug:
+    name: K1 rt-debug build, boot and dmesg scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flex bison bc libelf-dev libssl-dev cpio dwarves \
+            qemu-system-x86 busybox-static ffmpeg file rt-tests iproute2 \
+            build-essential autoconf automake libtool pkg-config libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
+            gstreamer1.0-plugins-ugly gstreamer1.0-libav
+      - name: Enable KVM for the runner user
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+      - uses: actions/cache@v4
+        with:
+          path: linux/host/linux-net-next-latest
+          key: host-tree-${{ hashFiles('linux/checkout-trees.sh', 'linux/patches/host-linux-net-next-latest/**') }}
+      - name: Cached K1 kernel
+        id: k1
+        uses: actions/cache@v4
+        with:
+          path: out/rt-K1/arch/x86/boot/bzImage
+          key: rt-K1-${{ hashFiles('linux/checkout-trees.sh', 'linux/patches/host-linux-net-next-latest/**', 'gmtp/common/**', 'gmtp/host/**', 'os/linux/rt/configs/**', 'ci/kernel/gmtp.fragment', 'ci/kernel-build.sh') }}
+      - name: Build K1
+        if: steps.k1.outputs.cache-hit != 'true'
+        run: OUT="$PWD/out/rt-K1" bash os/linux/rt/build.sh K1 --jobs "$(nproc)"
+      - name: Build the GStreamer plugin
+        working-directory: app/gstreamer/gst-plugin-gmtp
+        run: ./autogen.sh && make
+      - name: Validate (1 trial per scenario, KVM)
+        run: |
+          bash os/linux/rt/validate.sh --kernel out/rt-K1/arch/x86/boot/bzImage \
+            --trials 1 --cyclictest 30 --kvm --out "$PWD/out/rt-validate"
+      - name: Summary
+        if: always()
+        run: cat out/rt-validate/results.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rt-validate
+          path: |
+            out/rt-validate/results.md
+            out/rt-validate/*.log
+            out/rt-validate/*/scan.txt
+            out/rt-validate/*/summary.*
+            out/rt-validate/*/out/*-dmesg.txt
+            out/rt-validate/*/out/router-probe.txt
+          retention-days: 7
