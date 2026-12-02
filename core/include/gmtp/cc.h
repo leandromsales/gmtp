@@ -414,6 +414,15 @@ uint32_t gmtp_ccid3_min_rtt_us(const struct gmtp_cc_ctx *c);
 uint32_t gmtp_ccid3_pacing_gain_q16(const struct gmtp_cc_ctx *c);
 uint64_t gmtp_ccid3_bound_rate(const struct gmtp_cc_ctx *c);
 
+extern const struct gmtp_cc_ops gmtp_ccid4_ops;
+uint64_t gmtp_ccid4_r_ref(const struct gmtp_cc_ctx *c);
+uint64_t gmtp_ccid4_a_s(const struct gmtp_cc_ctx *c);
+uint32_t gmtp_ccid4_alpha_q16(const struct gmtp_cc_ctx *c);
+uint8_t  gmtp_ccid4_classic_detected(const struct gmtp_cc_ctx *c);
+uint8_t  gmtp_ccid4_rmode(const struct gmtp_cc_ctx *c);
+uint32_t gmtp_ccid4_x_curr(const struct gmtp_cc_ctx *c);
+uint32_t gmtp_ccid4_qdelay_us(const struct gmtp_cc_ctx *c);
+
 /* ---- per-leg state (Section 6.5, 8, 9) ---- */
 struct gmtp_cc_reporter_slot {
 	struct gmtp_hal_addr addr;

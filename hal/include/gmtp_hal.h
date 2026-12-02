@@ -734,6 +734,8 @@ struct gmtp_hal_hook_meta {
 	uint8_t l2_len;        /* valid with HM_V_L2: bytes used below */
 	uint8_t l2_src[GMTP_HAL_LLADDR_MAX];
 	uint8_t l2_dst[GMTP_HAL_LLADDR_MAX];
+	uint8_t ecn;           /* 2-bit IP ECN, 0 if unknown (HAL 0.3) */
+	uint8_t reserved[3];
 };
 
 /*

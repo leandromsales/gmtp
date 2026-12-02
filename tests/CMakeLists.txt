@@ -62,6 +62,7 @@ set(GMTP_CORE_SOURCES
   ${REPO_ROOT}/core/cc/ccid1/ccid1.c
   ${REPO_ROOT}/core/cc/ccid2/ccid2.c
   ${REPO_ROOT}/core/cc/ccid3/ccid3.c
+  ${REPO_ROOT}/core/cc/ccid4/ccid4.c
   ${REPO_ROOT}/core/relay/relay.c
   ${REPO_ROOT}/core/core.c
   ${REPO_ROOT}/transport/udp/gmtp_udp.c
@@ -178,6 +179,14 @@ if(NOT MSVC)
 endif()
 add_test(NAME core.cc.ccid3 COMMAND test_ccid3)
 
+add_executable(test_ccid4 core/cc/test_ccid4.c)
+target_include_directories(test_ccid4 PRIVATE harness)
+target_link_libraries(test_ccid4 PRIVATE gmtp_core gmtp_hal_mock)
+if(NOT MSVC)
+  target_link_libraries(test_ccid4 PRIVATE m)
+endif()
+add_test(NAME core.cc.ccid4 COMMAND test_ccid4)
+
 add_executable(test_relay unit/test_relay.c)
 target_include_directories(test_relay PRIVATE harness)
 target_link_libraries(test_relay PRIVATE gmtp_core gmtp_hal_mock)
@@ -234,13 +243,14 @@ add_test(NAME libgmtp.loopback_v4 COMMAND test_libgmtp loopback-v4)
 add_test(NAME libgmtp.ccid1_negotiate COMMAND test_libgmtp ccid1-negotiate)
 add_test(NAME libgmtp.ccid2_negotiate COMMAND test_libgmtp ccid2-negotiate)
 add_test(NAME libgmtp.ccid3_negotiate COMMAND test_libgmtp ccid3-negotiate)
+add_test(NAME libgmtp.ccid4_negotiate COMMAND test_libgmtp ccid4-negotiate)
 add_test(NAME libgmtp.loopback_v6 COMMAND test_libgmtp loopback-v6)
 add_test(NAME libgmtp.mcast_v4 COMMAND test_libgmtp mcast-v4)
 add_test(NAME libgmtp.ipv6_only_netns COMMAND test_libgmtp ipv6-only-netns)
 set_tests_properties(
   libgmtp.api libgmtp.loopback_v4 libgmtp.loopback_v6
   libgmtp.mcast_v4 libgmtp.ipv6_only_netns libgmtp.ccid1_negotiate
-  libgmtp.ccid2_negotiate libgmtp.ccid3_negotiate
+  libgmtp.ccid2_negotiate libgmtp.ccid3_negotiate libgmtp.ccid4_negotiate
   PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
 
 # relayd (#65): portable user-space relay and IP-100/UDP gateway.

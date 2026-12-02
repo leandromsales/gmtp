@@ -26,6 +26,7 @@
 #include <net/ip.h>
 #include <net/route.h>
 #include <net/addrconf.h>
+#include <net/inet_ecn.h>
 
 #include <linux/gmtp.h>
 #include "gmtp_linux_internal.h"
@@ -109,6 +110,7 @@ void gmtp_linux_fill_hook_meta(struct sk_buff *skb,
 	addr_from_ipv4(&meta->dst, iph->daddr);
 	meta->ip_proto = iph->protocol;
 	meta->ttl = iph->ttl;
+	meta->ecn = iph->tos & INET_ECN_MASK;
 	meta->valid |= GMTP_HAL_HM_V_TTL;
 	if (ipv4_is_multicast(iph->daddr))
 		meta->flags |= GMTP_HAL_RX_F_MCAST;
@@ -339,6 +341,9 @@ static int linux_ip_tx(void *tp, gmtp_hal_pkt_t *pkt,
 	iph->protocol = GMTP_IPPROTO;
 	iph->saddr = saddr;
 	iph->daddr = daddr;
+	if (meta->flags & GMTP_HAL_TX_F_ECN)
+		iph->tos = (iph->tos & ~INET_ECN_MASK) |
+			   (meta->ecn & INET_ECN_MASK);
 	iph->tot_len = htons(skb->len);
 	ip_send_check(iph);
 	skb_reset_network_header(skb);
@@ -503,7 +508,7 @@ const struct gmtp_hal_transport_ops gmtp_linux_ip_tp_ops = {
 	.kind = GMTP_HAL_TP_IP_RAW,
 	.caps = GMTP_HAL_TP_CAP_MCAST | GMTP_HAL_TP_CAP_ONPATH_HOOKS |
 		GMTP_HAL_TP_CAP_NONLOCAL_SRC | GMTP_HAL_TP_CAP_L2_REUSE |
-		GMTP_HAL_TP_CAP_HOOK_REWRITE,
+		GMTP_HAL_TP_CAP_HOOK_REWRITE | GMTP_HAL_TP_CAP_ECN,
 	.name = "linux-ip",
 	.tx_headroom = linux_ip_tx_headroom,
 	.tx = linux_ip_tx,
