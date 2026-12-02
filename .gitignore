@@ -67,3 +67,7 @@ linux/ns3/old/linux-net-nuse-tazaki-latest/
 
 # Local build output (make -C hal test)
 /build/
+
+# Documentation site build output (mkdocs.yml site_dir)
+/site-build/
+/.venv-docs/
