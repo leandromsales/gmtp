@@ -1,0 +1,23 @@
+# Link checker configuration for the documentation site (issue #69).
+# Run: lychee --config lychee.toml 'docs/**/*.md'
+max_retries = 5
+retry_wait_time = 10
+timeout = 30
+max_concurrency = 8
+accept = ["200..=299"]
+include_fragments = "anchor-only"
+no_progress = true
+# Legacy folders are not part of the site and are not checked.
+exclude_path = [
+  "docs/drafts",
+  "docs/master-wendell",
+  "docs/related",
+  "docs/related-work-ccn",
+  "docs/setup-instructions",
+  "docs/bot-communication-protocol.md",
+]
+exclude = [
+  # Local preview address used in instructions, not a published link.
+  '^http://127\.0\.0\.1',
+  '^http://localhost',
+]
