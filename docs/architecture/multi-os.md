@@ -411,7 +411,7 @@ Negative and risks:
 | Extraction breaks bit-for-bit behaviour of the thesis code | invalid comparisons with published results | golden vectors first; file-by-file migration; both kernels green per PR (#61, #71) |
 | Indirection cost on the kernel hot path | throughput loss | link-time HAL functions (no indirect calls) except one transport call per packet; measure in #71 **[assessment: small]** |
 | Opaque storage too small on some kernel config (lockdep, RT) | build failure | compile-time asserts in every adapter; `-D` override |
-| `sk_buff` semantics leak into the contract | other ports become awkward | contract written against six buffer models (section 6.10); P1 to P4 are the common subset |
+| `sk_buff` semantics leak into the contract | other ports become awkward | contract written against six buffer models (section 6.10); P1 to P5 are the common subset |
 | Linux socket machinery (`inet_csk`, request socks, time-wait) stays Linux-only | other ports re-implement listen/accept and time-wait in the core | the core FSM owns connection states (section 6.13); the Linux adapter maps to `inet_csk` |
 | Licence combination unresolved | `lib/` and `gst/` cannot link the core | #92 before #64 links the core |
 
