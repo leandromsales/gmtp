@@ -598,7 +598,7 @@ Rules:
 3. **Private state.** The framework provides `tx_priv_size + n_reporters * rep_priv_size` (TX) or `rx_priv_size` (RX) bytes, zeroed, in memory allocated when the flow is created (not on the per-packet path). Size bounds are checked at registration.
 4. **Mandatory callbacks.** `validate_params`, `tx_init`, `on_feedback`, `on_nofeedback`, `rep_rate`, `pacing_rate`, `next_timer_ns`, `rx_init`, `on_data`, `fb_due`, `build_fb`, `legacy_rate`, `get_metrics`. `rep_init` and `on_sent` are optional (NULL).
 5. **Determinism.** Given the same sequence of calls, `now_ns` values and generator seed, a CCID produces the same outputs on every port and in the kernel; the unit tests replay recorded call sequences with a fixed seed.
-6. **Randomness.** When it creates a leg, the framework fills `ctx->rng` with `gmtp_hal_random_bytes()` (`hal/include/gmtp_hal.h:366-368`; it cannot fail), forcing a non-zero value. `uint32_t gmtp_cc_rand32(struct gmtp_cc_ctx *c)` advances it with xorshift64* (shifts 12, 25, 27, multiplier `0x2545F4914F6CDD1D`, upper 32 bits returned): no division, no HAL call, so it is allowed in callbacks. CCID-3 draws the `random(0..1)` s term of `bw_probe_wait` as `gmtp_cc_rand32(c) % 1001` ms, a 32-bit `%` (ADR-0001 Section 5.2 item 3 forbids only 64-bit `/` and `%`). Test harnesses set `ctx->rng` explicitly. The OFFER nonce of Section 8.2 is *not* drawn from this generator: the framework (or `gmtp_cc_leg_build_offer()`, which is not a callback and may call the HAL) fills it from `gmtp_hal_random_bytes()` (Section 8.5 item 1).
+6. **Randomness.** When it creates a leg, the framework fills `ctx->rng` with `gmtp_hal_random_bytes()` (`hal/include/gmtp_hal.h:371`; it cannot fail), forcing a non-zero value. `uint32_t gmtp_cc_rand32(struct gmtp_cc_ctx *c)` advances it with xorshift64* (shifts 12, 25, 27, multiplier `0x2545F4914F6CDD1D`, upper 32 bits returned): no division, no HAL call, so it is allowed in callbacks. CCID-3 draws the `random(0..1)` s term of `bw_probe_wait` as `gmtp_cc_rand32(c) % 1001` ms, a 32-bit `%` (ADR-0001 Section 5.2 item 3 forbids only 64-bit `/` and `%`). Test harnesses set `ctx->rng` explicitly. The OFFER nonce of Section 8.2 is *not* drawn from this generator: the framework (or `gmtp_cc_leg_build_offer()`, which is not a callback and may call the HAL) fills it from `gmtp_hal_random_bytes()` (Section 8.5 item 1).
 7. **`validate_params` and the media rate.** `validate_params()` (and negotiation, which must not offer a CCID that would be rejected) rejects a non-zero CCID when `rate_min` is 0 and `media_rate` is unset (0), because CCIDs 1 to 4 require a non-zero floor (Section 9.4) and CCID-4 also requires a finite `RMAX` (Section 5.5.2 item 4).
 
 ### 6.4 Registry
@@ -751,7 +751,7 @@ The same conditions give the same error class in the kernel and in `libgmtp` (Se
 
 | Condition | Kernel | `libgmtp` |
 | --- | --- | --- |
-| Socket not in `GMTP_CLOSED` (connecting, listening or connected) | `-EISCONN` | `GMTP_EINVAL` (`GMTP_EBUSY` means "connection owned by another context", `hal/include/gmtp_hal.h:144`, and is not used for a socket in the wrong state) |
+| Socket not in `GMTP_CLOSED` (connecting, listening or connected) | `-EISCONN` | `GMTP_EINVAL` (`GMTP_EBUSY` means "connection owned by another context", `hal/include/gmtp_hal.h:146`, and is not used for a socket in the wrong state) |
 | CCID not registered | `-ENOENT` | `GMTP_ENOENT` |
 | CCID registered but not allowed: not in `net.gmtp.cc_allowed` / `cc.allowed`, or experimental (128..254) and the caller lacks `CAP_NET_ADMIN` in the socket's network namespace (kernel only) | `-EPERM` | `GMTP_ENOTSUP` (`libgmtp` has no privilege model and `enum gmtp_err` has no `EPERM`) |
 | CCID 255, empty or too long list, duplicate entries, `optlen` or `struct_size` too short, non-zero reserved octets, parameter outside its validated range (`ops->validate_params()`), unknown bits in `mask` or `flags` | `-EINVAL` | `GMTP_EINVAL` |
@@ -990,7 +990,7 @@ SELECT answering it from a relay whose `relay_id` is `R[0..15]`, CCID-4 with ECN
 
 ### 8.5 Procedure on a unicast leg
 
-1. **Offer.** A downstream end that has a preference list other than `{0}` sends an OFFER with its list (CCID-0 appended unless strict, Section 7.1.4) and a fresh non-zero 32-bit nonce taken from `gmtp_hal_random_bytes()` (`hal/include/gmtp_hal.h:366-369`; it cannot fail), once its own handshake is complete:
+1. **Offer.** A downstream end that has a preference list other than `{0}` sends an OFFER with its list (CCID-0 appended unless strict, Section 7.1.4) and a fresh non-zero 32-bit nonce taken from `gmtp_hal_random_bytes()` (`hal/include/gmtp_hal.h:371`; it cannot fail), once its own handshake is complete:
     - native client: in a CC packet, after it received REQUESTNOTIFY and sent its ACK;
     - native relay registering upstream, or a client that promoted itself to relay (`gmtp_v4_promote_request()`, `gmtp/host/net/gmtp/ipv4.c:1386`): in a CC packet, after it received REGISTER_REPLY;
     - GMTP-UDP: in option 0x85 of its REQUEST or REGISTER (Section 8.4). The OFFER is not retransmitted separately.
