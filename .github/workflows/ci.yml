@@ -339,10 +339,10 @@ jobs:
       - uses: ilammy/msvc-dev-cmd@v1
       - name: Install Meson and Ninja
         run: pip install meson ninja
-      - name: Install GStreamer MSVC 1.26.2
+      - name: Install GStreamer MSVC 1.26.11
         shell: pwsh
         run: |
-          $ver = "1.26.2"
+          $ver = "1.26.11"
           $base = "https://gstreamer.freedesktop.org/data/pkg/windows/$ver/msvc"
           $root = "C:\gstreamer\1.0\msvc_x86_64"
           foreach ($pkg in @(
