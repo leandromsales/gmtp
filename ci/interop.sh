@@ -41,7 +41,7 @@ a="NETEM_${NETEM}_A"; b="NETEM_${NETEM}_B"
 export NETEM_A="${!a}" NETEM_B="${!b}"
 export GMTP_IPPROTO=${GMTP_IPPROTO:-100}
 OUT=${OUT:-$REPO/out/interop/relay-$RELAY-c$CLIENTS-$NETEM-p$GMTP_IPPROTO}
-rm -rf "$OUT"; mkdir -p "$(dirname "$OUT")"
+rm -rf "$OUT"; mkdir -p "$OUT"
 
 rc=0
 "$REPO/app/gstreamer/demo/run-qemu-demo.sh" --kernel "$KERNEL" \
@@ -77,6 +77,13 @@ cat "$OUT/summary.md"
 [ -n "$SUMMARY" ] && cat "$OUT/summary.md" >> "$SUMMARY"
 
 # GMTP must be on the wire with the expected protocol number.
+# A missing summary.json means the demo never got as far as verify-demo.py
+# (encode, boot, or tooling failure): that is not the known relay-loss case,
+# so --allow-fail does not apply.
+if [ ! -f "$OUT/summary.json" ]; then
+	echo "interop: $OUT/summary.json was not written (demo exit $rc)" >&2
+	exit 1
+fi
 python3 - "$OUT/summary.json" <<'PY' || exit 1
 import json, sys
 s = json.load(open(sys.argv[1]))

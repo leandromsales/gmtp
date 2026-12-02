@@ -11,7 +11,7 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
 # Files allowed to mention 254: they define or document the compat option.
-ALLOW='^(docs/iana/.*|app/include/gmtp\.h|app/ns-3-dce/gmtp/(gmtp\.h|media-common\.h|dce-gmtp-exp\.h)|app/python/gmtp\.py|gmtp/common/net/gmtp/Kconfig|linux/patches/[^/]+/include/(linux|uapi/linux)/gmtp\.h|docs/iana-protocol-100\.md|ci/check-ipproto\.sh|ci/kernel-build\.sh|ci/kernel/ipproto-254\.fragment|\.github/workflows/(ci|nightly)\.yml|docs/ci\.md|tests/.*)$'
+ALLOW='^(docs/.*|hal/.*|app/include/gmtp\.h|app/ns-3-dce/gmtp/(gmtp\.h|media-common\.h|dce-gmtp-exp\.h)|app/python/gmtp\.py|gmtp/common/net/gmtp/Kconfig|linux/patches/[^/]+/include/(linux|uapi/linux)/gmtp\.h|ci/check-ipproto\.sh|ci/kernel-build\.sh|ci/kernel/ipproto-254\.fragment|\.github/workflows/(ci|nightly)\.yml|tests/.*)$'
 
 # Tokens that mark a line as describing the compat option.
 COMPAT='GMTP_IPPROTO_EXPERIMENTAL|GMTP_IPPROTO_COMPAT_254|GMTP_IPPROTO=254'

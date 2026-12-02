@@ -9,13 +9,20 @@ OUT=${1:?out.ts}
 SECS=${2:-10}
 WIDTH=${WIDTH:-640}; HEIGHT=${HEIGHT:-360}; FPS=${FPS:-30}
 VBITRATE=${VBITRATE:-800}
+# Clock and caption overlays need gst-plugins-good (pango). Skip them when
+# the elements are missing so CI images without that plugin still encode.
+OVERLAYS=""
+if gst-inspect-1.0 timeoverlay >/dev/null 2>&1 && gst-inspect-1.0 textoverlay >/dev/null 2>&1; then
+  OVERLAYS="! timeoverlay halignment=right valignment=bottom font-desc=\"Sans 18\" \
+  ! textoverlay text=\"Streamed live over GMTP (IP proto ${GMTP_IPPROTO:-100}) + GStreamer\" \
+      valignment=top halignment=left font-desc=\"Sans 16\" "
+else
+  echo "make-clip: timeoverlay/textoverlay not found, encoding without overlays" >&2
+fi
 exec gst-launch-1.0 -q -e \
   videotestsrc num-buffers=$((SECS * FPS)) pattern=smpte \
   ! video/x-raw,width=$WIDTH,height=$HEIGHT,framerate=$FPS/1 \
-  ! timeoverlay halignment=right valignment=bottom font-desc="Sans 18" \
-  ! textoverlay text="Streamed live over GMTP (IP proto ${GMTP_IPPROTO:-100}) + GStreamer" \
-      valignment=top halignment=left font-desc="Sans 16" \
-  ! videoconvert ! x264enc tune=zerolatency speed-preset=ultrafast \
+  $OVERLAYS! videoconvert ! x264enc tune=zerolatency speed-preset=ultrafast \
       bitrate=$VBITRATE key-int-max=$FPS \
   ! video/x-h264,profile=constrained-baseline ! h264parse ! queue ! mux. \
   audiotestsrc wave=sine freq=440 samplesperbuffer=1024 \
