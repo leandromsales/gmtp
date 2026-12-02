@@ -49,10 +49,11 @@ MK=(make -C "$TREE" O="$OUT" ARCH="$KARCH" CROSS_COMPILE="$CROSS" -j"$JOBS")
 if [ ! -f "$TREE/Makefile" ]; then
 	"$REPO/linux/checkout-trees.sh" --host
 fi
-# net/gmtp must be the symlinks into gmtp/host plus the shared core (#71).
-if [ ! -L "$TREE/net/gmtp/ipv4.c" ] || [ ! -L "$TREE/net/gmtp/core/wire/wire.c" ]; then
-	"$REPO/gmtp/gmtp.sh" --apply --host
-fi
+# Always (re)link net/gmtp into the pinned tree. The CI cache key for
+# linux/host/linux-net-next-latest does not include core/, so a cached
+# tree can have stale shared-core symlinks (for example a newly added
+# CCID source). apply_shared is idempotent for already-correct links.
+"$REPO/gmtp/gmtp.sh" --apply --host
 
 if [ "$BASE" = qemu-demo ]; then
 	[ "$ARCH" = x86_64 ] || { echo "--base qemu-demo is x86_64 only" >&2; exit 2; }
