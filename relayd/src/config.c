@@ -21,6 +21,18 @@ void relayd_config_default(struct relayd_config *c)
 	c->max_flows = 256;
 	c->max_clients = 1024;
 	c->log_level = RELAYD_LOG_INFO;
+	c->cc_up_prefer[0] = 0;
+	c->n_cc_up_prefer = 1;
+	c->cc_down_prefer[0] = 0;
+	c->n_cc_down_prefer = 1;
+	c->cc_allowed[0] = 0;
+	c->cc_allowed[1] = 1;
+	c->cc_allowed[2] = 2;
+	c->cc_allowed[3] = 3;
+	c->cc_allowed[4] = 4;
+	c->n_cc_allowed = 5;
+	c->cc_ecn = 0;
+	c->cc_params[0] = 0;
 }
 
 int relayd_config_parse_gateway(struct relayd_config *c, const char *val)
@@ -112,6 +124,43 @@ static int parse_hostport(const char *in, char *host, size_t host_cap,
 	if (!end || *end || p > 65535ul)
 		return GMTP_EINVAL;
 	*port = (uint16_t)p;
+	return GMTP_OK;
+}
+
+
+static int parse_ccid_list(const char *in, uint8_t *out, uint8_t *n, uint8_t cap)
+{
+	char buf[128];
+	char *p, *tok;
+	unsigned got = 0;
+	unsigned long v;
+	char *end;
+
+	if (!in || !out || !n)
+		return GMTP_EINVAL;
+	snprintf(buf, sizeof(buf), "%s", in);
+	p = buf;
+	while (*p) {
+		while (*p == ' ' || *p == '\t' || *p == ',')
+			p++;
+		if (!*p)
+			break;
+		tok = p;
+		while (*p && *p != ' ' && *p != '\t' && *p != ',')
+			p++;
+		if (*p)
+			*p++ = 0;
+		end = 0;
+		v = strtoul(tok, &end, 10);
+		if (!end || *end || v > 0xFE)
+			return GMTP_EINVAL;
+		if (got >= cap)
+			return GMTP_ENOBUFS;
+		out[got++] = (uint8_t)v;
+	}
+	if (!got)
+		return GMTP_EINVAL;
+	*n = (uint8_t)got;
 	return GMTP_OK;
 }
 
@@ -265,6 +314,37 @@ int relayd_config_load(struct relayd_config *c, const char *path)
 				return GMTP_EINVAL;
 			}
 			c->has_relay_id = 1;
+		} else if (strcmp(key, "cc.up.prefer") == 0) {
+			if (parse_ccid_list(val, c->cc_up_prefer,
+					    &c->n_cc_up_prefer, 8) != GMTP_OK) {
+				fclose(f);
+				return GMTP_EINVAL;
+			}
+		} else if (strcmp(key, "cc.down.prefer") == 0) {
+			if (parse_ccid_list(val, c->cc_down_prefer,
+					    &c->n_cc_down_prefer, 8) != GMTP_OK) {
+				fclose(f);
+				return GMTP_EINVAL;
+			}
+		} else if (strcmp(key, "cc.allowed") == 0) {
+			if (parse_ccid_list(val, c->cc_allowed,
+					    &c->n_cc_allowed, 8) != GMTP_OK) {
+				fclose(f);
+				return GMTP_EINVAL;
+			}
+		} else if (strcmp(key, "cc.ecn") == 0) {
+			if (strcmp(val, "off") == 0)
+				c->cc_ecn = 0;
+			else if (strcmp(val, "classic") == 0)
+				c->cc_ecn = 1;
+			else if (strcmp(val, "l4s") == 0)
+				c->cc_ecn = 2;
+			else {
+				fclose(f);
+				return GMTP_EINVAL;
+			}
+		} else if (strcmp(key, "cc.params") == 0) {
+			snprintf(c->cc_params, sizeof(c->cc_params), "%s", val);
 		} else {
 			(void)lineno;
 			fclose(f);

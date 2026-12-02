@@ -575,9 +575,19 @@ unsigned int gmtp_mock_run_work(void)
 /* ------------------------------------------------------------------ */
 /* Randomness and identity                                             */
 /* ------------------------------------------------------------------ */
+static void mock_ensure_ready(void)
+{
+	/* BSS starts at zero if nobody called gmtp_mock_reset() (e.g. libgmtp). */
+	if (M.rng == 0)
+		M.rng = MOCK_DEFAULT_SEED;
+	if (M.caps == 0)
+		M.caps = GMTP_HAL_CAP_SLEEPABLE | GMTP_HAL_CAP_OBJ_CACHE;
+}
+
 static uint64_t rng_next(void)
 {
 	/* xorshift64* (deterministic; NOT cryptographic, tests only) */
+	mock_ensure_ready();
 	M.rng ^= M.rng >> 12;
 	M.rng ^= M.rng << 25;
 	M.rng ^= M.rng >> 27;

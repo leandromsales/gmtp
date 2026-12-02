@@ -15,6 +15,7 @@
 
 #include "gmtp_test.h"
 #include "gmtp/libgmtp.h"
+#include "gmtp/cc.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -420,10 +421,86 @@ static int run_v6_only_netns(void)
 }
 #endif
 
+GMTP_TEST(test_cc_sockopts_and_config)
+{
+	gmtp_socket *s;
+	gmtp_session_config_t cfg;
+	int err = 0, ccid, got;
+	uint8_t pref[2] = { 0, 0 };
+	size_t n;
+	struct gmtp_cc_params_user u;
+	struct gmtp_cc_metrics m;
+
+	gmtp_session_config_init(&cfg);
+	GMTP_CHECK_EQ_U(cfg.version, GMTP_SESSION_CONFIG_VERSION);
+	s = gmtp_socket_new_with_config(0, &cfg, &err);
+	GMTP_CHECK(s != 0);
+	GMTP_CHECK_EQ_U(err, GMTP_OK);
+	GMTP_CHECK_EQ_U(gmtp_socket_get_ccid(s), GMTP_ENOTCONN);
+	GMTP_CHECK_EQ_U(gmtp_socket_get_cc_info(s, &m), GMTP_ENOTCONN);
+
+	ccid = 0;
+	GMTP_CHECK_EQ_U(gmtp_setsockopt(s, GMTP_SO_CCID, &ccid, sizeof(ccid)), GMTP_OK);
+	n = sizeof(ccid);
+	GMTP_CHECK_EQ_U(gmtp_getsockopt(s, GMTP_SO_CCID, &got, &n), GMTP_OK);
+	GMTP_CHECK_EQ_U(got, 0);
+
+	/* CCID 1 is not registered in #138. */
+	ccid = 1;
+	GMTP_CHECK_EQ_U(gmtp_setsockopt(s, GMTP_SO_CCID, &ccid, sizeof(ccid)), GMTP_ENOENT);
+	ccid = 255;
+	GMTP_CHECK_EQ_U(gmtp_setsockopt(s, GMTP_SO_CCID, &ccid, sizeof(ccid)), GMTP_EINVAL);
+	pref[0] = 0;
+	GMTP_CHECK_EQ_U(gmtp_setsockopt(s, GMTP_SO_CCID_PREF_LIST, pref, 1), GMTP_OK);
+
+	memset(&u, 0, sizeof(u));
+	u.struct_size = 80;
+	GMTP_CHECK_EQ_U(gmtp_setsockopt(s, GMTP_SO_CC_PARAMS, &u, sizeof(u)), GMTP_EINVAL);
+	u.struct_size = (uint32_t)sizeof(u);
+	GMTP_CHECK_EQ_U(gmtp_setsockopt(s, GMTP_SO_CC_PARAMS, &u, sizeof(u)), GMTP_OK);
+	n = sizeof(u);
+	GMTP_CHECK_EQ_U(gmtp_getsockopt(s, GMTP_SO_CC_PARAMS, &u, &n), GMTP_OK);
+	GMTP_CHECK_EQ_U(n, sizeof(u));
+
+	/* bind() must not lock the options. */
+	GMTP_CHECK_EQ_U(gmtp_bind(s, "127.0.0.1", 0), GMTP_OK);
+	ccid = 0;
+	GMTP_CHECK_EQ_U(gmtp_setsockopt(s, GMTP_SO_CCID, &ccid, sizeof(ccid)), GMTP_OK);
+
+	/* listen() locks them. */
+	GMTP_CHECK_EQ_U(gmtp_listen(s, 1), GMTP_OK);
+	GMTP_CHECK_EQ_U(gmtp_setsockopt(s, GMTP_SO_CCID, &ccid, sizeof(ccid)), GMTP_EINVAL);
+	gmtp_socket_free(s);
+
+	/* connect() also locks: a non-blocking connect that has sent REQUEST
+	 * (or even failed after lock) must refuse further CC option changes.
+	 * We lock by starting connect() against a local listening socket and
+	 * not waiting for the handshake. */
+	{
+		gmtp_socket *srv, *cl;
+		struct gmtp_lib_endpoint ep;
+		uint16_t port;
+
+		srv = gmtp_socket_new(0);
+		cl = gmtp_socket_new(0);
+		GMTP_CHECK(srv && cl);
+		GMTP_CHECK_EQ_U(gmtp_bind(srv, "127.0.0.1", 0), GMTP_OK);
+		GMTP_CHECK_EQ_U(gmtp_getsockname(srv, &ep), GMTP_OK);
+		port = ep.port;
+		GMTP_CHECK_EQ_U(gmtp_listen(srv, 1), GMTP_OK);
+		GMTP_CHECK_EQ_U(gmtp_set_nonblock(cl, 1), GMTP_OK);
+		GMTP_CHECK_EQ_U(gmtp_connect(cl, "127.0.0.1", port), GMTP_OK);
+			GMTP_CHECK_EQ_U(gmtp_setsockopt(cl, GMTP_SO_CCID, &ccid,
+						sizeof(ccid)), GMTP_EINVAL);
+		gmtp_socket_free(cl);
+		gmtp_socket_free(srv);
+	}
+}
 static int run_named(const char *name)
 {
 	if (strcmp(name, "api") == 0) {
 		GMTP_RUN(test_api);
+		GMTP_RUN(test_cc_sockopts_and_config);
 		return gmtp_test_failed_tests ? 1 : 0;
 	}
 	if (strcmp(name, "loopback-v4") == 0)
@@ -457,6 +534,7 @@ static int run_named(const char *name)
 	return 2;
 }
 
+
 int main(int argc, char **argv)
 {
 	int rc, any_fail = 0, any_run = 0;
@@ -465,6 +543,7 @@ int main(int argc, char **argv)
 		return run_named(argv[1]);
 
 	GMTP_RUN(test_api);
+	GMTP_RUN(test_cc_sockopts_and_config);
 	if (gmtp_test_failed_tests)
 		any_fail = 1;
 	any_run = 1;

@@ -28,6 +28,10 @@ extern "C" {
 #define GMTP_WIRE_RELAY_LEN     20    /* id[16] + ipv4[4] */
 #define GMTP_WIRE_MAX_RELAYS    69    /* GMTP_MAX_RELAY_NUM */
 #define GMTP_WIRE_VERSION       1
+#define GMTP_WIRE_CC_VAR_LEN    4   /* struct gmtp_hdr_cc */
+/* Profile 1 over UDP: types above this are discarded (P3). The native
+ * sentinel GMTP_WIRE_INVALID is 22 and must not be used for this test. */
+#define GMTP_UDP_MAX_TYPE       20
 
 /* Historical aliases used by the #67 tests. */
 #define GMTP_WIRE_IPPROTO_IANA         GMTP_IPPROTO_IANA
@@ -55,7 +59,8 @@ enum gmtp_wire_type {
 	GMTP_WIRE_FEEDBACK,
 	GMTP_WIRE_DELEGATE,
 	GMTP_WIRE_DELEGATE_REPLY,
-	GMTP_WIRE_INVALID
+	GMTP_WIRE_CC,                 /* 21: congestion-control negotiation */
+	GMTP_WIRE_INVALID             /* 22 */
 };
 
 enum gmtp_wire_err {
@@ -112,7 +117,10 @@ struct gmtp_wire_pkt {
 		} elect_req;
 		struct { uint8_t code; } elect_resp;
 		struct { struct gmtp_wire_relay relay; uint16_t port; } delegate;
+		struct { uint8_t version; uint8_t reserved; uint16_t elem_len; } cc;
 	} v;
+	uint8_t ext[128];
+	size_t ext_len;
 	struct gmtp_wire_relay relays[GMTP_WIRE_MAX_RELAYS];
 	size_t payload_off;
 	size_t payload_len;

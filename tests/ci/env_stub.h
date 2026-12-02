@@ -22,6 +22,10 @@ typedef __SIZE_TYPE__ size_t;
 #define true 1
 #define false 0
 #define NULL ((void *)0)
+#define UINT32_MAX (~(uint32_t)0)
+#define UINT64_MAX (~(uint64_t)0)
+#define INT64_MAX  ((int64_t)(UINT64_MAX >> 1))
+#define INT64_MIN  (-INT64_MAX - 1)
 
 #define gmtp_hal_memcpy(d, s, n)  __builtin_memcpy((d), (s), (n))
 #define gmtp_hal_memmove(d, s, n) __builtin_memmove((d), (s), (n))

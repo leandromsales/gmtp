@@ -14,9 +14,11 @@ gmtp-y += os-linux/gmtp_nf_hook.o os-linux/gmtp_core_compat.o
 gmtp-y += core/core.o core/wire/wire.o core/util/hash.o core/util/addr.o
 gmtp-y += core/fsm/fsm.o core/cc/mcc/mcc.o core/cc/mcc/mcc_equation.o
 gmtp-y += core/cc/ucc/ucc.o core/relay/relay.o
+gmtp-y += core/cc/cc.o core/cc/cc_math.o core/cc/cc_wire.o
+gmtp-y += core/cc/ccid0/ccid0.o
 
 gmtp-y += hash/hash.o hash/hash_client.o hash/hash_server.o hash/client.o
-gmtp-y += input.o minisocks.o output.o sockopt.o proto.o timer.o gmtp_hashtables.o
+gmtp-y += input.o minisocks.o output.o sockopt.o sysctl.o proto.o timer.o gmtp_hashtables.o
 # mcc_equation.o is the shared core copy (see os-linux/gmtp_core_compat.c).
 gmtp-y += mcc/mcc_proto.o mcc/mcc_input.o mcc/packet_history.o mcc/loss_interval.o
 gmtp_ipv4-y := ipv4.o

@@ -64,6 +64,27 @@ enum gmtp_err {
 #define GMTP_SO_GMTP_SPORT   4  /* uint16_t, inner GMTP source port */
 #define GMTP_SO_GMTP_DPORT   5  /* uint16_t, inner GMTP dest port */
 #define GMTP_SO_UNICAST      6  /* int, 1 = request the unicast tree */
+#define GMTP_SO_CCID            7  /* int, one CCID 0..0xFE */
+#define GMTP_SO_CCID_PREF_LIST  8  /* uint8_t[1..8], preference order */
+#define GMTP_SO_CC_PARAMS       9  /* struct gmtp_cc_params_user (88 octets) */
+
+#define GMTP_SESSION_CONFIG_VERSION 1
+
+struct gmtp_cc_params;   /* core/include/gmtp/cc.h */
+struct gmtp_cc_metrics;  /* core/include/gmtp/cc.h */
+
+typedef struct gmtp_session_config {
+	uint32_t struct_size;            /* sizeof(gmtp_session_config_t) */
+	uint32_t version;                /* GMTP_SESSION_CONFIG_VERSION */
+	uint8_t  ccid_pref[8];           /* CCIDs in preference order */
+	uint8_t  n_ccid_pref;            /* 0 = library default (CCID-0) */
+	uint8_t  strict;                 /* as GMTP_CC_PREF_STRICT */
+	uint8_t  ecn;                    /* 0 off, 1 classic, 2 L4S */
+	uint8_t  reserved[5];            /* MUST be 0 */
+	const struct gmtp_cc_params *cc_params; /* NULL = defaults */
+	uint64_t media_rate;             /* B/s, 0 = unset */
+	uint64_t max_tx_rate;            /* B/s, 0 = unlimited */
+} gmtp_session_config_t;
 
 struct gmtp_lib_endpoint {
 	uint8_t family;     /* 4 or 6 */
@@ -107,6 +128,14 @@ int gmtp_loop_wakeup(gmtp_loop *loop);
 const char *gmtp_loop_backend_name(const gmtp_loop *loop);
 
 gmtp_socket *gmtp_socket_new(gmtp_loop *loop);
+void gmtp_session_config_init(gmtp_session_config_t *cfg);
+gmtp_socket *gmtp_socket_new_with_config(gmtp_loop *loop,
+					 const gmtp_session_config_t *cfg,
+					 int *err);
+/* Negotiated CCID (0..0xFE) once handshake+confirmation are done;
+ * GMTP_ENOTCONN before that. Never returns a positive error. */
+int gmtp_socket_get_ccid(const gmtp_socket *s);
+int gmtp_socket_get_cc_info(const gmtp_socket *s, struct gmtp_cc_metrics *out);
 void gmtp_socket_free(gmtp_socket *s);
 
 /* host may be NULL (any), "127.0.0.1", "::1", or a hostname. port 0 = ephemeral. */

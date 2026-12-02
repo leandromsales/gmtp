@@ -5,6 +5,7 @@
  * tests/vectors/gmtp-over-udp/.
  */
 #include "gmtp_udp.h"
+#include "gmtp/cc.h"
 #include "gmtp/proto.h"
 #include "gmtp/hash.h"
 #include "gmtp/addr.h"
@@ -33,6 +34,7 @@ static int opt_known(uint8_t typ)
 	case GMTP_UDP_OPT_CHANNEL:
 	case GMTP_UDP_OPT_UNICAST:
 	case GMTP_UDP_OPT_ORIGIN:
+	case GMTP_UDP_OPT_CC:
 		return 1;
 	default:
 		return 0;
@@ -152,7 +154,11 @@ static enum gmtp_udp_rule parse_options(const uint8_t *buf, size_t end,
 		if (length < 2 || (size_t)off + length > end)
 			return GMTP_UDP_O1;
 		if (opt_known(typ) && !opt_repeatable(typ)) {
-			unsigned int bit = typ == GMTP_UDP_OPT_ORIGIN ? 16u : typ;
+			unsigned int bit = typ;
+			if (typ == GMTP_UDP_OPT_ORIGIN)
+				bit = 16u;
+			else if (typ == GMTP_UDP_OPT_CC)
+				bit = 17u;
 			if (seen & (1u << bit))
 				return GMTP_UDP_O3;
 			seen |= (1u << bit);
@@ -221,6 +227,16 @@ static enum gmtp_udp_rule check_opt_value(const struct gmtp_udp_opt *o)
 		      v[1] == GMTP_IPPROTO_UDP))
 			return GMTP_UDP_O4;
 		return GMTP_UDP_OK;
+	case GMTP_UDP_OPT_CC: {
+		const uint8_t *elems;
+		size_t elen;
+
+		if (o->length < 4 || o->val_len < 2)
+			return GMTP_UDP_O4;
+		if (gmtp_cc_wire_parse_udp_opt(o->val, o->val_len, &elems, &elen) < 0)
+			return GMTP_UDP_O4;
+		return GMTP_UDP_OK;
+	}
 	default:
 		return GMTP_UDP_OK; /* unknown skip-bit options already accepted */
 	}
@@ -277,6 +293,15 @@ static enum gmtp_udp_rule check_o5(const struct gmtp_udp_pkt *pkt, int k,
 			break;
 		case GMTP_UDP_OPT_UNICAST:
 			if (itype != GMTP_WIRE_REQUEST)
+				return GMTP_UDP_O5;
+			break;
+		case GMTP_UDP_OPT_CC:
+			if (!(itype == GMTP_WIRE_REQUEST ||
+			      itype == GMTP_WIRE_REGISTER ||
+			      itype == GMTP_WIRE_REQUESTNOTIFY ||
+			      itype == GMTP_WIRE_REGISTER_REPLY ||
+			      itype == GMTP_WIRE_ACK ||
+			      itype == GMTP_WIRE_FEEDBACK))
 				return GMTP_UDP_O5;
 			break;
 		case GMTP_UDP_OPT_CHANNEL:
@@ -537,7 +562,7 @@ enum gmtp_udp_rule gmtp_udp_receive(const uint8_t *payload, size_t len,
 		return GMTP_UDP_P1;
 	if ((payload[s->inner_off] & 0x3u) >= 2)
 		return GMTP_UDP_P2;
-	if ((((payload[s->inner_off] >> 2) & 0x1fu) > 20))
+	if ((((payload[s->inner_off] >> 2) & 0x1fu) > GMTP_UDP_MAX_TYPE))
 		return GMTP_UDP_P3;
 	if (!gmtp_wire_fixed_padding_ok(payload + s->inner_off, s->inner_len))
 		return GMTP_UDP_P4;

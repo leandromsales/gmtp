@@ -23,7 +23,13 @@ int relayd_format_metrics(const struct relayd_metrics *m, char *buf,
 			     "\"gmtp_join_latency_ms_sum\":%llu,"
 			     "\"gmtp_join_latency_ms_count\":%llu,"
 			     "\"gmtp_packet_loss_total\":%llu,"
-			     "\"gmtp_continuity_ratio\":%.6f"
+			     "\"gmtp_continuity_ratio\":%.6f,"
+			     "\"gmtp_cc_floor_excluded_total\":%llu,"
+			     "\"gmtp_cc_l4s_classic_detected\":%llu,"
+			     "\"gmtp_cc_events_total_ignored_select\":%llu,"
+			     "\"gmtp_cc_events_total_failed_confirm\":%llu,"
+			     "\"gmtp_cc_events_total_malformed\":%llu,"
+			     "\"gmtp_cc_events_total_queue_drop\":%llu"
 			     "}",
 			     (unsigned long long)m->trunk_copies_in,
 			     (unsigned long long)m->fanout_copies_out,
@@ -34,7 +40,13 @@ int relayd_format_metrics(const struct relayd_metrics *m, char *buf,
 			     (unsigned long long)m->join_latency_ms_sum,
 			     (unsigned long long)m->join_latency_ms_count,
 			     (unsigned long long)m->packet_loss_total,
-			     m->continuity_ratio);
+			     m->continuity_ratio,
+			     (unsigned long long)m->cc_floor_excluded_total,
+			     (unsigned long long)m->cc_l4s_classic_detected,
+			     (unsigned long long)m->cc_events_ignored_select,
+			     (unsigned long long)m->cc_events_failed_confirm,
+			     (unsigned long long)m->cc_events_malformed,
+			     (unsigned long long)m->cc_events_queue_drop);
 	} else {
 		n = snprintf(buf, cap,
 			     "# TYPE gmtp_trunk_copies_in counter\n"
@@ -63,6 +75,18 @@ int relayd_format_metrics(const struct relayd_metrics *m, char *buf,
 			     "# TYPE gmtp_continuity_ratio gauge\n"
 			     "# HELP gmtp_continuity_ratio Delivered packets over expected packets\n"
 			     "gmtp_continuity_ratio %.6f\n"
+			     "# TYPE gmtp_cc_floor_excluded_total counter\n"
+			     "# HELP gmtp_cc_floor_excluded_total Reporter slots excluded for being below the floor\n"
+			     "gmtp_cc_floor_excluded_total{leg=\"down\",role=\"tx\"} %llu\n"
+			     "# TYPE gmtp_cc_l4s_classic_detected counter\n"
+			     "# HELP gmtp_cc_l4s_classic_detected Classic-ECN bottleneck detections in L4S mode\n"
+			     "gmtp_cc_l4s_classic_detected{leg=\"down\",role=\"tx\"} %llu\n"
+			     "# TYPE gmtp_cc_events_total counter\n"
+			     "# HELP gmtp_cc_events_total CC negotiation and queue events by reason\n"
+			     "gmtp_cc_events_total{reason=\"ignored_select\"} %llu\n"
+			     "gmtp_cc_events_total{reason=\"failed_confirm\"} %llu\n"
+			     "gmtp_cc_events_total{reason=\"malformed\"} %llu\n"
+			     "gmtp_cc_events_total{reason=\"queue_drop\"} %llu\n"
 			     "# EOF\n",
 			     (unsigned long long)m->trunk_copies_in,
 			     (unsigned long long)m->fanout_copies_out,
@@ -71,7 +95,13 @@ int relayd_format_metrics(const struct relayd_metrics *m, char *buf,
 			     (unsigned)m->active_receivers,
 			     (unsigned long long)m->join_latency_ms_last,
 			     (unsigned long long)m->packet_loss_total,
-			     m->continuity_ratio);
+			     m->continuity_ratio,
+			     (unsigned long long)m->cc_floor_excluded_total,
+			     (unsigned long long)m->cc_l4s_classic_detected,
+			     (unsigned long long)m->cc_events_ignored_select,
+			     (unsigned long long)m->cc_events_failed_confirm,
+			     (unsigned long long)m->cc_events_malformed,
+			     (unsigned long long)m->cc_events_queue_drop);
 	}
 	if (n < 0 || (size_t)n >= cap)
 		return GMTP_ENOBUFS;

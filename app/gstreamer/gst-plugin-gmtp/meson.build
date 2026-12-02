@@ -52,12 +52,24 @@ if have_libgmtp
     '../../../core/util/hash.c',
     '../../../core/util/addr.c',
     '../../../transport/udp/gmtp_udp.c',
+    '../../../core/core.c',
+    '../../../core/fsm/fsm.c',
+    '../../../core/relay/relay.c',
+    '../../../core/cc/mcc/mcc_equation.c',
+    '../../../core/cc/mcc/mcc.c',
+    '../../../core/cc/ucc/ucc.c',
+    '../../../core/cc/cc.c',
+    '../../../core/cc/cc_math.c',
+    '../../../core/cc/cc_wire.c',
+    '../../../core/cc/ccid0/ccid0.c',
+    '../../../hal/mock/gmtp_hal_mock.c',
   )
   libgmtp_inc = include_directories(
     '../../../lib/libgmtp/include',
     '../../../lib/libgmtp/src',
     '../../../core/include',
     '../../../hal/include',
+    '../../../hal/mock',
     '../../../transport/udp',
   )
   libgmtp_args = []

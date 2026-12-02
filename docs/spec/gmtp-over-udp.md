@@ -142,6 +142,7 @@ Options use a type-length-value format. **Type** is one octet. For every type ex
 | 0x07 | CHANNEL | 4 | Handle (2 octets, BE, not 0): the relay-side GMTP port of a reporter-channel hop. Direction rule (rule O5): on a datagram sent to a relay it MUST equal the inner `dport`; on a datagram sent by a relay it MUST equal the inner `sport` (Section 8.5) | K=0, inner type ACK (9), ELECT_REQUEST (14), ELECT_RESPONSE (15), CLOSE (16) or RESET (17) |
 | 0x08 | UNICAST | 2 | none: the sender asks for the unicast tree (Section 8.4). Sent only by a client to its relay; never forwarded | K=0, inner type REQUEST (0) |
 | 0x84 | ORIGIN | 8 (IPv4) or 20 (IPv6) | Family (1 octet: 4 or 6, and Length MUST match it); IP protocol (1 octet: 100, 254, or 17 for UDP; any other value is invalid, rule O4); original source address | any datagram; set by a gateway (Section 9); informational, skip bit set; ignored in K=1; per-hop, not forwarded across a relay's other legs (Section 7.4) |
+| 0x85 | CC | 4 + N (N padded to a multiple of 4) | Version (1 octet, 1); Reserved (1 octet, 0); then CC elements of `docs/spec/congestion-control-ccid.md` Section 8.2 (OFFER, SELECT, FEEDBACK, PAD). Skip bit set. Per-hop, not forwarded across a relay's other legs (Section 7.4) | K=0; OFFER in REQUEST (0) and REGISTER (3); SELECT in REQUESTNOTIFY (1) and REGISTER_REPLY (4); FEEDBACK in ACK (9) and FEEDBACK (18). The native packet type 21 (`GMTP_PKT_CC`) MUST NOT appear over UDP |
 
 An option that appears in a datagram where the last column does not allow it MUST cause the datagram to be discarded (rule O5). Unknown options with the skip bit set are allowed anywhere and ignored.
 
@@ -176,7 +177,7 @@ A receiver processes a UDP datagram that arrives on a GMTP-UDP socket in the ord
 | O1 | option syntax: an option header is truncated, Length < 2, or an option runs past Shim Len x 4 |
 | O2 | an option with an unknown type and the skip bit clear |
 | O3 | a known option that is not repeatable (anything except PAD1, PADN and ADDR6) appears twice |
-| O4 | a known option has the wrong Length or an invalid value: KEEPALIVE Length != 10, Kind > 2, Reserved != 0, or Kind 0 with Size != 0; PATH_TOKEN or COOKIE Length != 10; TARGET with Family not 4 or 6, Length not 10 (Family 4) or 22 (Family 6), Reserved != 0 or port 0; ADDR6 Length != 20; ORIGIN with Family not 4 or 6, Length not 8 (Family 4) or 20 (Family 6), or IP protocol not 100, 254 or 17; CHANNEL Length != 4 or handle 0; UNICAST Length != 2 |
+| O4 | a known option has the wrong Length or an invalid value: KEEPALIVE Length != 10, Kind > 2, Reserved != 0, or Kind 0 with Size != 0; PATH_TOKEN or COOKIE Length != 10; TARGET with Family not 4 or 6, Length not 10 (Family 4) or 22 (Family 6), Reserved != 0 or port 0; ADDR6 Length != 20; ORIGIN with Family not 4 or 6, Length not 8 (Family 4) or 20 (Family 6), or IP protocol not 100, 254 or 17; CHANNEL Length != 4 or handle 0; UNICAST Length != 2; CC (0x85) with Length < 4, Version != 1, or a malformed element container |
 | O6 | K = 1 and the datagram carries no KEEPALIVE option (a second one is O3) |
 | O7 | K = 1 and the KEEPALIVE is a probe (Kind 1) whose Size is neither 0 nor the UDP payload length, or a probe-ack (Kind 2) followed by any octet after the shim |
 
@@ -188,7 +189,7 @@ If K = 1, the receiver then applies rule O5 to the options (only PAD1, PADN, KEE
 
 | Rule | Discard if |
 | --- | --- |
-| O5 | an option appears in a datagram where Section 4.3 does not allow it: KEEPALIVE with K = 0; TARGET outside REQUEST and REGISTER; UNICAST outside REQUEST; CHANNEL outside types 9, 14, 15, 16, 17, or with a handle that violates the direction rule of Section 4.3: at a relay the handle MUST equal the inner `dport`, at a client or reporter it MUST equal the inner `sport`, and a receiver that has no role (a stateless codec that checks one datagram) accepts either |
+| O5 | an option appears in a datagram where Section 4.3 does not allow it: KEEPALIVE with K = 0; TARGET outside REQUEST and REGISTER; UNICAST outside REQUEST; CC (0x85) outside REQUEST/REGISTER (OFFER), REQUESTNOTIFY/REGISTER_REPLY (SELECT) or ACK/FEEDBACK (FEEDBACK); CHANNEL outside types 9, 14, 15, 16, 17, or with a handle that violates the direction rule of Section 4.3: at a relay the handle MUST equal the inner `dport`, at a client or reporter it MUST equal the inner `sport`, and a receiver that has no role (a stateless codec that checks one datagram) accepts either |
 | A1 | an ADDR6 option is invalid for the packet (Section 10.2): unknown or reserved field id (0, 3, or > 5); field id not allowed for the inner type; Index out of range; the IPv4 field it replaces is not 0.0.0.0; the same (field id, Index) twice; field id 5 with no relay entry in the payload |
 
 **Last.** P7: the inner type is not implemented by the endpoint (Section 5.4). Then the packet goes to stage 3 of demultiplexing (Section 6.4), where two more rules apply:
@@ -295,11 +296,11 @@ Offsets below are relative to the start of the variable part (octet 36 of the pa
 
 **DATA (8)**: 0..3 `tstamp` (LE, ms, `jiffies_to_msecs`).
 
-**ACK (9)**: 0..3 `orig_tstamp` (LE).
+**ACK (9)**: 0..3 `orig_tstamp` (LE). A native ACK may carry a congestion-control extension (magic 0xC7, `docs/spec/congestion-control-ccid.md` Section 8.3.4) after the variable part; a GMTP-UDP gateway MUST strip that extension when translating either way (Sections 9.2 and 9.4) and carry the FEEDBACK element in option 0x85 instead.
 
 **DATAACK (10)**: 0..3 `tstamp` (LE); 4..7 `orig_tstamp` (LE).
 
-**FEEDBACK (18)**: 0..3 `orig_tstamp` (LE); 4 `nclients`; 5..7 padding (0).
+**FEEDBACK (18)**: 0..3 `orig_tstamp` (LE); 4 `nclients`; 5..7 padding (0). The same 0xC7 extension rule as ACK (9) applies; gateways strip it and use option 0x85.
 
 **RESET (17)**: 0 `reset_code` (`enum gmtp_reset_codes`, 0..9); 1..3 `reset_data` (for `GMTP_RESET_CODE_PACKET_ERROR`, octet 1 is the type of the offending packet).
 
@@ -327,7 +328,7 @@ A GMTP-UDP receiver MUST apply these checks, in the place given by Section 4.4, 
 | --- | --- |
 | P1 | inner length < 36 |
 | P2 | version is 2 or 3 (0 and 1 are both GMTP v1, Section 5.2) |
-| P3 | type > 20 (`GMTP_PKT_INVALID` is 21) |
+| P3 | type > `GMTP_UDP_MAX_TYPE` (20). The native sentinel `GMTP_PKT_INVALID` / `GMTP_WIRE_INVALID` is 22 and MUST NOT be used as this limit: native type 21 (`GMTP_PKT_CC`) is not carried over UDP and is discarded here |
 | P4 | a fixed-header padding bit is 1: octet 0 bit 7, octet 1, octet 3 bits 7..3 (bits 15..11 of the hdrlen word), octet 5 bits 7..6, octets 10..11 |
 | P5 | `hdrlen < 36 + variable_len(type)` or `hdrlen > inner length` |
 | P6 | REGISTER_REPLY or ROUTE_NOTIFY with `nrelays > 69` or `hdrlen < 38 + 20 x nrelays` |
@@ -453,7 +454,7 @@ A NAT can change the client's public address or port during a connection (NAT re
 - The responder stores the token with the connection.
 - When a datagram matches a connection on everything except the remote IP address or UDP port: if the connection has a token and the datagram carries the same token, the responder MUST validate the new path ([RFC9000] Section 8.2): it sends a Kind 1 probe with a fresh nonce and a COOKIE to the new UDP endpoint, within the three-times budget that the datagrams received from the new endpoint give (Section 7.3), and it MUST switch the connection to the new endpoint only after it receives from that endpoint the probe-ack with the same nonce and the same COOKIE. Until then it keeps sending to the old endpoint. If the connection has no token, or the token differs, the datagram MUST be treated as unmatched (Section 6.4, item 4).
 - After the switch the responder restarts DPLPMTUD on the new path from BASE_PLPMTU.
-- **Per-hop options.** PATH_TOKEN, COOKIE, ORIGIN, KEEPALIVE, TARGET and UNICAST describe one UDP leg between two endpoints. A relay or gateway MUST NOT copy any of them into a datagram that it sends on another leg. When it forwards a reporter-channel packet (Section 8.5) or a unicast-tree packet (Section 8.4), the forwarded datagram carries only the options that the relay creates for that leg (CHANNEL on the reporter channel, none on the unicast tree), and its own token or COOKIE only where it needs one for that leg. Each leg has its own token, chosen by the initiator of the leg: the client's token is held by the relay as responder and is never sent to a reporter or to any other host.
+- **Per-hop options.** PATH_TOKEN, COOKIE, ORIGIN, KEEPALIVE, TARGET, UNICAST and CC (0x85) describe one UDP leg between two endpoints. A relay or gateway MUST NOT copy any of them into a datagram that it sends on another leg. When it forwards a reporter-channel packet (Section 8.5) or a unicast-tree packet (Section 8.4), the forwarded datagram carries only the options that the relay creates for that leg (CHANNEL on the reporter channel, none on the unicast tree), and its own token or COOKIE only where it needs one for that leg. Each leg has its own token, chosen by the initiator of the leg: the client's token is held by the relay as responder and is never sent to a reporter or to any other host.
 - The token is not a security credential against an on-path attacker; Section 11.
 
 ## 8. Mapping GMTP functions onto UDP (normative)
@@ -567,7 +568,7 @@ A gateway has a native side (raw IP protocol 100 socket or the kernel module) an
 1. Validate the native packet with Section 5.4 (rules P1..P7). Version 0 is valid (Section 5.2).
 2. Take the IP payload as the inner packet. If its version is 0, set it to 1 (octet 0, bits 1..0); this is the only change to a packet that needs no other rewriting.
 3. Rewrite the address fields listed in 9.3 if needed, apply the port rewriting of the unicast tree (Section 8.4) to DATA and of the reporter channel (Section 8.5) to reporter traffic, and apply the relay-list rule of Section 6.5.
-4. Build the shim: K=0, C=1, Inner Profile 1, ORIGIN option (family 4, protocol 100 or 254, native source address), and the CHANNEL option on reporter-channel packets.
+4. Build the shim: K=0, C=1, Inner Profile 1, ORIGIN option (family 4, protocol 100 or 254, native source address), and the CHANNEL option on reporter-channel packets. If the native packet is ACK or FEEDBACK with a 0xC7 congestion-control extension, strip the extension from the inner header (so `hdrlen` covers only the Profile 1 variable part) and place its elements in a CC (0x85) option. A native `GMTP_PKT_CC` (type 21) is terminated at the gateway and MUST NOT be placed in a UDP datagram.
 5. Compute the Shim Checksum over the result and send to the UDP peer endpoint of the table entry, with the UDP checksum.
 
 The legacy vectors of Section 13 show steps 2, 4 and 5 for each kernel builder that sends version 0.
@@ -585,7 +586,7 @@ A gateway that rewrites a packet MUST recompute the Shim Checksum.
 ### 9.4 UDP to native
 
 1. Validate the shim and the inner packet (Sections 4.4 and 5.4). Control messages (K=1) are handled locally and never forwarded to the native side.
-2. Strip the UDP header and the shim; drop the options after using them (TARGET selects the native server, PATH_TOKEN and COOKIE stay in the table, ADDR6 is applied by rewriting per 9.3, CHANNEL is mapped by the handle table). Remove any header extension (Section 5.4).
+2. Strip the UDP header and the shim; drop the options after using them (TARGET selects the native server, PATH_TOKEN and COOKIE stay in the table, ADDR6 is applied by rewriting per 9.3, CHANNEL is mapped by the handle table, a CC 0x85 FEEDBACK element is rewritten as a native ACK/FEEDBACK 0xC7 extension, and an OFFER or SELECT is terminated on the UDP side — negotiation does not cross the gateway). Remove any other header extension (Section 5.4).
 3. Send the inner packet as an IPv4 packet with protocol 100 (or 254 when configured, see 9.5) **from the gateway's own address**. The gateway MUST NOT use the ORIGIN address or the UDP peer's address as the IP source (that would be spoofing). TTL 64, as `gmtp_inter_build_register()` uses.
 4. A REQUEST from a UDP client towards a native server is sent by the gateway as a native REQUEST from the gateway (the gateway acts as the client's relay); the native TTL-1 interception is not used across a gateway.
 

@@ -99,7 +99,7 @@ static void fill_random(struct gmtp_wire_pkt *p, unsigned int type)
 GMTP_TEST(test_varlen_table)
 {
 	static const unsigned int expect[GMTP_WIRE_INVALID] = {
-		0, 36, 0, 16, 2, 2, 0, 0, 4, 4, 8, 0, 0, 0, 17, 1, 0, 4, 8, 24, 24
+		0, 36, 0, 16, 2, 2, 0, 0, 4, 4, 8, 0, 0, 0, 17, 1, 0, 4, 8, 24, 24, 4
 	};
 	unsigned int t;
 

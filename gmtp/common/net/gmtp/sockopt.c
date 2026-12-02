@@ -36,6 +36,91 @@ static int gmtp_setsockopt_flowname(struct gmtp_sock *gp, sockptr_t optval,
 	return 0;
 }
 
+
+static int gmtp_ccid_registered(__u8 ccid)
+{
+	/* Only CCID-0 is built in #138; CCIDs 1-4 arrive in #139-#142. */
+	return ccid == 0;
+}
+
+static int gmtp_ccid_allowed(__u8 ccid)
+{
+	char buf[64];
+	char *p, *tok;
+	unsigned long v;
+	char *end;
+
+	if (ccid == 0)
+		return 1;
+	memcpy(buf, sysctl_gmtp_cc_allowed, sizeof(buf));
+	buf[sizeof(buf) - 1] = 0;
+	p = buf;
+	while (*p) {
+		while (*p == ' ' || *p == '\t' || *p == ',')
+			p++;
+		if (!*p)
+			break;
+		tok = p;
+		while (*p && *p != ' ' && *p != '\t' && *p != ',')
+			p++;
+		if (*p)
+			*p++ = 0;
+		end = NULL;
+		v = simple_strtoul(tok, &end, 10);
+		if (end && end != tok && *end == 0 && v == ccid)
+			return 1;
+	}
+	return 0;
+}
+
+static int gmtp_pref_valid(const __u8 *pref, unsigned int n)
+{
+	unsigned int i, j;
+
+	if (n < 1 || n > 8)
+		return 0;
+	for (i = 0; i < n; i++) {
+		if (pref[i] == 255)
+			return 0;
+		for (j = i + 1; j < n; j++)
+			if (pref[i] == pref[j])
+				return 0;
+	}
+	return 1;
+}
+
+static int gmtp_apply_pref(struct gmtp_sock *gp, const __u8 *pref, unsigned int n)
+{
+	__u8 tmp[9];
+	unsigned int i, has0 = 0;
+
+	if (!gmtp_pref_valid(pref, n))
+		return -EINVAL;
+	for (i = 0; i < n; i++) {
+		if (!gmtp_ccid_registered(pref[i]))
+			return -ENOENT;
+		if (!gmtp_ccid_allowed(pref[i]))
+			return -EPERM;
+		if (pref[i] == 0)
+			has0 = 1;
+	}
+	memcpy(tmp, pref, n);
+	if (!gp->cc_strict && !has0) {
+		if (n >= 8)
+			return -EINVAL;
+		tmp[n++] = 0;
+	}
+	memcpy(gp->ccid_pref, tmp, n);
+	gp->n_ccid_pref = n;
+	gp->ccid = tmp[0];
+	return 0;
+}
+
+static int gmtp_cc_locked(const struct sock *sk)
+{
+	return sk->sk_state != GMTP_CLOSED;
+}
+
 static int do_gmtp_setsockopt(struct sock *sk, int level, int optname,
 		sockptr_t optval, unsigned int optlen)
 {
@@ -44,6 +129,86 @@ static int do_gmtp_setsockopt(struct sock *sk, int level, int optname,
 
 	gmtp_print_function();
 	gmtp_print_debug("Set optname: %d | optlen: %u (MAX: %u)", optname, optlen, GMTP_FLOWNAME_LEN);
+
+	if (optname == GMTP_SOCKOPT_CCID ||
+	    optname == GMTP_SOCKOPT_CCID_PREF_LIST ||
+	    optname == GMTP_SOCKOPT_CC_PARAMS ||
+	    optname == GMTP_SOCKOPT_CC_INFO) {
+		__u8 pref[8];
+		int err2 = 0;
+
+		lock_sock(sk);
+		if (optname == GMTP_SOCKOPT_CC_INFO) {
+			err2 = -ENOPROTOOPT;
+			goto cc_out;
+		}
+		if (gmtp_cc_locked(sk)) {
+			err2 = -EISCONN;
+			goto cc_out;
+		}
+		if (optname == GMTP_SOCKOPT_CCID) {
+			int ccid;
+
+			if (optlen < sizeof(int)) {
+				err2 = -EINVAL;
+				goto cc_out;
+			}
+			if (copy_from_sockptr(&ccid, optval, sizeof(ccid))) {
+				err2 = -EFAULT;
+				goto cc_out;
+			}
+			if (ccid < 0 || ccid > 0xFE) {
+				err2 = -EINVAL;
+				goto cc_out;
+			}
+			pref[0] = (__u8)ccid;
+			err2 = gmtp_apply_pref(gp, pref, 1);
+		} else if (optname == GMTP_SOCKOPT_CCID_PREF_LIST) {
+			if (optlen < 1 || optlen > 8) {
+				err2 = -EINVAL;
+				goto cc_out;
+			}
+			if (copy_from_sockptr(pref, optval, optlen)) {
+				err2 = -EFAULT;
+				goto cc_out;
+			}
+			err2 = gmtp_apply_pref(gp, pref, optlen);
+		} else { /* CC_PARAMS */
+			struct gmtp_cc_params_user u;
+			unsigned int i;
+
+			if (optlen < sizeof(u)) {
+				err2 = -EINVAL;
+				goto cc_out;
+			}
+			if (copy_from_sockptr(&u, optval, sizeof(u))) {
+				err2 = -EFAULT;
+				goto cc_out;
+			}
+			if (u.struct_size < sizeof(u)) {
+				err2 = -EINVAL;
+				goto cc_out;
+			}
+			for (i = 0; i < 5; i++) {
+				if (u.reserved[i]) {
+					err2 = -EINVAL;
+					goto cc_out;
+				}
+			}
+			if (u.ecn > 2 || u.ucc_mode > 1) {
+				err2 = -EINVAL;
+				goto cc_out;
+			}
+			gp->cc_params = u;
+			gp->cc_strict = !!(u.flags & GMTP_CC_PREF_STRICT);
+			err2 = 0;
+		}
+cc_out:
+		release_sock(sk);
+		if (err2)
+			pr_warn("gmtp_setsockopt error: %d\n", err2);
+		return err2;
+	}
 
 	if (optlen < (int)sizeof(int))
 		return -EINVAL;
@@ -166,7 +331,10 @@ static int do_gmtp_getsockopt(struct sock *sk, int level, int optname,
 	if (get_user(len, optlen))
 		return -EFAULT;
 
-	if (len < (int)sizeof(int))
+	if (optname != GMTP_SOCKOPT_CCID_PREF_LIST &&
+	    optname != GMTP_SOCKOPT_CC_PARAMS &&
+	    optname != GMTP_SOCKOPT_CC_INFO &&
+	    len < (int)sizeof(int))
 		return -EINVAL;
 
 	gp = gmtp_sk(sk);
@@ -204,6 +372,50 @@ static int do_gmtp_getsockopt(struct sock *sk, int level, int optname,
 		gmtp_pr_debug("GMTP_SOCKOPT_NDP_SENT");
 		val = (int) gp->ndp_sent;
 		break;
+	case GMTP_SOCKOPT_CCID:
+		val = (int)gp->ccid;
+		break;
+	case GMTP_SOCKOPT_CCID_PREF_LIST: {
+		unsigned int n = gp->n_ccid_pref ? gp->n_ccid_pref : 1;
+		__u8 tmp[8];
+
+		if (n > 8)
+			n = 8;
+		if (len < (int)n)
+			return -EINVAL;
+		memcpy(tmp, gp->ccid_pref, n);
+		if (put_user((int)n, optlen) || copy_to_user(optval, tmp, n))
+			return -EFAULT;
+		return 0;
+	}
+	case GMTP_SOCKOPT_CC_PARAMS: {
+		struct gmtp_cc_params_user u = gp->cc_params;
+
+		if (u.struct_size == 0)
+			u.struct_size = sizeof(u);
+		if (len < (int)sizeof(u))
+			return -EINVAL;
+		if (put_user((int)sizeof(u), optlen) ||
+		    copy_to_user(optval, &u, sizeof(u)))
+			return -EFAULT;
+		return 0;
+	}
+	case GMTP_SOCKOPT_CC_INFO: {
+		struct gmtp_cc_info info;
+
+		memset(&info, 0, sizeof(info));
+		info.struct_size = sizeof(info);
+		info.ccid = gp->ccid;
+		info.ecn = gp->cc_params.ecn;
+		info.allowed_rate = gp->tx_ucc_rate;
+		info.pacing_rate = gp->tx_ucc_rate;
+		if (len < (int)sizeof(info))
+			return -EINVAL;
+		if (put_user((int)sizeof(info), optlen) ||
+		    copy_to_user(optval, &info, sizeof(info)))
+			return -EFAULT;
+		return 0;
+	}
 	default:
 		return -ENOPROTOOPT;
 	}

@@ -34,6 +34,7 @@ extern "C" {
 #define GMTP_UDP_OPT_CHANNEL      0x07u
 #define GMTP_UDP_OPT_UNICAST      0x08u
 #define GMTP_UDP_OPT_ORIGIN       0x84u
+#define GMTP_UDP_OPT_CC           0x85u  /* CCID negotiation, Section 8.4 */
 
 #define GMTP_UDP_KA_KEEPALIVE     0u
 #define GMTP_UDP_KA_PROBE         1u

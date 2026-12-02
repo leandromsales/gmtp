@@ -5,9 +5,12 @@
 #include "gmtp/libgmtp.h"
 #include "gmtp/wire.h"
 #include "gmtp/addr.h"
+#include "gmtp/cc.h"
+#include "gmtp/core.h"
 #include "gmtp_udp.h"
 #include "os_udp.h"
 #include "loop_priv.h"
+#include "gmtp_hal_mock.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -35,6 +38,8 @@ struct gmtp_pend {
 	uint16_t gmtp_sport;
 	uint16_t gmtp_dport;
 	uint32_t seq;
+	uint8_t offer[32];
+	uint8_t offer_len;
 };
 
 struct gmtp_socket {
@@ -52,6 +57,18 @@ struct gmtp_socket {
 	uint8_t flowname[GMTP_LIB_FLOWNAME_LEN];
 	uint8_t has_flowname;
 	uint8_t unicast;
+	uint8_t cc_locked;
+	uint8_t cc_confirmed;
+	uint8_t cc_strict;
+	uint8_t ccid;
+	uint8_t n_ccid_pref;
+	uint8_t ccid_pref[8];
+	uint8_t cc_ecn;
+	struct gmtp_cc_params cc_params;
+	struct gmtp_cc_leg_state cc_leg;
+	uint8_t cc_leg_ready;
+	uint64_t media_rate;
+	uint64_t max_tx_rate;
 	struct gmtp_hal_addr local;
 	struct gmtp_hal_addr remote;
 	uint16_t local_udp;
@@ -88,6 +105,115 @@ static const char *const gmtp_err_names[] = {
 	"i/o error"
 };
 
+
+static struct gmtp_core *lib_core;
+
+static struct gmtp_core *lib_get_core(void)
+{
+	if (!lib_core) {
+		/* Interim user-space HAL is the in-tree mock; seed caps + RNG. */
+		gmtp_mock_reset();
+		(void)gmtp_core_create(0, &lib_core);
+	}
+	return lib_core;
+}
+
+
+static int cc_is_locked(const gmtp_socket *s)
+{
+	return s->cc_locked || s->listening || s->connected;
+}
+
+static int apply_pref(gmtp_socket *s, const uint8_t *pref, uint8_t n, int strict)
+{
+	uint8_t tmp[8];
+	uint8_t m = n;
+	unsigned i;
+	struct gmtp_core *core = lib_get_core();
+
+	if (!s || (n && !pref))
+		return GMTP_EINVAL;
+	if (n > 8)
+		return GMTP_EINVAL;
+	if (n)
+		memcpy(tmp, pref, n);
+	if (gmtp_cc_pref_prepare(tmp, &m, strict) != GMTP_OK)
+		return GMTP_EINVAL;
+	for (i = 0; i < m; i++) {
+		if (!gmtp_cc_find(core, tmp[i]))
+			return GMTP_ENOENT;
+		if (!gmtp_cc_allowed(core, tmp[i]))
+			return GMTP_ENOTSUP;
+	}
+	memcpy(s->ccid_pref, tmp, m);
+	s->n_ccid_pref = m;
+	s->cc_strict = strict ? 1 : 0;
+	s->ccid = tmp[0];
+	return GMTP_OK;
+}
+
+static void socket_cc_defaults(gmtp_socket *s)
+{
+	uint8_t pref[1] = { 0 };
+
+	gmtp_cc_params_init(&s->cc_params);
+	s->ccid = 0;
+	s->n_ccid_pref = 0;
+	s->cc_strict = 0;
+	s->cc_ecn = 0;
+	s->cc_locked = 0;
+	s->cc_confirmed = 0;
+	s->cc_leg_ready = 0;
+	s->media_rate = 0;
+	s->max_tx_rate = 0;
+	(void)apply_pref(s, pref, 1, 0);
+}
+
+static int ensure_cc_leg(gmtp_socket *s, uint8_t role)
+{
+	int rc;
+
+	if (s->cc_leg_ready)
+		return GMTP_OK;
+	rc = gmtp_cc_leg_init(&s->cc_leg, lib_get_core(), s->ccid, &s->cc_params,
+			      GMTP_CC_LEG_UNICAST, role, 0);
+	if (rc != GMTP_OK)
+		return rc;
+	gmtp_cc_leg_set_pref(&s->cc_leg, s->ccid_pref, s->n_ccid_pref, s->cc_strict);
+	gmtp_cc_leg_set_rates(&s->cc_leg, s->media_rate, s->max_tx_rate, 0, 0);
+	gmtp_cc_leg_set_ecn_cap(&s->cc_leg, s->cc_ecn != 0);
+	s->cc_leg_ready = 1;
+	return GMTP_OK;
+}
+
+static int extract_cc_opt(const struct gmtp_udp_pkt *pkt, uint8_t *el, size_t cap,
+			  size_t *out_len)
+{
+	unsigned i;
+
+	if (!pkt)
+		return GMTP_ENOENT;
+	for (i = 0; i < pkt->shim.nopts; i++) {
+		const struct gmtp_udp_opt *o = &pkt->shim.opts[i];
+		const uint8_t *elems;
+		size_t elen;
+		int pr;
+
+		if (o->type != GMTP_UDP_OPT_CC)
+			continue;
+		pr = gmtp_cc_wire_parse_udp_opt(o->val, o->val_len, &elems, &elen);
+		if (pr < 0 || !elems || !elen)
+			return GMTP_EINVAL;
+		if (elen > cap)
+			return GMTP_ENOBUFS;
+		memcpy(el, elems, elen);
+		if (out_len)
+			*out_len = elen;
+		return GMTP_OK;
+	}
+	return GMTP_ENOENT;
+}
+
 int gmtp_lib_init(void)
 {
 	return gmtp_os_global_init();
@@ -95,6 +221,10 @@ int gmtp_lib_init(void)
 
 void gmtp_lib_shutdown(void)
 {
+	if (lib_core) {
+		gmtp_core_destroy(lib_core);
+		lib_core = 0;
+	}
 	gmtp_os_global_shutdown();
 }
 
@@ -218,7 +348,99 @@ gmtp_socket *gmtp_socket_new(gmtp_loop *loop)
 	}
 	if (s->loop)
 		gmtp_loop_register(s->loop, s);
+	socket_cc_defaults(s);
 	return s;
+}
+
+void gmtp_session_config_init(gmtp_session_config_t *cfg)
+{
+	if (!cfg)
+		return;
+	memset(cfg, 0, sizeof(*cfg));
+	cfg->struct_size = (uint32_t)sizeof(*cfg);
+	cfg->version = GMTP_SESSION_CONFIG_VERSION;
+}
+
+static int apply_session_config(gmtp_socket *s, const gmtp_session_config_t *cfg)
+{
+	const uint8_t *extra;
+	size_t known = sizeof(gmtp_session_config_t);
+	size_t i;
+	int rc;
+
+	if (!cfg)
+		return GMTP_OK;
+	if (cfg->struct_size < known)
+		return GMTP_EINVAL;
+	if (cfg->version != GMTP_SESSION_CONFIG_VERSION)
+		return GMTP_EINVAL;
+	extra = (const uint8_t *)cfg + known;
+	for (i = 0; i < cfg->struct_size - known; i++)
+		if (extra[i] != 0)
+			return GMTP_EINVAL;
+	for (i = 0; i < sizeof(cfg->reserved); i++)
+		if (cfg->reserved[i] != 0)
+			return GMTP_EINVAL;
+	if (cfg->ecn > 2)
+		return GMTP_EINVAL;
+	s->cc_ecn = cfg->ecn;
+	s->media_rate = cfg->media_rate;
+	s->max_tx_rate = cfg->max_tx_rate;
+	if (cfg->cc_params)
+		s->cc_params = *cfg->cc_params;
+	if (cfg->ecn)
+		s->cc_params.ecn = cfg->ecn;
+	if (cfg->n_ccid_pref)
+		rc = apply_pref(s, cfg->ccid_pref, cfg->n_ccid_pref, cfg->strict);
+	else
+		rc = apply_pref(s, (const uint8_t *)"\x00", 1, cfg->strict);
+	return rc;
+}
+
+gmtp_socket *gmtp_socket_new_with_config(gmtp_loop *loop,
+					 const gmtp_session_config_t *cfg,
+					 int *err)
+{
+	gmtp_socket *s = gmtp_socket_new(loop);
+	int rc;
+
+	if (!s) {
+		if (err)
+			*err = GMTP_ENOMEM;
+		return 0;
+	}
+	rc = apply_session_config(s, cfg);
+	if (rc != GMTP_OK) {
+		gmtp_socket_free(s);
+		if (err)
+			*err = rc;
+		return 0;
+	}
+	if (err)
+		*err = GMTP_OK;
+	return s;
+}
+
+int gmtp_socket_get_ccid(const gmtp_socket *s)
+{
+	if (!s || !s->cc_confirmed)
+		return GMTP_ENOTCONN;
+	return (int)s->ccid;
+}
+
+int gmtp_socket_get_cc_info(const gmtp_socket *s, struct gmtp_cc_metrics *out)
+{
+	if (!s || !out)
+		return GMTP_EINVAL;
+	if (!s->cc_confirmed)
+		return GMTP_ENOTCONN;
+	if (s->cc_leg_ready)
+		gmtp_cc_leg_get_metrics(&s->cc_leg, out);
+	else {
+		memset(out, 0, sizeof(*out));
+		out->ccid = s->ccid;
+	}
+	return GMTP_OK;
 }
 
 void gmtp_socket_free(gmtp_socket *s)
@@ -231,6 +453,8 @@ void gmtp_socket_free(gmtp_socket *s)
 		gmtp_loop_release(s->loop);
 		s->loop = 0;
 	}
+	if (s->cc_leg_ready)
+		gmtp_cc_leg_destroy(&s->cc_leg);
 	udp_ref_release(s);
 	free(s);
 }
@@ -431,6 +655,12 @@ static struct gmtp_pend *pend_add(gmtp_socket *s, const struct gmtp_udp_pkt *pkt
 	pe->gmtp_sport = pkt->inner.hdr.sport;
 	pe->gmtp_dport = pkt->inner.hdr.dport;
 	pe->seq = pkt->inner.hdr.seq;
+	{
+		size_t ol = 0;
+
+		if (extract_cc_opt(pkt, pe->offer, sizeof(pe->offer), &ol) == GMTP_OK)
+			pe->offer_len = (uint8_t)ol;
+	}
 	return pe;
 }
 
@@ -487,12 +717,29 @@ static int process_datagram(gmtp_socket *s, const uint8_t *buf, size_t len,
 		   GMTP_LIB_FLOWNAME_LEN) != 0)
 		return GMTP_OK;
 	if (pkt.inner.hdr.type == GMTP_WIRE_REQUESTNOTIFY) {
+		uint8_t el[40];
+		size_t elen = 0;
+		int cr;
+
 		s->connected = 1;
 		s->got_notify = 1;
+		s->cc_locked = 1;
 		if (pkt.inner.hdr.sport)
 			s->gmtp_dport = pkt.inner.hdr.sport;
 		s->remote = *from;
 		s->remote_udp = port;
+		if (ensure_cc_leg(s, GMTP_CC_ROLE_RX) == GMTP_OK) {
+			cr = extract_cc_opt(&pkt, el, sizeof(el), &elen);
+			if (cr == GMTP_OK)
+				(void)gmtp_cc_leg_on_select(&s->cc_leg, el, elen, 0);
+			else
+				gmtp_cc_leg_udp_no_select(&s->cc_leg);
+			s->ccid = s->cc_leg.selected_ccid;
+			s->cc_confirmed = 1;
+		} else {
+			s->ccid = 0;
+			s->cc_confirmed = 1;
+		}
 		return GMTP_OK;
 	}
 	if (pkt.inner.hdr.type == GMTP_WIRE_DATA ||
@@ -572,9 +819,9 @@ static struct gmtp_pend *pend_first(gmtp_socket *s)
 
 int gmtp_connect(gmtp_socket *s, const char *host, uint16_t port)
 {
-	uint8_t inner[64], opts[32];
+	uint8_t inner[64], opts[64], offer[32], ccopt[48];
 	size_t ni, no = 0;
-	int rc;
+	int rc, on, cn;
 
 	if (!s || !host)
 		return GMTP_EINVAL;
@@ -584,12 +831,25 @@ int gmtp_connect(gmtp_socket *s, const char *host, uint16_t port)
 	rc = ensure_bound(s);
 	if (rc != GMTP_OK)
 		return rc;
+	s->cc_locked = 1;
 	if (s->unicast) {
 		opts[0] = GMTP_UDP_OPT_UNICAST;
 		opts[1] = 2;
 		opts[2] = 0;
 		opts[3] = 0;
 		no = 4;
+	}
+	if (ensure_cc_leg(s, GMTP_CC_ROLE_RX) == GMTP_OK) {
+		on = gmtp_cc_leg_build_offer(&s->cc_leg, offer, sizeof(offer));
+		if (on > 0) {
+			cn = gmtp_cc_wire_build_udp_opt(offer, (size_t)on,
+							ccopt, sizeof(ccopt));
+			if (cn > 0 && no + (size_t)cn <= sizeof(opts)) {
+				memcpy(opts + no, ccopt, (size_t)cn);
+				no += (size_t)cn;
+				no = gmtp_udp_opt_pad(opts, no, sizeof(opts));
+			}
+		}
 	}
 	rc = build_inner_request(s, inner, sizeof(inner), &ni);
 	if (rc != GMTP_OK)
@@ -624,6 +884,7 @@ int gmtp_listen(gmtp_socket *s, int backlog)
 	if (rc != GMTP_OK)
 		return rc;
 	s->listening = 1;
+	s->cc_locked = 1;
 	s->has_flowname = 0;
 	return GMTP_OK;
 }
@@ -673,10 +934,44 @@ gmtp_socket *gmtp_accept(gmtp_socket *s)
 	c->gmtp_sport = pe->gmtp_dport;
 	c->gmtp_dport = pe->gmtp_sport;
 	c->connected = 1;
+	c->cc_locked = 1;
 	c->seq = pe->seq + 1;
+	c->ccid = s->ccid;
+	c->n_ccid_pref = s->n_ccid_pref;
+	memcpy(c->ccid_pref, s->ccid_pref, sizeof(c->ccid_pref));
+	c->cc_strict = s->cc_strict;
+	c->cc_ecn = s->cc_ecn;
+	c->cc_params = s->cc_params;
+	c->media_rate = s->media_rate;
+	c->max_tx_rate = s->max_tx_rate;
 	rc = build_inner_reqnotify(c, pe, inner, sizeof(inner), &ni);
-	if (rc == GMTP_OK)
-		(void)send_shim(c, 0, 0, inner, ni, &c->remote, c->remote_udp);
+	if (rc == GMTP_OK) {
+		uint8_t opts[64], sel[40];
+		size_t no = 0;
+		int sn, cn;
+		uint8_t zeros[16];
+
+		memset(zeros, 0, sizeof(zeros));
+		if (ensure_cc_leg(c, GMTP_CC_ROLE_TX) == GMTP_OK &&
+		    pe->offer_len) {
+			sn = gmtp_cc_leg_on_offer(&c->cc_leg, pe->offer,
+						  pe->offer_len, zeros,
+						  sel, sizeof(sel));
+			if (sn > 0) {
+				cn = gmtp_cc_wire_build_udp_opt(sel, (size_t)sn,
+								opts, sizeof(opts));
+				if (cn > 0)
+					no = gmtp_udp_opt_pad(opts, (size_t)cn,
+							      sizeof(opts));
+			}
+		}
+		if (!pe->offer_len && ensure_cc_leg(c, GMTP_CC_ROLE_TX) == GMTP_OK)
+			gmtp_cc_leg_udp_no_select(&c->cc_leg);
+		c->ccid = c->cc_leg_ready ? c->cc_leg.selected_ccid : s->ccid;
+		c->cc_confirmed = 1;
+		(void)send_shim(c, no ? opts : 0, no, inner, ni,
+				&c->remote, c->remote_udp);
+	}
 	pe->used = 0;
 	return c;
 }
@@ -784,6 +1079,45 @@ int gmtp_setsockopt(gmtp_socket *s, int opt, const void *val, size_t len)
 			return GMTP_EINVAL;
 		s->unicast = *(const int *)val ? 1 : 0;
 		return GMTP_OK;
+	case GMTP_SO_CCID: {
+		int ccid;
+
+		if (cc_is_locked(s))
+			return GMTP_EINVAL;
+		if (len < sizeof(int))
+			return GMTP_EINVAL;
+		ccid = *(const int *)val;
+		if (ccid < 0 || ccid > 0xFE)
+			return GMTP_EINVAL;
+		{
+			uint8_t one = (uint8_t)ccid;
+
+			return apply_pref(s, &one, 1, s->cc_strict);
+		}
+	}
+	case GMTP_SO_CCID_PREF_LIST:
+		if (cc_is_locked(s))
+			return GMTP_EINVAL;
+		if (len < 1 || len > 8)
+			return GMTP_EINVAL;
+		return apply_pref(s, (const uint8_t *)val, (uint8_t)len,
+				  s->cc_strict);
+	case GMTP_SO_CC_PARAMS: {
+		struct gmtp_cc_params_user u;
+		struct gmtp_cc_params p;
+		int rc;
+
+		if (cc_is_locked(s))
+			return GMTP_EINVAL;
+		if (len < sizeof(u))
+			return GMTP_EINVAL;
+		memcpy(&u, val, sizeof(u));
+		rc = gmtp_cc_params_from_user(&p, &u);
+		if (rc != GMTP_OK)
+			return rc;
+		s->cc_params = p;
+		return GMTP_OK;
+	}
 	default:
 		return GMTP_ENOTSUP;
 	}
@@ -833,6 +1167,31 @@ int gmtp_getsockopt(gmtp_socket *s, int opt, void *val, size_t *len)
 		*(int *)val = s->unicast;
 		*len = sizeof(int);
 		return GMTP_OK;
+	case GMTP_SO_CCID: {
+		int ccid = s->cc_confirmed ? (int)s->ccid : (int)s->ccid_pref[0];
+
+		if (*len < sizeof(int))
+			return GMTP_EINVAL;
+		*(int *)val = ccid;
+		*len = sizeof(int);
+		return GMTP_OK;
+	}
+	case GMTP_SO_CCID_PREF_LIST:
+		if (*len < s->n_ccid_pref)
+			return GMTP_EINVAL;
+		memcpy(val, s->ccid_pref, s->n_ccid_pref);
+		*len = s->n_ccid_pref;
+		return GMTP_OK;
+	case GMTP_SO_CC_PARAMS: {
+		struct gmtp_cc_params_user u;
+
+		if (*len < sizeof(u))
+			return GMTP_EINVAL;
+		gmtp_cc_params_to_user(&s->cc_params, &u);
+		memcpy(val, &u, sizeof(u));
+		*len = sizeof(u);
+		return GMTP_OK;
+	}
 	default:
 		return GMTP_ENOTSUP;
 	}

@@ -51,6 +51,14 @@ struct relayd_config {
 	unsigned n_allow_target;
 	uint8_t allow_flow[RELAYD_MAX_ALLOW][RELAYD_FLOWNAME_LEN];
 	unsigned n_allow_flow;
+	uint8_t cc_up_prefer[8];
+	uint8_t n_cc_up_prefer;
+	uint8_t cc_down_prefer[8];
+	uint8_t n_cc_down_prefer;
+	uint8_t cc_allowed[8];
+	uint8_t n_cc_allowed;
+	uint8_t cc_ecn;                 /* 0 off, 1 classic, 2 l4s */
+	char cc_params[256];
 };
 
 struct relayd_metrics {
@@ -64,6 +72,12 @@ struct relayd_metrics {
 	uint64_t join_latency_ms_count;
 	uint64_t join_latency_ms_last;
 	double continuity_ratio;
+	uint64_t cc_floor_excluded_total;
+	uint64_t cc_l4s_classic_detected;
+	uint64_t cc_events_ignored_select;
+	uint64_t cc_events_failed_confirm;
+	uint64_t cc_events_malformed;
+	uint64_t cc_events_queue_drop;
 };
 
 void relayd_config_default(struct relayd_config *c);

@@ -55,6 +55,10 @@ set(GMTP_CORE_SOURCES
   ${REPO_ROOT}/core/cc/mcc/mcc_equation.c
   ${REPO_ROOT}/core/cc/mcc/mcc.c
   ${REPO_ROOT}/core/cc/ucc/ucc.c
+  ${REPO_ROOT}/core/cc/cc.c
+  ${REPO_ROOT}/core/cc/cc_math.c
+  ${REPO_ROOT}/core/cc/cc_wire.c
+  ${REPO_ROOT}/core/cc/ccid0/ccid0.c
   ${REPO_ROOT}/core/relay/relay.c
   ${REPO_ROOT}/core/core.c
   ${REPO_ROOT}/transport/udp/gmtp_udp.c
@@ -142,6 +146,11 @@ target_include_directories(test_cc PRIVATE harness)
 target_link_libraries(test_cc PRIVATE gmtp_core gmtp_hal_mock)
 add_test(NAME core.cc COMMAND test_cc)
 
+add_executable(test_cc_framework core/cc/test_cc_framework.c)
+target_include_directories(test_cc_framework PRIVATE harness)
+target_link_libraries(test_cc_framework PRIVATE gmtp_core gmtp_hal_mock)
+add_test(NAME core.cc.framework COMMAND test_cc_framework)
+
 add_executable(test_relay unit/test_relay.c)
 target_include_directories(test_relay PRIVATE harness)
 target_link_libraries(test_relay PRIVATE gmtp_core gmtp_hal_mock)
@@ -190,7 +199,8 @@ add_subdirectory(${GMTP_LIBGMTP_ROOT} ${CMAKE_CURRENT_BINARY_DIR}/libgmtp)
 
 find_package(Threads REQUIRED)
 add_executable(test_libgmtp unit/test_libgmtp.c)
-target_include_directories(test_libgmtp PRIVATE harness ${GMTP_LIBGMTP_ROOT}/include)
+target_include_directories(test_libgmtp PRIVATE harness ${GMTP_LIBGMTP_ROOT}/include
+  ${REPO_ROOT}/core/include ${REPO_ROOT}/hal/include)
 target_link_libraries(test_libgmtp PRIVATE gmtp Threads::Threads)
 add_test(NAME libgmtp.api COMMAND test_libgmtp api)
 add_test(NAME libgmtp.loopback_v4 COMMAND test_libgmtp loopback-v4)

@@ -177,6 +177,11 @@ int gmtp_getsockopt(struct sock *sk, int level, int optname,
 int gmtp_setsockopt(struct sock *sk, int level, int optname,
         sockptr_t optval, unsigned int optlen);
 
+int gmtp_sysctl_register(void);
+void gmtp_sysctl_unregister(void);
+extern int sysctl_gmtp_cc_default;
+extern char sysctl_gmtp_cc_allowed[64];
+
 /** ipv4.c */
 int gmtp_v4_connect(struct sock *sk, struct sockaddr_unsized *uaddr, int addr_len);
 
