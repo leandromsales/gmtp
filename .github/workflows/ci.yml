@@ -93,7 +93,13 @@ jobs:
     steps:
       # The full tree contains files with reserved Windows names (for example
       # aux.c in the vendored kernel history), so check out only what is needed.
+      # git refuses the path on Windows (core.protectNTFS) even when it is not
+      # checked out, so relax that check for this checkout only.
       - uses: actions/checkout@v4
+        env:
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: core.protectNTFS
+          GIT_CONFIG_VALUE_0: "false"
         with:
           sparse-checkout: |
             tests
