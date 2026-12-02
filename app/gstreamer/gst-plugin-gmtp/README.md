@@ -84,7 +84,7 @@ Debian 13 / Ubuntu 24.04 or later:
 
 ```sh
 sudo apt install build-essential autoconf automake libtool pkg-config \
-  libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-tools
+  libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-tools gstreamer1.0-plugins-base
 cd app/gstreamer/gst-plugin-gmtp
 ./autogen.sh
 make

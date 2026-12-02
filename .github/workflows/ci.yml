@@ -290,7 +290,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential autoconf automake libtool pkg-config meson ninja-build \
-            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-tools
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-tools gstreamer1.0-plugins-base
       - name: Autotools build (warnings are errors)
         working-directory: app/gstreamer/gst-plugin-gmtp
         run: ./autogen.sh && make CFLAGS="-O2 -g -Werror"
