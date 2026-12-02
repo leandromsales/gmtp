@@ -380,6 +380,14 @@ void gmtp_cc_registry_init(struct gmtp_core *core);
 extern const struct gmtp_cc_ops gmtp_ccid0_ops;
 void gmtp_ccid0_rx_sample(struct gmtp_cc_ctx *c, uint32_t rtt_us, uint32_t p_ppm);
 
+extern const struct gmtp_cc_ops gmtp_ccid1_ops;
+/* Direct fixed-point TFRC equation of Section 5.2.2 item 1 (p in ppm). */
+uint32_t gmtp_ccid1_f_q20(uint32_t p_ppm);
+uint64_t gmtp_ccid1_calc_x(uint16_t s, uint32_t rtt_us, uint32_t p_ppm);
+uint64_t gmtp_ccid1_calc_x_sp(uint16_t s_nom, uint32_t rtt_us, uint32_t p_ppm,
+			      uint32_t s_true, uint32_t h);
+uint32_t gmtp_ccid1_invert_rate(uint16_t s, uint32_t rtt_us, uint64_t x);
+
 /* ---- per-leg state (Section 6.5, 8, 9) ---- */
 struct gmtp_cc_reporter_slot {
 	struct gmtp_hal_addr addr;

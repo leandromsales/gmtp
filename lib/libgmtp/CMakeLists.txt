@@ -50,6 +50,7 @@ set(GMTP_LIBGMTP_CORE_SOURCES
   ${GMTP_REPO_ROOT}/core/cc/cc_math.c
   ${GMTP_REPO_ROOT}/core/cc/cc_wire.c
   ${GMTP_REPO_ROOT}/core/cc/ccid0/ccid0.c
+  ${GMTP_REPO_ROOT}/core/cc/ccid1/ccid1.c
   ${GMTP_REPO_ROOT}/hal/userspace/gmtp_hal_libc.c
 )
 set(GMTP_LIBGMTP_LIB_SOURCES

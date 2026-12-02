@@ -190,10 +190,16 @@ jobs:
             -mcpu=cortex-m4 -mthumb -I core/include -I hal/include \
             -c core/cc/cc_wire.c -o /tmp/gmtp_cc_wire.o
           arm-none-eabi-gcc -std=c11 -Os -Wall -Wextra -Werror -ffreestanding \
+            -mcpu=cortex-m4 -mthumb -I core/include -I hal/include \
+            -c core/cc/cc_math.c -o /tmp/gmtp_cc_math.o
+          arm-none-eabi-gcc -std=c11 -Os -Wall -Wextra -Werror -ffreestanding \
+            -mcpu=cortex-m4 -mthumb -I core/include -I hal/include \
+            -c core/cc/ccid1/ccid1.c -o /tmp/gmtp_ccid1.o
+          arm-none-eabi-gcc -std=c11 -Os -Wall -Wextra -Werror -ffreestanding \
             -mcpu=cortex-m4 -mthumb -I core/include -I hal/include -I transport/udp \
             -c transport/udp/gmtp_udp.c -o /tmp/gmtp_udp.o
           arm-none-eabi-size /tmp/gmtp_wire.o /tmp/gmtp_hash.o /tmp/gmtp_addr.o \
-            /tmp/gmtp_cc_wire.o /tmp/gmtp_udp.o
+            /tmp/gmtp_cc_wire.o /tmp/gmtp_cc_math.o /tmp/gmtp_ccid1.o /tmp/gmtp_udp.o
       - name: Freestanding HAL header (PR #127)
         if: hashFiles('hal/include/gmtp_hal.h') != ''
         run: arm-none-eabi-gcc -std=c11 -Wall -Wextra -Werror -pedantic -ffreestanding -mcpu=cortex-m4 -mthumb -fsyntax-only -x c hal/include/gmtp_hal.h
