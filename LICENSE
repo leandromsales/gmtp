@@ -1,0 +1,41 @@
+GMTP - Global Media Transmission Protocol
+Copyright (C) 2007-2026 Leandro Melo de Sales <leandroal@gmail.com>
+and the GMTP contributors.
+
+This repository is distributed under two licenses, chosen by path.
+
+1. Linux kernel code: GPL-2.0-only
+
+   The GMTP protocol implementation for the Linux kernel, that is
+   everything under gmtp/ (net/gmtp, gmtp-inter, gmtp-ucc and the uapi
+   headers it installs), is licensed under the GNU General Public License,
+   version 2 only
+   (SPDX-License-Identifier: GPL-2.0-only). Full text: COPYING.GPL-2.0.
+
+   Kernel modules under app/kernel_modules/ are kernel code and are also
+   GPL-2.0-only.
+
+2. Applications, libraries and demos: AGPL-3.0-only
+
+   Everything else in this repository that runs in user space, including
+   the GStreamer plugin and demo (app/gstreamer/), the socket applications
+   (app/python/, app/tests/, app/include/), the ns-3/DCE scenarios and
+   media applications (app/ns-3-dce/), the W-VM experiment tooling
+   (app/vm-wendell/), is licensed
+   under the GNU Affero General Public License, version 3 only
+   (SPDX-License-Identifier: AGPL-3.0-only). Full text: COPYING.AGPL-3.0.
+
+   If you modify these programs and let users interact with them over a
+   network, the AGPL requires you to offer those users the corresponding
+   source code of your modified version.
+
+Third-party code keeps its own license. This includes the Linux kernel
+trees under linux/ (GPL-2.0 with the Linux syscall note, see the COPYING
+file inside each tree), the ExtJS/LuCI snapshot under app/openwrt/, the
+upstream GStreamer checkout under tools/, and the papers and documents
+under docs/, which remain the property of their authors.
+
+Patches under patches/ take the license of the files they change.
+
+A file whose header carries an SPDX-License-Identifier is licensed as that
+header says.

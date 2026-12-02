@@ -1,20 +1,13 @@
-/* GStreamer
- * Copyright (C) <2007> Leandro Melo de Sales <leandroal@gmail.com>
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/*
+ * gst-plugin-gmtp: shared socket helpers for the GMTP elements.
  *
- * This library is free software; you can redistribute it and/or
- * modify it under the terms of the GNU Library General Public
- * License as published by the Free Software Foundation; either
- * version 2 of the License, or (at your option) any later version.
+ * Copyright (C) 2007-2026 Leandro Melo de Sales <leandroal@gmail.com>
  *
- * This library is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
- * Library General Public License for more details.
- *
- * You should have received a copy of the GNU Library General Public
- * License along with this library; if not, write to the
- * Free Software Foundation, Inc., 51 Franklin St, Fifth Floor,
- * Boston, MA 02110-1301, USA.
+ * This program is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU Affero General Public License version 3 as
+ * published by the Free Software Foundation. See COPYING.AGPL-3.0 at the
+ * root of the repository.
  */
 
 #ifdef HAVE_CONFIG_H
@@ -24,565 +17,346 @@
 #include "gstgmtp.h"
 
 #include <errno.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 
-#ifdef HAVE_FIONREAD_IN_SYS_FILIO
-#include <sys/filio.h>
-#else
-#include <sys/ioctl.h>
-#endif
+#define GST_CAT_DEFAULT gmtp_debug
 
-/*
- * Resolves host to IP address
- * @param element - the element
- * @return a gchar pointer containing the ip address or NULL if it
- * couldn't resolve the host to a IP adress
- */
 gchar *
 gst_gmtp_host_to_ip (GstElement * element, const gchar * host)
 {
-  struct hostent *hostinfo;
-  char **addrs;
-  gchar *ip;
+  struct addrinfo hints, *res = NULL;
   struct in_addr addr;
+  char buf[INET_ADDRSTRLEN];
+  gchar *ip;
 
-  GST_DEBUG_OBJECT (element, "resolving host %s", host);
+  if (inet_aton (host, &addr))
+    return g_strdup (host);
 
-  /* first check if it already is an IP address */
-#ifndef G_OS_WIN32
-  if (inet_aton (host, &addr)) {
-#else
-  if ((addr.S_un.S_addr = inet_addr (host)) != INADDR_NONE) {
-#endif
-    ip = g_strdup (host);
-    GST_DEBUG_OBJECT (element, "resolved to IP %s", ip);
-    return ip;
-  }
-
-  /* perform a name lookup */
-  if (!(hostinfo = gethostbyname (host))) {
+  memset (&hints, 0, sizeof (hints));
+  hints.ai_family = AF_INET;
+  if (getaddrinfo (host, NULL, &hints, &res) != 0 || res == NULL) {
     GST_ELEMENT_ERROR (element, RESOURCE, NOT_FOUND, (NULL),
         ("Could not find IP address for host \"%s\".", host));
     return NULL;
   }
-
-  if (hostinfo->h_addrtype != AF_INET) {
-    GST_ELEMENT_ERROR (element, RESOURCE, NOT_FOUND, (NULL),
-        ("host \"%s\" is not an IP host", host));
-    return NULL;
-  }
-
-  addrs = hostinfo->h_addr_list;
-
-  /* There could be more than one IP address, but we just return the first */
-  ip = g_strdup (inet_ntoa (*(struct in_addr *) *addrs));
-
+  inet_ntop (AF_INET, &((struct sockaddr_in *) res->ai_addr)->sin_addr, buf,
+      sizeof (buf));
+  ip = g_strdup (buf);
+  freeaddrinfo (res);
   return ip;
 }
 
-/*
- * Read a buffer from the given socket
- *
- * @param this - the element that has the socket that will be read
- * @param socket - the socket fd that will be read
- * @param buf - the buffer with the data read from the socket
- * @return GST_FLOW_OK if the read operation was successful
- * or GST_FLOW_ERROR indicating a connection close or an error.
- * Handle it with EOS.
- */
-GstFlowReturn
-gst_gmtp_read_buffer (GstElement * this, int sockfd, GstBuffer ** buf)
+static void
+gst_gmtp_apply_sockopts (GstElement * element, int fd,
+    const GstGMTPSockOpts * o)
 {
-  struct timeval timeout;
-  fd_set testfds;
-  int maxfdp1;
-  int sel;
-  gssize bytes_read;
-  unsigned int mss = 1444;
-  socklen_t msslen = sizeof (mss);
-  GstMapInfo map;
+  char flow[GMTP_FLOWNAME_LEN];
+  int v;
 
-  *buf = NULL;
+  memset (flow, 0, sizeof (flow));
+  if (o->flowname)
+    memcpy (flow, o->flowname, MIN (strlen (o->flowname), sizeof (flow)));
+  if (setsockopt (fd, SOL_GMTP, GMTP_SOCKOPT_FLOWNAME, flow, sizeof (flow)) < 0)
+    GST_WARNING_OBJECT (element, "setsockopt FLOWNAME failed: %s",
+        g_strerror (errno));
 
-  /* Poll with a timeout so a NULL select timeout cannot stall the pipeline
-   * forever, and so we do not treat a missing FIONREAD as end-of-stream.
-   * GMTP sockets may not implement FIONREAD. */
-  do {
-    FD_ZERO (&testfds);
-    FD_SET (sockfd, &testfds);
-    maxfdp1 = sockfd + 1;
-    timeout.tv_sec = 0;
-    timeout.tv_usec = 250000;
-    sel = select (maxfdp1, &testfds, NULL, NULL, &timeout);
-  } while (sel == 0 || (sel < 0 && errno == EINTR));
-
-  if (sel < 0) {
-    GST_ELEMENT_ERROR (this, RESOURCE, READ, (NULL),
-        ("select failed: %s", g_strerror (errno)));
-    return GST_FLOW_ERROR;
-  }
-
-  if (getsockopt (sockfd, SOL_GMTP, GMTP_SOCKOPT_GET_CUR_MSS, &mss, &msslen) < 0
-      || mss == 0 || mss > 65535)
-    mss = 1444;
-
-  *buf = gst_buffer_new_and_alloc (mss);
-  if (*buf == NULL)
-    return GST_FLOW_ERROR;
-  if (!gst_buffer_map (*buf, &map, GST_MAP_WRITE)) {
-    GST_ELEMENT_ERROR (this, RESOURCE, READ, (NULL),
-        ("failed to map buffer for writing"));
-    gst_buffer_unref (*buf);
-    *buf = NULL;
-    return GST_FLOW_ERROR;
-  }
-
-  do {
-    bytes_read = recv (sockfd, (char *) map.data, (int) map.size, 0);
-  } while (bytes_read < 0 && errno == EINTR);
-
-  gst_buffer_unmap (*buf, &map);
-
-  if (bytes_read == 0) {
-    GST_DEBUG_OBJECT (this, "Got EOS on socket stream");
-    gst_buffer_unref (*buf);
-    *buf = NULL;
-    return GST_FLOW_EOS;
-  }
-  if (bytes_read < 0) {
-    GST_ELEMENT_ERROR (this, RESOURCE, READ, (NULL),
-        ("recv failed: %s", g_strerror (errno)));
-    gst_buffer_unref (*buf);
-    *buf = NULL;
-    return GST_FLOW_ERROR;
-  }
-
-  gst_buffer_set_size (*buf, bytes_read);
-  GST_LOG_OBJECT (this, "bytes read %" G_GSSIZE_FORMAT, bytes_read);
-  return GST_FLOW_OK;
-}
-
-void load_modules() {
-	//system("sudo modprobe gmtp_ipv4");
-}
-
-/* Create a new GMTP socket
- *
- * @param element - the element
- * @return the socket file descriptor
- */
-gint
-gst_gmtp_create_new_socket (GstElement * element)
-{
-  load_modules();
-  int sock_fd;
-  GST_INFO ("SOCK_GMTP: %d IPPROTO_GMTP: %d SOL_GMTP: %d", SOCK_GMTP, IPPROTO_GMTP, SOL_GMTP);
-  //if ((sock_fd = socket (AF_INET, SOCK_STREAM, 0)) < 0) {
-  if ((sock_fd = socket (AF_INET, SOCK_GMTP, IPPROTO_GMTP)) < 0) {
-    GST_ELEMENT_ERROR (element, RESOURCE, OPEN_READ, (NULL), GST_ERROR_SYSTEM);
-  }
-
-  {
-    unsigned int tx = 33000;
-    socklen_t sizelen = (socklen_t) sizeof (unsigned int);
-
-    if (setsockopt (sock_fd, SOL_GMTP, GMTP_SOCKOPT_FLOWNAME,
-            "1234567812345678", 16) < 0) {
-      GST_WARNING_OBJECT (element, "setsockopt FLOWNAME failed: %s",
-          g_strerror (errno));
-    }
-    if (setsockopt (sock_fd, SOL_GMTP, GMTP_SOCKOPT_MAX_TX_RATE, &tx,
-            sizelen) < 0) {
+  if (o->max_tx_rate > 0) {
+    v = (int) MIN (o->max_tx_rate, (guint) G_MAXINT);
+    if (setsockopt (fd, SOL_GMTP, GMTP_SOCKOPT_MAX_TX_RATE, &v, sizeof (v)) < 0)
       GST_WARNING_OBJECT (element, "setsockopt MAX_TX_RATE failed: %s",
           g_strerror (errno));
-    }
   }
-  GST_INFO ("SOCKET GMTP CRIADO");
-
-  return sock_fd;
+  if (o->media_rate > 0) {
+    v = (int) MIN (o->media_rate, (guint) G_MAXINT);
+    if (setsockopt (fd, SOL_GMTP, GMTP_SOCKOPT_MEDIA_RATE, &v, sizeof (v)) < 0)
+      GST_WARNING_OBJECT (element, "setsockopt MEDIA_RATE failed: %s",
+          g_strerror (errno));
+  }
 }
 
-/* Connect to a server
- * @param element - the element
- * @param server_sin - a struct with a server address and port
- * @param sock_fd - the socket to connect
- * @return TRUE in case of successful connection, FALSE otherwise
- */
-gboolean
-gst_gmtp_connect_to_server (GstElement * element, struct sockaddr_in server_sin,
-    int sock_fd)
-{
-#ifdef G_OS_WIN32
-  int errorCode;
-#endif
-  GST_DEBUG_OBJECT (element, "connecting to server");
-
-  if (connect (sock_fd, (struct sockaddr *) &server_sin, sizeof (server_sin))) {
-#ifdef G_OS_WIN32
-    errorCode = WSAGetLastError ();
-    switch (errorCode) {
-      case WSAECONNREFUSED:
-        GST_ELEMENT_ERROR (element, RESOURCE, OPEN_WRITE,
-            ("Connection to %s:%d refused.", inet_ntoa (server_sin.sin_addr),
-                ntohs (server_sin.sin_port)), (NULL));
-        return FALSE;
-        break;
-      default:
-        GST_ELEMENT_ERROR (element, RESOURCE, OPEN_READ, (NULL),
-            ("Connect to %s:%d failed: %s", inet_ntoa (server_sin.sin_addr),
-                ntohs (server_sin.sin_port), g_strerror (errorCode)));
-        return FALSE;
-        break;
-    }
-#else
-    switch (errno) {
-      case ECONNREFUSED:
-        GST_ELEMENT_ERROR (element, RESOURCE, OPEN_WRITE,
-            ("Connection to %s:%d refused.", inet_ntoa (server_sin.sin_addr),
-                ntohs (server_sin.sin_port)), (NULL));
-        return FALSE;
-        break;
-      default:
-        GST_ELEMENT_ERROR (element, RESOURCE, OPEN_READ, (NULL),
-            ("Connect to %s:%d failed: %s", inet_ntoa (server_sin.sin_addr),
-                ntohs (server_sin.sin_port), g_strerror (errno)));
-        return FALSE;
-        break;
-    }
-#endif
-  }
-  return TRUE;
-}
-
-/* FIXME support only one client */
-/*
- * Accept connection on the server socket.
- *
- * @param element - the element
- * @param server_sock_fd - the server socket file descriptor
- * @return the socket of the client connected to the server.
- */
 gint
-gst_gmtp_server_wait_connections (GstElement * element, int server_sock_fd)
+gst_gmtp_create_socket (GstElement * element, const GstGMTPSockOpts * o)
 {
-  /* new client */
-  int client_sock_fd;
-  struct sockaddr_in client_address;
-  socklen_t client_address_len;
+  int fd = socket (AF_INET, SOCK_GMTP, IPPROTO_GMTP);
 
-  memset (&client_address, 0, sizeof (client_address));
-  client_address_len = sizeof (client_address);
-
-  if ((client_sock_fd =
-          accept (server_sock_fd, (struct sockaddr *) &client_address,
-              &client_address_len)) == -1) {
-    GST_ELEMENT_ERROR (element, RESOURCE, OPEN_WRITE, (NULL),
-        ("Could not accept client on server socket %d: %s (%d)",
-            server_sock_fd, g_strerror (errno), errno));
+  if (fd < 0) {
+    GST_ELEMENT_ERROR (element, RESOURCE, OPEN_READ_WRITE, (NULL),
+        ("socket(AF_INET, SOCK_GMTP=%d, IPPROTO_GMTP=%d) failed: %s. "
+            "Is this a kernel with CONFIG_GMTP?", SOCK_GMTP, IPPROTO_GMTP,
+            g_strerror (errno)));
     return -1;
   }
-
-  GST_DEBUG_OBJECT (element, "Added new client ip %s with fd %d.",
-      inet_ntoa (client_address.sin_addr), client_sock_fd);
-
-  return client_sock_fd;
+  gst_gmtp_apply_sockopts (element, fd, o);
+  return fd;
 }
 
-/*
- * Bind a server address.
- *
- * @param element - the element
- * @param server_sock_fd - the server socket fd
- * @param server_sin - the address and the port to bind the server on
- * @return true in success, false otherwise.
- */
-gboolean
-gst_gmtp_bind_server_socket (GstElement * element, int server_sock_fd,
-    struct sockaddr_in server_sin)
+gint
+gst_gmtp_connect (GstElement * element, const gchar * host, int port,
+    guint retries, volatile gint * unlock, const GstGMTPSockOpts * o)
 {
-  int ret;
+  struct sockaddr_in sin;
+  gchar *ip;
+  guint t;
 
-  GST_DEBUG_OBJECT (element, "Binding server socket to address.");
+  ip = gst_gmtp_host_to_ip (element, host);
+  if (!ip)
+    return -1;
+  memset (&sin, 0, sizeof (sin));
+  sin.sin_family = AF_INET;
+  sin.sin_port = htons (port);
+  inet_pton (AF_INET, ip, &sin.sin_addr);
 
-  //ret = bind (server_sock_fd, (struct sockaddr *) &server_sin,
-  ret = bind (server_sock_fd, (struct sockaddr *) &server_sin,
-      sizeof (server_sin));
-  if (ret) {
-    switch (errno) {
-      default:
-        GST_ELEMENT_ERROR (element, RESOURCE, OPEN_READ, (NULL),
-            ("Bind on port %d failed: %s", ntohs (server_sin.sin_port),
-                g_strerror (errno)));
-        return FALSE;
-        break;
-    }
-  }
-  return TRUE;
-}
+  for (t = 0; t <= retries; t++) {
+    int fd = gst_gmtp_create_socket (element, o);
 
-/*
- * Listen on server socket.
- *
- * @param element - the element
- * @param server_sock_fd - the server socket fd
- * @return true in success, false otherwise.
- */
-gboolean
-gst_gmtp_listen_server_socket (GstElement * element, int server_sock_fd)
-{
-
-  GST_DEBUG_OBJECT (element, "Listening on server socket %d with queue of %d",
-      server_sock_fd, GMTP_BACKLOG);
-
-  if (listen (server_sock_fd, GMTP_BACKLOG) == -1) {
-    GST_ELEMENT_ERROR (element, RESOURCE, OPEN_READ, (NULL),
-        ("Could not listen on server socket: %s", g_strerror (errno)));
-    return FALSE;
-  }
-
-  GST_DEBUG_OBJECT (element,
-      "Listened on server socket %d, returning from connection setup",
-      server_sock_fd);
-
-  return TRUE;
-}
-
-/* Write buffer to given socket incrementally.
- *
- * @param element - the element
- * @param socket - the socket
- * @param buf - the buffer that will be written
- * @param size - the number of bytes of the buffer
- * @param packet_size - the MTU
- * @return the number of bytes written.
- */
-static GstFlowReturn
-gst_gmtp_socket_write (GstElement * element, int socket, const void *buf,
-    size_t size, int packet_size)
-{
-  size_t bytes_written = 0;
-  ssize_t wrote = 0;
-
-#ifndef G_OS_WIN32
-  while (bytes_written < size) {
-    do {
-      wrote = send (socket, (char *) buf + bytes_written,
-	  MIN (packet_size, size - bytes_written), 0);
-    } while (wrote == -1 && errno == EAGAIN);
-#else
-  int errorCode = 0;
-  while (bytes_written < size) {
-    do {
-      wrote = sendto (socket, (char *) buf + bytes_written,
-          MIN (packet_size, size - bytes_written), 0, NULL, 0);
-      errorCode = WSAGetLastError ();
-    } while (wrote == SOCKET_ERROR && errorCode == EAGAIN);
-#endif
-
-    /* give up on error */
-    if (wrote >= 0)
-      bytes_written += wrote;
-    else
+    if (fd < 0)
       break;
+    if (connect (fd, (struct sockaddr *) &sin, sizeof (sin)) == 0) {
+      GST_INFO_OBJECT (element, "connected to %s:%d on try %u", ip, port,
+          t + 1);
+      g_free (ip);
+      return fd;
+    }
+    GST_DEBUG_OBJECT (element, "connect to %s:%d failed (%s), try %u", ip,
+        port, g_strerror (errno), t + 1);
+    close (fd);
+    if (unlock && g_atomic_int_get (unlock))
+      break;
+    if (t < retries)
+      g_usleep (G_USEC_PER_SEC);
   }
-
-  if (wrote < 0)
-    GST_WARNING ("Error while writing.");
-  else
-    GST_LOG_OBJECT (element, "Wrote %" G_GSIZE_FORMAT " bytes succesfully.",
-        bytes_written);
-
-  if (bytes_written != size) {
-    GST_ELEMENT_ERROR (element, RESOURCE, WRITE,
-        ("Error while sending data to socket %d.", socket),
-        ("Only %" G_GSIZE_FORMAT " of %" G_GSIZE_FORMAT " bytes written: %s",
-            bytes_written, size, g_strerror (errno)));
-    //return GST_FLOW_ERROR;
-    return GST_FLOW_ERROR;
-  }
-  GST_INFO ("Wrote %" G_GSIZE_FORMAT " bytes succesfully.", bytes_written);
-
-  return GST_FLOW_OK;
+  GST_ELEMENT_ERROR (element, RESOURCE, OPEN_READ, (NULL),
+      ("Could not connect to GMTP server %s:%d", ip, port));
+  g_free (ip);
+  return -1;
 }
 
-/* Write buffer to given socket.
- *
- * @param this - the element
- * @param buf - the buffer that will be written
- * @param client_sock_fd - the client socket
- * @param packet_size - the MTU
- * @return GST_FLOW_OK if the send operation was successful, GST_FLOW_ERROR otherwise.
- */
+gint
+gst_gmtp_listen (GstElement * element, int port, const GstGMTPSockOpts * o)
+{
+  struct sockaddr_in sin;
+  int one = 1;
+  int fd = gst_gmtp_create_socket (element, o);
+
+  if (fd < 0)
+    return -1;
+  setsockopt (fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof (one));
+  memset (&sin, 0, sizeof (sin));
+  sin.sin_family = AF_INET;
+  sin.sin_port = htons (port);
+  sin.sin_addr.s_addr = htonl (INADDR_ANY);
+  if (bind (fd, (struct sockaddr *) &sin, sizeof (sin)) < 0) {
+    GST_ELEMENT_ERROR (element, RESOURCE, OPEN_READ_WRITE, (NULL),
+        ("bind to port %d failed: %s", port, g_strerror (errno)));
+    close (fd);
+    return -1;
+  }
+  if (listen (fd, GMTP_BACKLOG) < 0) {
+    GST_ELEMENT_ERROR (element, RESOURCE, OPEN_READ_WRITE, (NULL),
+        ("listen failed: %s", g_strerror (errno)));
+    close (fd);
+    return -1;
+  }
+  GST_INFO_OBJECT (element, "GMTP server listening on port %d", port);
+  return fd;
+}
+
+gint
+gst_gmtp_accept (GstElement * element, int listen_fd, gint timeout_ms)
+{
+  struct pollfd p = { listen_fd, POLLIN, 0 };
+  struct sockaddr_in cli;
+  socklen_t len = sizeof (cli);
+  int r, fd;
+
+  r = poll (&p, 1, timeout_ms);
+  if (r <= 0)
+    return -1;
+  fd = accept (listen_fd, (struct sockaddr *) &cli, &len);
+  if (fd < 0) {
+    GST_DEBUG_OBJECT (element, "accept failed: %s", g_strerror (errno));
+    return -1;
+  }
+  GST_INFO_OBJECT (element, "accepted GMTP client fd %d from %s:%d", fd,
+      inet_ntoa (cli.sin_addr), ntohs (cli.sin_port));
+  return fd;
+}
+
+guint
+gst_gmtp_get_mss (GstElement * element, int fd)
+{
+  int mss = 0;
+  socklen_t len = sizeof (mss);
+
+  if (getsockopt (fd, SOL_GMTP, GMTP_SOCKOPT_GET_CUR_MSS, &mss, &len) < 0
+      || mss <= 0 || mss > 65535) {
+    GST_DEBUG_OBJECT (element, "no usable MSS from the socket, assume 1400");
+    return GMTP_MAX_CHUNK_SIZE;
+  }
+  return (guint) mss;
+}
+
 GstFlowReturn
-gst_gmtp_send_buffer (GstElement * this, GstBuffer * buffer, int client_sock_fd,
-    int packet_size)
+gst_gmtp_read_buffer (GstElement * element, int fd, guint idle_timeout_s,
+    gboolean have_data, volatile gint * unlock, GstBuffer ** buf)
 {
-  GstMapInfo map;
-  GstFlowReturn ret;
-  gint size = 0;
-  guint8 *data;
+  guint8 tmp[GMTP_RECV_BUF_SIZE];
+  gint64 idle_since = g_get_monotonic_time ();
+  ssize_t n;
 
-  if (!gst_buffer_map (buffer, &map, GST_MAP_READ)) {
-    GST_ELEMENT_ERROR (this, RESOURCE, READ, (NULL),
-        ("failed to map buffer for reading"));
-    return GST_FLOW_ERROR;
-  }
-  size = map.size;
-  data = map.data;
+  *buf = NULL;
+  for (;;) {
+    struct pollfd p = { fd, POLLIN, 0 };
+    int r;
 
-  GST_LOG_OBJECT (this, "writing %d bytes", size);
-
-  if (packet_size < 0) {
-    gst_buffer_unmap (buffer, &map);
-    return GST_FLOW_ERROR;
-  }
-
-  ret = gst_gmtp_socket_write (this, client_sock_fd, data, size, packet_size);
-  gst_buffer_unmap (buffer, &map);
-  return ret;
-}
-
-/*
- * Make address reusable.
- * @param element - the element
- * @param sock_fd - the socket
- * @return TRUE if the operation was successful, FALSE otherwise.
- */
-gboolean
-gst_gmtp_make_address_reusable (GstElement * element, int sock_fd)
-{
-  int ret = 1;
-  /* make address reusable */
-  if (setsockopt (sock_fd, SOL_SOCKET, SO_REUSEADDR,
-          (void *) &ret, sizeof (ret)) < 0) {
-    GST_ELEMENT_ERROR (element, RESOURCE, SETTINGS, (NULL),
-        ("Could not setsockopt: %s", g_strerror (errno)));
-    return FALSE;
-  }
-  return TRUE;
-}
-/*
-
-
- * Set GMTP congestion control.
- * @param element - the element
- * @param sock_fd - the socket
- * @param ccid - the ccid number
- * @return TRUE if the operation was successful, FALSE otherwise.
-
-gboolean
-gst_gmtp_set_ccid (GstElement * element, int sock_fd, uint8_t ccid)
-{
-  return TRUE;
-  uint8_t ccids[4];              for getting the available CCIDs, should be large enough
-  socklen_t len = sizeof (ccids);
-  int i, ret;
-  gboolean ccid_supported = FALSE;
-
-
-   * Determine which CCIDs are available on the host
-
-#ifndef G_OS_WIN32
-  ret = getsockopt (sock_fd, SOL_GMTP, GMTP_SOCKOPT_AVAILABLE_CCIDS, &ccids,
-      &len);
-#else
-  ret =
-      getsockopt (sock_fd, SOL_GMTP, GMTP_SOCKOPT_AVAILABLE_CCIDS,
-      (char *) &ccids, &len);
-#endif
-  if (ret < 0) {
-    GST_ERROR_OBJECT (element, "Can not determine available CCIDs");
-    return FALSE;
-  }
-
-  for (i = 0; i < sizeof (ccids); i++) {
-    if (ccid == ccids[i]) {
-      ccid_supported = TRUE;
+    if (unlock && g_atomic_int_get (unlock))
+      return GST_FLOW_FLUSHING;
+    r = poll (&p, 1, GMTP_POLL_MS);
+    if (r < 0) {
+      if (errno == EINTR)
+        continue;
+      GST_ELEMENT_ERROR (element, RESOURCE, READ, (NULL),
+          ("poll failed: %s", g_strerror (errno)));
+      return GST_FLOW_ERROR;
     }
+    if (r == 0) {
+      if (idle_timeout_s > 0 && have_data &&
+          g_get_monotonic_time () - idle_since >
+          (gint64) idle_timeout_s * G_USEC_PER_SEC) {
+        GST_INFO_OBJECT (element, "no data for %u s, sending EOS",
+            idle_timeout_s);
+        return GST_FLOW_EOS;
+      }
+      continue;
+    }
+    n = recv (fd, tmp, sizeof (tmp), 0);
+    if (n < 0) {
+      if (errno == EINTR || errno == EAGAIN)
+        continue;
+      GST_ELEMENT_ERROR (element, RESOURCE, READ, (NULL),
+          ("recv failed: %s", g_strerror (errno)));
+      return GST_FLOW_ERROR;
+    }
+    if (n == 0) {
+      GST_INFO_OBJECT (element, "GMTP connection closed by peer, EOS");
+      return GST_FLOW_EOS;
+    }
+    *buf = gst_buffer_new_memdup (tmp, n);
+    return GST_FLOW_OK;
   }
-
-  if (!ccid_supported) {
-    GST_ERROR_OBJECT (element, "CCID specified is not supported");
-    return FALSE;
-  }
-#ifndef G_OS_WIN32
-  if (setsockopt (sock_fd, SOL_GMTP, GMTP_SOCKOPT_CCID, &ccid,
-#else
-  if (setsockopt (sock_fd, SOL_GMTP, GMTP_SOCKOPT_CCID, (char *) &ccid,
-#endif
-          sizeof (ccid)) < 0) {
-    GST_ERROR_OBJECT (element, "Can not set CCID");
-    return FALSE;
-  }
-
-  return TRUE;
 }
 
-#if 0
-
- * Get the current ccid of TX or RX half-connection. tx_or_rx parameter must be
- * GMTP_SOCKOPT_TX_CCID or GMTP_SOCKOPT_RX_CCID.
- * @return ccid or -1 on error or tx_or_rx not the correct option
-
-static uint8_t
-gst_gmtp_get_ccid (GstElement * element, int sock_fd, int tx_or_rx)
+gssize
+gst_gmtp_send_chunks (GstElement * element, int fd, const guint8 * data,
+    gsize size, guint chunk, guint64 * bytes_out)
 {
-  uint8_t ccid;
-  socklen_t ccidlen;
-  int ret;
+  gssize pkts = 0;
+  gsize off = 0;
 
-  switch (tx_or_rx) {
-    case GMTP_SOCKOPT_TX_CCID:
-    case GMTP_SOCKOPT_RX_CCID:
-      break;
-    default:
+  if (chunk == 0 || chunk > GMTP_MAX_CHUNK_SIZE)
+    chunk = GMTP_MAX_CHUNK_SIZE;
+  while (off < size) {
+    gsize len = MIN (chunk, size - off);
+    ssize_t n = send (fd, data + off, len, MSG_NOSIGNAL);
+
+    if (n < 0) {
+      if (errno == EINTR)
+        continue;
       return -1;
+    }
+    off += n;
+    pkts++;
+    if (bytes_out)
+      *bytes_out += n;
   }
-
-  ccidlen = sizeof (ccid);
-#ifndef G_OS_WIN32
-  ret = getsockopt (sock_fd, SOL_GMTP, tx_or_rx, &ccid, &ccidlen);
-#else
-  ret = getsockopt (sock_fd, SOL_GMTP, tx_or_rx, (char *) &ccid, &ccidlen);
-#endif
-  if (ret < 0) {
-    GST_ERROR_OBJECT (element, "Can not determine available CCIDs");
-    return -1;
-  }
-  return ccid;
-}
-#endif
-*/
-
-/*
- * Get the socket MTU.
- * @param element - the element
- * @param sock - the socket
- * @return the MTU if the operation was successful, -1 otherwise.
- */
-
-gint
-gst_gmtp_get_max_packet_size (GstElement * element, int sockfd)
-{
-  unsigned int mss = 1024;
-  socklen_t sizelen = (socklen_t) sizeof (unsigned int);
-
-  if (getsockopt (sockfd, SOL_GMTP, GMTP_SOCKOPT_GET_CUR_MSS, &mss,
-          &sizelen) < 0) {
-    GST_WARNING_OBJECT (element,
-        "Could not get current MSS (%s). Using default %u",
-        g_strerror (errno), mss);
-  }
-  return mss;
+  return pkts;
 }
 
 void
-gst_gmtp_socket_close (GstElement * element, int *socket)
+gst_gmtp_socket_close (GstElement * element, int *fd)
 {
-  if (*socket >= 0) {
-    GST_DEBUG_OBJECT (element, "closing socket");
-    close (*socket);
-    *socket = -1;
+  if (*fd >= 0) {
+    GST_DEBUG_OBJECT (element, "closing socket %d", *fd);
+    close (*fd);
+    *fd = -1;
+  }
+}
+
+void
+gst_gmtp_sockopts_clear (GstGMTPSockOpts * o)
+{
+  g_clear_pointer (&o->flowname, g_free);
+}
+
+void
+gst_gmtp_sockopts_init (GstGMTPSockOpts * o)
+{
+  o->flowname = g_strdup (GMTP_DEFAULT_FLOWNAME);
+  o->max_tx_rate = GMTP_DEFAULT_MAX_TX_RATE;
+  o->media_rate = GMTP_DEFAULT_MEDIA_RATE;
+}
+
+void
+gst_gmtp_install_sockopt_properties (GObjectClass * klass)
+{
+  g_object_class_install_property (klass, GMTP_PROP_FLOWNAME,
+      g_param_spec_string ("flowname", "Flow name",
+          "GMTP flow name (up to 16 bytes, zero padded). Server and clients "
+          "of one stream must use the same value", GMTP_DEFAULT_FLOWNAME,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
+  g_object_class_install_property (klass, GMTP_PROP_MAX_TX_RATE,
+      g_param_spec_uint ("max-tx-rate", "Max TX rate",
+          "GMTP_SOCKOPT_MAX_TX_RATE in bytes/s (0 = kernel default, "
+          "unlimited)", 0, G_MAXINT, GMTP_DEFAULT_MAX_TX_RATE,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
+  g_object_class_install_property (klass, GMTP_PROP_MEDIA_RATE,
+      g_param_spec_uint ("media-rate", "Media rate",
+          "GMTP_SOCKOPT_MEDIA_RATE in bytes/s on the wire (0 = kernel "
+          "default)", 0, G_MAXINT, GMTP_DEFAULT_MEDIA_RATE,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
+}
+
+gboolean
+gst_gmtp_sockopts_set_property (GstGMTPSockOpts * o, guint prop_id,
+    const GValue * value)
+{
+  switch (prop_id) {
+    case GMTP_PROP_FLOWNAME:{
+      const gchar *s = g_value_get_string (value);
+      g_free (o->flowname);
+      o->flowname = g_strdup (s ? s : "");
+      if (strlen (o->flowname) > GMTP_FLOWNAME_LEN)
+        o->flowname[GMTP_FLOWNAME_LEN] = '\0';
+      return TRUE;
+    }
+    case GMTP_PROP_MAX_TX_RATE:
+      o->max_tx_rate = g_value_get_uint (value);
+      return TRUE;
+    case GMTP_PROP_MEDIA_RATE:
+      o->media_rate = g_value_get_uint (value);
+      return TRUE;
+    default:
+      return FALSE;
+  }
+}
+
+gboolean
+gst_gmtp_sockopts_get_property (const GstGMTPSockOpts * o, guint prop_id,
+    GValue * value)
+{
+  switch (prop_id) {
+    case GMTP_PROP_FLOWNAME:
+      g_value_set_string (value, o->flowname);
+      return TRUE;
+    case GMTP_PROP_MAX_TX_RATE:
+      g_value_set_uint (value, o->max_tx_rate);
+      return TRUE;
+    case GMTP_PROP_MEDIA_RATE:
+      g_value_set_uint (value, o->media_rate);
+      return TRUE;
+    default:
+      return FALSE;
   }
 }

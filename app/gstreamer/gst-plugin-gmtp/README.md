@@ -1,171 +1,121 @@
-1. What is GMTP?
------------------
+# gst-plugin-gmtp
 
-TBD
+GStreamer 1.x elements that carry media over GMTP, the Global Media
+Transmission Protocol (`socket(AF_INET, SOCK_GMTP=7, IPPROTO_GMTP=254)`,
+socket options at `SOL_GMTP=300`, numbers from `app/include/gmtp.h`).
 
-2. What is gst-plugin-gmtp
---------------------------
+GMTP is a Linux kernel protocol. The elements build anywhere GStreamer
+builds, but they only open sockets on a Linux kernel built with
+`CONFIG_GMTP` (see `linux/AGENTS.md`). A working end-to-end setup, with a
+relay, is in [`../demo/`](../demo/README.md).
 
-TBD
+License: AGPL-3.0-only (see `COPYING.AGPL-3.0` at the repository root).
 
-3. Local GStreamer 1.29.2
--------------------------
+## Elements
 
-Plugin work uses the development tree in `gmtp/tools/gstreamer` (tag 1.29.2).
-That tree is configured with Meson and installed into
-`gmtp/tools/gstreamer/prefix`. Nothing from this build is installed into
-`/usr`, `/usr/local`, or Homebrew.
+| Element | Role | Socket |
+| --- | --- | --- |
+| `gmtpserversink` | Media server: sends the pipeline to every connected client | `bind` + `listen` + `accept`, one `send` per datagram per client |
+| `gmtpclientsrc` | Media client: receives from a server | `connect` + `recv` |
+| `gmtpserversrc` | Receives from one client that pushes media (upload) | `bind` + `listen` + `accept` + `recv` |
+| `gmtpclientsink` | Pushes media to a `gmtpserversrc` | `connect` + `send` |
 
-The prefix contains the core, gst-plugins-base, gst-plugins-good,
-gst-plugins-bad, gst-plugins-ugly, gst-libav, gst-python, gst-rtsp-server,
-gst-editing-services, and gst-devtools, plus GObject introspection data.
-Qt5, Qt6, and the Vulkan plugin are not part of this build.
+Behind a GMTP relay (GMTP-Inter on a router), the server sees one
+connection per relay, not one per client: the kernel fans the flow out.
 
-`gst-libav` in that tree has a local change so it compiles against Homebrew
-FFmpeg, which no longer declares `AV_CODEC_ID_V308`, `AV_CODEC_ID_V408`, and
-`AV_CODEC_ID_V410`.
+## Properties
 
-### 3.1 Environment
+Common to all four elements:
 
-Set `GMTP_ROOT` to the `gmtp/` checkout, then export the variables below in
-every shell that runs `gst-inspect-1.0`, `gst-launch-1.0`, compiles a plugin,
-or builds a C, C++, Python, or Go application.
+| Property | Default | Meaning |
+| --- | --- | --- |
+| `flowname` | `1234567812345678` | `GMTP_SOCKOPT_FLOWNAME`, up to 16 bytes, zero padded. Server and clients of one stream must agree. |
+| `max-tx-rate` | `0` | `GMTP_SOCKOPT_MAX_TX_RATE` in bytes/s. `0` keeps the kernel default (unlimited). |
+| `media-rate` | `0` | `GMTP_SOCKOPT_MEDIA_RATE` in wire bytes/s. `0` keeps the kernel default. |
+| `port` | `5001` | Server port. |
+| `close-socket` | `true` | Close sockets when the element stops. |
 
-```sh
-# From the gmtp/ directory
-export GMTP_ROOT="$(pwd)"
-export GST_PREFIX="$GMTP_ROOT/tools/gstreamer/prefix"
+Sinks (`gmtpserversink`, `gmtpclientsink`):
 
-export PATH="$GST_PREFIX/bin:$PATH"
-export PKG_CONFIG_PATH="$GST_PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
-export GST_PLUGIN_SYSTEM_PATH="$GST_PREFIX/lib/gstreamer-1.0"
-export GST_PLUGIN_PATH="$GMTP_ROOT/app/gstreamer/gst-plugin-gmtp/src/.libs${GST_PLUGIN_PATH:+:$GST_PLUGIN_PATH}"
-export GST_REGISTRY="$GST_PREFIX/gstreamer-1.0.registry"
-export GI_TYPELIB_PATH="$GST_PREFIX/lib/girepository-1.0${GI_TYPELIB_PATH:+:$GI_TYPELIB_PATH}"
+| Property | Default | Meaning |
+| --- | --- | --- |
+| `chunk-size` | `1316` | Maximum payload per `send()`. Buffers are split into datagrams of at most `min(chunk-size, MSS, 1400)` bytes. 1316 = 7 MPEG-TS packets of 188 bytes. |
+| `bytes-sent`, `packets-sent` | read-only | Payload bytes and datagrams sent. |
 
-# macOS. Homebrew GLib is required so typelibs can dlopen libgobject.
-export DYLD_LIBRARY_PATH="$GST_PREFIX/lib:/opt/homebrew/lib${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
+`gmtpserversink` only:
 
-# Linux
-# export LD_LIBRARY_PATH="$GST_PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+| Property | Default | Meaning |
+| --- | --- | --- |
+| `min-clients` | `1` | Clients to accept before the sink finishes starting, so a live source does not lose its first frames. `0` starts at once. |
+| `wait-connections` | `false` | Keep accepting new clients while streaming. |
+| `num-clients` | read-only | Clients connected now. |
 
-# gst-python overrides. This checkout was built for Homebrew Python 3.13.
-export PYTHONPATH="$GST_PREFIX/opt/homebrew/lib/python3.13/site-packages${PYTHONPATH:+:$PYTHONPATH}"
-```
+Sources (`gmtpclientsrc`, `gmtpserversrc`):
 
-If `Gst.py` is not at that `PYTHONPATH`, locate it and use its `site-packages`
-directory:
+| Property | Default | Meaning |
+| --- | --- | --- |
+| `caps` | none | Caps pushed downstream as a CAPS event, for example `video/mpegts,systemstream=true,packetsize=188`. |
+| `idle-timeout` | `0` | Seconds without data, once data has arrived, before EOS. `0` waits forever. The source also sends EOS when the peer closes. |
+| `bytes-received`, `packets-received` | read-only | Payload bytes and datagrams received. |
 
-```sh
-find "$GST_PREFIX" -name Gst.py
-```
+`gmtpclientsrc` and `gmtpclientsink` also have `host` (default `127.0.0.1`)
+and `connect-retries` (default 30, one per second).
 
-The first `gst-inspect-1.0` builds the plugin registry and can take about a
-minute. Later runs use `$GST_REGISTRY`.
+Sources are live, in TIME format, with `do-timestamp`: every buffer gets a
+PTS from the pipeline clock when its datagram arrives. Sinks send on the
+streaming thread with the buffer mapped for the whole call. A client whose
+`send()` fails is closed and removed; the stream goes on for the others.
 
-Check the tools:
+## Build
 
-```sh
-gst-inspect-1.0 --version
-gst-inspect-1.0 coreelements
-pkg-config --modversion gstreamer-1.0 gstreamer-base-1.0
-```
-
-`gst-inspect-1.0 --version` must print `1.29.2`. `which gst-inspect-1.0` must
-be `$GST_PREFIX/bin/gst-inspect-1.0`.
-
-### 3.2 C and C++
-
-Headers and shared libraries come from `pkg-config`. A C or C++ program links
-the same way:
+Debian 13 / Ubuntu 24.04 or later:
 
 ```sh
-cc -o app app.c $(pkg-config --cflags --libs gstreamer-1.0)
-c++ -o app app.cpp $(pkg-config --cflags --libs gstreamer-1.0 gstreamer-video-1.0)
-```
-
-Use `gstreamer-base-1.0` as well when the code includes `gst/base`.
-`pkg-config --libs` records the absolute library path inside
-`$GST_PREFIX/lib`, so the resulting binary keeps using this build.
-
-### 3.3 Python
-
-Use the Python that this build was configured for, Homebrew Python 3.13.
-PyGObject (`gi`) must be installed for that interpreter.
-
-```sh
-/opt/homebrew/bin/python3.13 -c 'import gi; gi.require_version("Gst", "1.0"); from gi.repository import Gst; Gst.init(None); print(Gst.version_string())'
-```
-
-### 3.4 Go
-
-Go applications use cgo and the same `pkg-config` files. `CGO_ENABLED=1` and
-`PKG_CONFIG_PATH` from section 3.1 are required. A program can call the C API
-directly:
-
-```go
-package main
-
-/*
-#cgo pkg-config: gstreamer-1.0
-#include <gst/gst.h>
-*/
-import "C"
-import "fmt"
-
-func main() {
-	C.gst_init(nil, nil)
-	fmt.Println(C.GoString(C.gst_version_string()))
-}
-```
-
-Higher-level modules such as `github.com/go-gst/go-gst` use the same
-`PKG_CONFIG_PATH`.
-
-### 3.5 Compiling gst-plugin-gmtp
-
-From this directory, with the environment in section 3.1:
-
-```sh
+sudo apt install build-essential autoconf automake libtool pkg-config \
+  libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-tools
+cd app/gstreamer/gst-plugin-gmtp
 ./autogen.sh
 make
+export GST_PLUGIN_PATH=$PWD/src/.libs
 gst-inspect-1.0 gmtp
 ```
 
-`gst-inspect-1.0 gmtp` lists `gmtpclientsrc`, `gmtpclientsink`,
-`gmtpserversrc`, and `gmtpserversink`. The plugin file is
-`src/.libs/libgstgmtp.so`. `$GST_PLUGIN_PATH` already points there.
+`gst-inspect-1.0 gmtp` lists the four elements. GStreamer 1.20 or newer is
+required; the build and the demo were checked with Debian 13's 1.26.2.
+`app/AGENTS.md` asks development builds to use the pinned checkout in
+`tools/gstreamer`; to do that, put its prefix first in `PKG_CONFIG_PATH`,
+`PATH` and `LD_LIBRARY_PATH` before `./autogen.sh`.
 
-### 3.6 Pipelines
+## Pipelines
 
-GMTP sockets need a kernel that implements `SOCK_GMTP`. These pipelines load
-the plugin. Playback elements such as `osxaudiosink` or `autoaudiosink` depend
-on the host.
+Server, a live H.264 + AAC test stream in MPEG-TS:
 
 ```sh
-gst-launch-1.0 -v filesrc location=~/audiofile.mp3 ! mpegaudioparse ! gmtpserversink port=12345
-gst-launch-1.0 -v gmtpclientsrc host=127.0.0.1 port=12345 ! decodebin ! audioconvert ! autoaudiosink
+gst-launch-1.0 -e videotestsrc is-live=true ! video/x-raw,width=640,height=360 \
+  ! x264enc tune=zerolatency ! h264parse ! mpegtsmux alignment=7 name=mux \
+  ! gmtpserversink port=5001 flowname=1234567812345678 wait-connections=true \
+  audiotestsrc is-live=true ! voaacenc ! aacparse ! mux.
 ```
 
-4. Porting to GStreamer 1.0
----------------------------
+Client, play it:
 
-See http://cgit.freedesktop.org/gstreamer/gstreamer/tree/docs/random/porting-to-1.0.txt
+```sh
+gst-launch-1.0 gmtpclientsrc host=10.10.1.2 port=5001 \
+  caps="video/mpegts,systemstream=true,packetsize=188" \
+  ! tsdemux ! h264parse ! avdec_h264 ! autovideosink
+```
 
-HOW TO USE THE TEMPLATE PLUGIN
-------------------------------
+Replay an MPEG-TS file in real time (paced by its PCR):
 
-To use it, either make a copy for yourself and rename the parts or use the
-make_element script in tools. To create sources for "myfilter" based on the
-"gsttransform" template run:
+```sh
+gst-launch-1.0 -e filesrc location=clip.ts ! tsparse set-timestamps=true alignment=7 \
+  ! gmtpserversink port=5001 sync=true
+```
 
-cd src;
-../tools/make_element myfilter gsttransform
+## Limits
 
-This will create gstmyfilter.c and gstmyfilter.h. Open them in an editor and
-start editing. There are several occurances of the string "template", update
-those with real values. The plugin will be called 'myfilter' and it will have
-one element called 'myfilter' too. Also look for "FIXME:" markers that point you
-to places where you need to edit the code.
-
-You still need to adjust the Makefile.am.
+1. One GMTP flow per element. Multi-rendition, ABR and the article-2
+   application are tracked in issue #48.
+2. Sharing one GMTP socket or flowname between processes is issue #18.
+3. Datagrams are capped at 1400 bytes; GMTP has no in-protocol
+   fragmentation.

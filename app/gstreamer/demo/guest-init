@@ -1,0 +1,42 @@
+#!/bin/busybox sh
+# SPDX-License-Identifier: AGPL-3.0-only
+# PID 1 of the demo guests (busybox initramfs built by run-qemu-demo.sh).
+# The host's root filesystem is exported read-only over 9p ("hostroot") so
+# the guest runs the host's gst-launch-1.0 and the freshly built plugin
+# under chroot, on the GMTP kernel. The run directory is exported
+# read-write ("shared") and mounted at the same path inside the chroot.
+/bin/busybox --install -s /bin
+mount -t proc proc /proc; mount -t sysfs sys /sys
+mount -t devtmpfs dev /dev 2>/dev/null
+arg() { sed -n "s/.*gmtpdemo\.$1=\([^ ]*\).*/\1/p" /proc/cmdline; }
+ROLE=$(arg role); SHARE=$(arg share); RELAY=$(arg relay)
+O="-o trans=virtio,version=9p2000.L,msize=262144"
+mkdir -p /host
+mount -t 9p $O,ro hostroot /host
+mount -t 9p $O shared /host$SHARE
+mount -t proc proc /host/proc; mount -t sysfs sys /host/sys
+mount -t devtmpfs dev /host/dev; mount -t tmpfs tmp /host/tmp
+mount -t tmpfs run /host/run 2>/dev/null
+ip link set lo up
+case $ROLE in
+server) ip addr add 10.10.1.2/24 dev eth0; ip link set eth0 up
+        ip route add default via 10.10.1.1;;
+router) ip addr add 10.10.1.1/24 dev eth0; ip addr add 10.10.2.1/24 dev eth1
+        ip link set eth0 up; ip link set eth1 up
+        echo 1 > /proc/sys/net/ipv4/ip_forward;;
+c*)     ip addr add 10.10.2.1$(echo $ROLE | tr -d c)/24 dev eth0
+        ip link set eth0 up; ip route add default via 10.10.2.1;;
+esac
+OUT=/host$SHARE/out
+# The relay is off on every host at boot; the router turns it on if asked.
+/host$SHARE/gmtp-relay-ctl off > $OUT/$ROLE-relay.txt 2>&1
+[ "$ROLE" = router ] && [ "$RELAY" = on ] && \
+  /host$SHARE/gmtp-relay-ctl on >> $OUT/$ROLE-relay.txt 2>&1
+echo "$ROLE up $(uname -r) $(date +%s)" > $OUT/$ROLE.boot
+cat /proc/net/dev > $OUT/$ROLE-netdev0.txt
+chroot /host /bin/sh $SHARE/guest-$ROLE.sh > $OUT/$ROLE.log 2>&1
+echo $? > $OUT/$ROLE.rc
+cat /proc/net/dev > $OUT/$ROLE-netdev1.txt
+dmesg > $OUT/$ROLE-dmesg.txt
+sync
+poweroff -f

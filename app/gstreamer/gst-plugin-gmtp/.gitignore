@@ -16,3 +16,7 @@ stamp-*
 .libs/
 *.la
 *.lo
+
+build-aux/
+*.o
+src/*.so
