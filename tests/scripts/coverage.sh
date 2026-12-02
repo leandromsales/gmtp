@@ -11,7 +11,10 @@ rm -rf "$OUT"
 cmake -S "$HERE" -B "$OUT" -DGMTP_COVERAGE=ON -DCMAKE_C_COMPILER=gcc >/dev/null
 cmake --build "$OUT" -j"$(nproc)" >/dev/null
 ctest --test-dir "$OUT" --output-on-failure >/dev/null
-obj=$(find "$OUT" -name 'wire.c.gcda' | head -1)
+# Prefer the gmtp_core object. libgmtp (and other users of core/wire)
+# produce additional wire.c.gcda files that only cover library paths and
+# would fail the 90% codec gate if picked first.
+obj=$(find "$OUT" -name 'wire.c.gcda' | awk '/gmtp_core/{print; found=1; exit} {first=$0} END{if(!found && first) print first}')
 [ -n "$obj" ] || { echo "no coverage data" >&2; exit 1; }
 line=$(cd "$(dirname "$obj")" && gcov -n -o . "$(basename "$obj")" 2>/dev/null |
 	awk '/^File .*wire\.c/{f=1} f&&/^Lines executed/{print; exit}')

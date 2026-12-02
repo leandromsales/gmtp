@@ -555,32 +555,17 @@ int relayd_addr_to_string(const struct gmtp_hal_addr *addr, char *out,
 			  size_t cap)
 {
 	struct gmtp_hal_addr c;
-	DWORD n;
 
 	if (!addr || !out || cap < 8)
 		return GMTP_EINVAL;
 	gmtp_addr_canonical(&c, addr);
-	if (c.family == GMTP_HAL_AF_INET4) {
-		struct sockaddr_in sa;
-
-		memset(&sa, 0, sizeof(sa));
-		sa.sin_family = AF_INET;
-		memcpy(&sa.sin_addr, c.bytes, 4);
-		n = (DWORD)cap;
-		if (WSAAddressToStringA((struct sockaddr *)&sa, sizeof(sa), 0,
-					out, &n) != 0)
+	if (c.family == GMTP_HAL_AF_INET6) {
+		if (!inet_ntop(AF_INET6, c.bytes, out, (DWORD)cap))
 			return GMTP_EINVAL;
 		return GMTP_OK;
 	}
-	if (c.family == GMTP_HAL_AF_INET6) {
-		struct sockaddr_in6 sa;
-
-		memset(&sa, 0, sizeof(sa));
-		sa.sin6_family = AF_INET6;
-		memcpy(&sa.sin6_addr, c.bytes, 16);
-		n = (DWORD)cap;
-		if (WSAAddressToStringA((struct sockaddr *)&sa, sizeof(sa), 0,
-					out, &n) != 0)
+	if (c.family == GMTP_HAL_AF_INET4) {
+		if (!inet_ntop(AF_INET, c.bytes, out, (DWORD)cap))
 			return GMTP_EINVAL;
 		return GMTP_OK;
 	}

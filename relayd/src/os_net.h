@@ -60,6 +60,7 @@ void relayd_mutex_destroy(relayd_mutex *m);
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#include <winsock2.h>
 #include <windows.h>
 typedef volatile long relayd_flag;
 static inline void relayd_flag_init(relayd_flag *f)
