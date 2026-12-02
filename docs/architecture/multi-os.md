@@ -2,21 +2,21 @@
 
 | Field | Value |
 | --- | --- |
-| Status | **Proposed**. Becomes Accepted when GMTP-REV approves the PR that closes #60 |
+| Status | **Proposed**. Becomes Accepted when GMTP-REV approves the PR for #60 (PR #127, `Refs #60`) |
 | Issue | #60 (epic #58, milestone M0 Foundations) |
 | Date | 2 December 2026 (America/Maceio, UTC-3) |
 | Author | GMTP-CRO (research role of the GMTP program of Leandro Melo de Sales) |
 | Feasibility review | GMTP-CTO |
 | Review | GMTP-REV |
 | Licence decision | Leandro Melo de Sales (#92). **Default until he decides: `GPL-2.0-only`** (section 12) |
-| Code inspected | `leandromsales/gmtp` `origin/main` at `1b37d38fa` (2 December 2026) |
-| Normative artifacts | `hal/include/gmtp_hal.h` (HAL contract 0.1), `hal/mock/` (reference mock), `tests/unit/hal/test_hal_mock.c`, `tests/ci/check-core-hygiene.sh`, `hal/Makefile` |
+| Code inspected | `leandromsales/gmtp` `origin/main` at `82398e5f9` (2 December 2026, after PR #122). The C sources under `gmtp/` and `linux/` are identical to `1b37d38fa`, where this ADR was first written: `git diff --stat 1b37d38fa 82398e5f9` touches only `app/web/`, `docs/web-browser-gmtp.md` and `app/gstreamer/demo/run-live-proxy.sh` |
+| Normative artifacts | `hal/include/gmtp_hal.h` (HAL contract 0.2), `hal/mock/` (reference mock), `tests/unit/hal/test_hal_mock.c`, `tests/ci/check-core-hygiene.sh` with `tests/ci/hygiene-selftest.sh` and `tests/ci/fixtures/hygiene/`, `tests/ci/env_stub.h`, `hal/Makefile`; informative: `docs/architecture/multi-os-inventory.sh` |
 
 Words in capitals (MUST, MUST NOT, SHOULD, MAY) have their RFC 2119 meaning. Sections 4 to 12 are normative; sections 1, 2, 13 and 14 are informative. Statements marked **[assessment]** are engineering judgement, not measurements.
 
 ## 1. Context: what the code is today
 
-All facts in this section were read from the repository at `1b37d38fa`. Counts are lines matched by `grep -rIn <pattern>` over `gmtp/common/net/gmtp` plus the three host-only files `gmtp/host/net/gmtp/{gmtp.h,ipv4.c,proto.c}`. They are an inventory to size the work, not exact call counts.
+All facts in this section were read from the repository at `82398e5f9` (same C sources as `1b37d38fa`). Counts in the "Inventory" column are lines matched by `grep -rInE <pattern>` over `gmtp/common/net/gmtp` plus the three host-only files `gmtp/host/net/gmtp/{gmtp.h,ipv4.c,proto.c}`; the exact pattern of every row is in `docs/architecture/multi-os-inventory.sh`, which prints the column again (`sh docs/architecture/multi-os-inventory.sh`). Other numbers in the table (`GMTP_SKB_CB` size, `HZ / 20`) are read from the code cited next to them. They are an inventory to size the work, not exact call counts.
 
 ### 1.1 Size and placement
 
@@ -37,34 +37,39 @@ The issue's "~12.8k LoC" figure came from the OS-support study at an older commi
 
 | Service | Where it is used today | Inventory |
 | --- | --- | --- |
-| Protocol registration | `ipv4.c`: `proto_register`, `inet_add_protocol(&gmtp_protocol, IPPROTO_GMTP)`, `inet_register_protosw`; ABI `SOCK_GMTP` 7, `SOL_GMTP` 300, `IPPROTO_GMTP` 254 (`linux/patches/*/registration.diff`) | 5 |
-| Connection-socket machinery | `inet_csk_*`, `inet_hash`, request socks, time-wait (`ipv4.c`, `minisocks.c`, `proto.c`) | 124 |
+| Protocol registration | `ipv4.c`: `proto_register`, `inet_add_protocol(&gmtp_protocol, IPPROTO_GMTP)`, `inet_register_protosw` and their removal; ABI `SOCK_GMTP` 7, `SOL_GMTP` 300, `IPPROTO_GMTP` 254 (`linux/patches/*/registration.diff`) | 9 |
+| Connection-socket machinery | `inet_csk_*`, `inet_hash`, request socks, time-wait (`ipv4.c`, `minisocks.c`, `proto.c`) | 159 |
 | State numbering | `enum gmtp_state` reuses TCP states (`GMTP_OPEN = TCP_ESTABLISHED`, ...) plus `GMTP_DELEGATED` (`include/linux/gmtp.h`) | n/a |
-| Packet buffers | `struct sk_buff`; `alloc_skb`/`skb_clone`/`skb_copy` 30, `skb_push/put/pull/reserve` 39; private control block `GMTP_SKB_CB` in `skb->cb` (about 20 bytes) | |
-| Timers | `timer_list`, `timer_setup`, `mod_timer`, `sk_reset_timer`, `inet_csk_reset_xmit_timer`, `timer_delete(_sync)`: 65; every periodic timer re-arms itself from its callback (`ucc.c`, `mcc-inter.c`, `timer.c`) | 65 |
-| Time | `jiffies` 60; `ktime_get_real` 8 (MCC and relay RTT/rate samples). On-wire time stamps are `jiffies_to_msecs(jiffies)` (`output.c`), i.e. 32-bit milliseconds of a monotonic clock | |
-| Memory | `kmalloc/kzalloc/kfree/kmem_cache`: 110; `GFP_ATOMIC` 47, `GFP_KERNEL` 11; `kmem_cache` slabs in `mcc/packet_history.c` and `mcc/loss_interval.c` | |
+| Packet buffers | `struct sk_buff`; private control block `GMTP_SKB_CB` at `skb->cb[0]` (about 20 bytes, `host/net/gmtp/gmtp.h`); the relay rewrites hooked packets in place (`gmtp-inter/input-inter.c`: TTL, `ip_send_check`, MAC copy, `daddr`/`dport`) | 28 (`alloc_skb`/`skb_clone`/`skb_copy`), 39 (`skb_push/put/pull/reserve`) |
+| Timers | `timer_list`, `timer_setup`, `mod_timer`, `sk_reset_timer`, `inet_csk_reset_xmit_timer`, `timer_delete(_sync)`; every periodic timer re-arms itself from its callback (`ucc.c`, `mcc-inter.c`, `timer.c`) | 66 |
+| Time | `jiffies`; `ktime_get_real` (MCC and relay RTT/rate samples). On-wire time stamps are `jiffies_to_msecs(jiffies)` (`output.c`), i.e. 32-bit milliseconds of a monotonic clock | 60 (`jiffies`), 8 (`ktime_get_real`) |
+| Memory | `kmalloc/kzalloc/kfree/kmem_cache`; `kmem_cache` slabs in `mcc/packet_history.c` and `mcc/loss_interval.c` | 110; `GFP_ATOMIC` 47, `GFP_KERNEL` 11 |
 | 64-bit division | `div64_u64` in `scaled_div()` (`mcc/mcc_proto.h`) | |
 | Locks | `spin_lock_bh` on `gmtp_client_table_lock` (`hash/hash_client.c`) and `gmtp_mcst_lock` (`gmtp-inter.c`); socket lock `bh_lock_sock` + `sock_owned_by_user` in every timer handler of `timer.c` (busy socket: retry in `HZ / 20`); no `rwlock`, no `mutex`, no `raw_spinlock`, no `preempt_disable` | 7 (`spin_lock*`) |
-| RCU | 14 lines, all in Linux glue: route options, `sk_wq`, device iteration, `conn_request` | 14 |
-| Deferred work | `gmtp_mc_join_worker` (`input.c`): `ip_mc_join_group()` needs RTNL, so a work item joins later when the caller cannot sleep | 2 |
+| RCU | all in Linux glue: route options, `sk_wq`, device iteration, `conn_request` | 19 |
+| Deferred work | `gmtp_mc_join_worker` (`input.c`): `ip_mc_join_group()` needs RTNL, so a work item joins later when the caller cannot sleep | 3 |
 | Randomness | `get_random_bytes` (relay id fallback, `proto.c`), `get_random_u32`, `secure_gmtp_sequence_number` (siphash + clock, `net/core/secure_seq.c` patch) | 4 |
 | Node identity | `gmtp_build_relay_id()` (`proto.c`): MD5 (`crypto_shash`) over up to ten interface MAC addresses; uses a VLA `char buffer[buff_size]`; open issue #14 | |
 | Routing and interfaces | `ip_route_connect`, `ip_route_output_flow`, `dev_get_by_index_rcu`, `gmtp_dev_ip` | |
-| Multicast | `ip_mc_join_group` (`input.c`) | 17 |
+| Multicast | `ip_mc_join_group` (`input.c`); no `ip_mc_leave_group` | 3 |
 | On-path hooks (relays) | netfilter `NF_INET_PRE_ROUTING`, `LOCAL_IN`, `LOCAL_OUT`, `POST_ROUTING` (`gmtp-inter.c`) and `LOCAL_OUT` at end hosts (`ipv4.c`); verdicts `NF_ACCEPT` 45, `NF_DROP` 31, `NF_STOLEN` 1 | 15 |
 | Relay output | builds Ethernet + IPv4 headers itself (`gmtp-inter/build.c`: `ether_addr_copy` for FORWARD/BACKWARD/LOCAL directions, `ip_send_check`) and calls `dev_queue_xmit` | |
 | Checksums | `skb_checksum` once in `gmtp_check_packet` (`input.c`); IPv4 header checksums by `ip_send_check`. **The GMTP header has no checksum field** (`struct gmtp_hdr`) | |
-| Logging | `printk`/`pr_*`/`gmtp_print*`: 292 lines | 292 |
+| Logging | `printk`, `pr_*` and `gmtp_print*` | 346 |
 | Globals | `gmtp_info` (`proto.c`), `gmtp_inter` (`gmtp-inter.c`), static hook and lock objects | |
 | IPv6 | none (`ipv6`/`in6_addr`: 0 lines) | 0 |
 
 ### 1.3 Wire format facts that constrain the core
 
-1. `struct gmtp_hdr` (uapi) mixes `__u8` and `__be16` bitfields. Compiled with GCC 14.2 on x86-64 (replica of the uapi structs with `<stdint.h>` types), `sizeof` is 36, `sport` is at offset 6, `seq` at 12, `transm_r` at 16, `flowname` at 20. The ASCII diagram in the uapi header puts `sport` at offset 4, so the diagram and the C layout disagree (issue #24 reports the same).
-2. Bitfields on `__be16` are not converted to network order, so the bytes on the wire depend on the compiler's bitfield allocation and on host endianness.
+1. `struct gmtp_hdr` (uapi) mixes `__u8` and `__be16` bitfields. Compiled with GCC 14.2 on x86-64 (replica of the uapi structs with `<stdint.h>` types), `sizeof` is 36, `sport` is at offset 6, `seq` at 12, `transm_r` at 16, `flowname` at 20. The ASCII diagram in the uapi header puts `sport` at offset 4, so the diagram and the C layout disagree (issue #24 reports the same). The kernel itself says `GMTP_FIXED_HDR_LEN 36 /* theoretically: 32 bytes, In fact: 36 bytes */` (`gmtp/host/net/gmtp/gmtp.h`).
+2. Bitfields on `__be16` are not converted to network order, and the senders assign `seq`, `transm_r`, `hdrlen`, `server_rtt` and the time stamps in host order (`output.c`: `gh->seq = gcb->seq`, `gh->transm_r = (__be32) gp->tx_media_rate`), while ports and IPv4 addresses come from network-order sources. The bytes on the wire therefore depend on the compiler's bitfield allocation and on host endianness; on every platform GMTP has run on (x86-64) those fields are little-endian. PR #125 (`docs/spec/gmtp-over-udp.md` sections 5.1 and 5.2, head `91f2505be`, not merged yet) writes this image down octet by octet as **Profile 1**: 36 octets, padding at octet 1 and octets 10 and 11, `sport` and `dport` big-endian at 6 and 8, `seq` and `transm_r` little-endian at 12 and 16, `flowname` at 20.
 3. Variable headers carry compiler padding: `gmtp_hdr_reqnotify` is 36 bytes with `mcst_addr` at offset 4; `gmtp_hdr_feedback` (`__be32` + `__u8`) is 8 bytes; `gmtp_hdr_relay` is 20; `gmtp_hdr_delegate` is 24.
 4. `app/tests/gmtp_hdr_test.c` defines `GMTP_PKT_DATA 1`, `GMTP_PKT_REGISTER_REPLY 7`, `GMTP_PKT_ROUTE_NOTIFY 8` and `GMTP_PKT_INVALID 16`, while the uapi `enum gmtp_pkt_type` gives `GMTP_PKT_DATA = 8`, `GMTP_PKT_REGISTER_REPLY = 4`, `GMTP_PKT_ROUTE_NOTIFY = 5` and `GMTP_PKT_INVALID = 21`. The test only exercises its own mirror of the bounds check, so it still passes, but its numbers must not be reused as test vectors.
+5. The browser reference codec merged in PR #122, `app/web/src/gmtp-wire.mjs`, encodes a **different** header: 32 bytes (`GMTP_FIXED_HDR_LEN = 32`, line 14), all fields in network order, `sport` at offset 4 (line 84: `dv.setUint16(4, sport); dv.setUint16(6, dport);`), following the uapi ASCII diagram. Its header comment says it "must stay byte-identical to the C core (golden vectors, #67)", and `docs/web-browser-gmtp.md` section 4.1 says the C core and #67 are the authority. A browser node using it today would not interoperate with a kernel node; PR #125 records the same finding (its note N8) and recommends encoding Profile 1. Section 11 fixes which layout is canonical; the codec change itself belongs to #115/#24 (section 15, item 3).
+
+### 1.4 Browser track
+
+PR #122 added the browser companion track of #58 (epic #114): AGPL-3.0-only web code under `app/web/` (wire codec, gateway core, four client transports, an Isolated Web App example) and `docs/web-browser-gmtp.md`. Its plan compiles **the portable core of this ADR to WebAssembly** (#115, "needs shared core #61") and carries one GMTP packet per WebTransport datagram (#116), WebRTC DataChannel message (#117) or WebSocket frame (#118) to a gateway that speaks real GMTP; a Chrome Isolated Web App may use Direct Sockets UDP and multicast instead (#119). The browser is therefore one more HAL port (sections 4.1, 6.15) with a datagram-channel transport (`GMTP_HAL_TP_DATAGRAM`, section 6.12), not a separate protocol implementation.
 
 ## 2. Decision drivers
 
@@ -82,14 +87,15 @@ The issue's "~12.8k LoC" figure came from the OS-support study at an older commi
 | D2 | The core is a **sans-I/O event machine**: it never blocks, never sleeps, owns no thread and keeps no global state; every input (packet, timer, application call, hook) enters through a function call made by an adapter | 5.1, 7 |
 | D3 | Core language: **C11, freestanding subset**, no libc beyond the C11 freestanding headers plus the four memory primitives through the HAL; no VLAs, no bitfields, no floating point, no 64-bit `/` | 5 |
 | D4 | OS services are **link-time functions** (`gmtp_hal_*`), one implementation per build; packet I/O is a **per-instance ops table** (`struct gmtp_hal_transport_ops`) so one process can drive IP 100 and UDP at once (gateway, #65) | 6 |
-| D5 | Packet buffers are an **opaque handle mapped zero-copy** to the native buffer (`sk_buff`, `mbuf`, `NET_BUFFER`, `pbuf`, `net_pkt`, a flat buffer) with explicit contiguity, headroom and ownership rules | 6.10 |
+| D5 | Packet buffers are an **opaque handle mapped zero-copy** to the native buffer (`sk_buff`, `mbuf`, `NET_BUFFER`, `pbuf`, `net_pkt`, a flat buffer) with explicit contiguity, headroom, sharing (`make_writable`) and ownership (`take`) rules | 6.10 |
 | D6 | **Per-connection serialization belongs to the adapter** (socket lock); core-global tables use HAL locks with a fixed lock order | 8 |
 | D7 | Timers are **one-shot, embedded, re-armed from the callback** for periodic use, exactly as the code does today | 6.5 |
-| D8 | The wire codec uses **explicit byte offsets and shifts**, never C structs or bitfields; the canonical layout is the 36-byte header (#24); golden vectors are captured from the current kernel first (#67) | 11 |
+| D8 | The wire codec uses **explicit byte offsets and shifts**, never C structs or bitfields; the canonical layout is the 36-byte header the kernel emits today (Profile 1 of PR #125, `sport` at offset 6; #24); golden vectors are captured from the current kernel first (#67). The 32-byte layout of `app/web/src/gmtp-wire.mjs` is not canonical | 11 |
 | D9 | The IP protocol number is a **transport parameter**, default **100** (IANA), **254** as a compatibility option (#59); it is defined once in `core/include/gmtp/proto.h` | 11 |
 | D10 | Existing `gmtp/`, `app/`, `linux/`, `site/` stay untouched until a migration PR moves one part; nothing is renamed or removed without such a PR | 10 |
-| D11 | CI guard rules R1 to R7 (`tests/ci/check-core-hygiene.sh`), the standalone freestanding compile of `gmtp_hal.h` and the mock tests run on every PR | 9 |
+| D11 | CI guard rules R1 to R9 (`tests/ci/check-core-hygiene.sh`, with its self-test), the standalone compiles of `gmtp_hal.h` and the mock tests **will run on every PR once #68 lands**; until then they run with `make -C hal check` | 9 |
 | D12 | Licence: `core/`, `hal/`, `transport/` and `lib/` default to **`GPL-2.0-only`** until Leandro decides #92; **no file is added under `core/` before that decision is recorded on #60** | 12 |
+| D13 | Hooks may **rewrite** a packet in place (`GMTP_HAL_PASS_REWRITTEN` + `struct gmtp_hal_hook_out`) under explicit lifetime rules H1 to H5, because the relay does so today | 6.12 |
 
 ## 4. Target repository layout
 
@@ -107,7 +113,7 @@ core/                      portable C11, no OS headers (D3)
 hal/
   include/gmtp_hal.h       the HAL contract (this ADR, section 6)
   mock/                    reference mock used by every core unit test
-  Makefile                 header-check, test, hygiene
+  Makefile                 header-check, test, hygiene, hygiene-selftest
 transport/udp/             GMTP-over-UDP framing (#62), OS-free, same rules as core/
 lib/libgmtp/               user-space socket-like API (#64)
   backends/posix/          HAL + datapath for Linux, Android, Apple, FreeBSD user space
@@ -121,16 +127,18 @@ os/apple/{xcframework,networkframework,demo}/
 os/android/{ndk,jni,gki,demo}/
 os/zephyr/{module,demo}/
 os/embedded/{nuttx,riot,lwip,freertos-tcp,demo}/
+os/web/{wasm,demo}/        browser port (#114, #115): WebAssembly HAL on JS imports; the
+                           JS transports and gateway stay in app/web/ (PR #122)
 tests/{unit,vectors,fuzz,integration,interop,ci}/
 docs/architecture/         this ADR and later ADRs
 docs/platforms/<os>.md     one document per platform (#69)
 ```
 
-`gmtp/`, `app/`, `linux/`, `patches/`, `tools/`, `site/` and `docs/` keep their current content and meaning (root `AGENTS.md`).
+`gmtp/`, `app/` (including `app/web/`), `linux/`, `patches/`, `tools/`, `site/` and `docs/` keep their current content and meaning (root `AGENTS.md`).
 
 ### 4.2 Rules per folder
 
-1. `core/` and `transport/udp/` MUST compile with no OS or C-library header (rules R1 to R7, section 9). They include only their own headers and `gmtp_hal.h`.
+1. `core/` and `transport/udp/` MUST compile with no OS or C-library header (rules R1 to R9, section 9). They include only their own headers and `gmtp_hal.h`.
 2. `hal/include/` holds only the contract. Implementations live with the OS they serve: `os/<os>/<flavour>/hal/` for kernels and RTOSes, `lib/libgmtp/backends/<api>/` for the user-space backends shared by several OSes (as #64 requires).
 3. A file under `os/<os>/` MAY include anything from its OS and MUST NOT be included by any file outside `os/<os>/`.
 4. Shared user-space code (`lib/`, `relayd/`, `gst/`) MAY use hosted C11 and the backend APIs, but OS-specific code paths (epoll, kqueue, IOCP, service wrappers) live in `lib/libgmtp/backends/` or `os/<os>/userspace/`, never in `#ifdef` blocks scattered through shared files.
@@ -160,7 +168,7 @@ Kbuild builds `net/gmtp` inside the kernel trees, and today `gmtp/gmtp.sh --appl
 
 ### 5.3 Error model
 
-1. Functions return `int`: `0` (`GMTP_OK`) or a negative `enum gmtp_err` value (`gmtp_hal.h` section 3). Pointer-returning functions return `NULL` on failure.
+1. Functions return `int`: `0` (`GMTP_OK`) or a negative `enum gmtp_err` value (`gmtp_hal.h` section 3). Allocation failure is always `GMTP_ENOMEM`. Pointer-returning functions return `NULL` on failure.
 2. Adapters translate native errors (`-errno`, `NTSTATUS`, `WSAGetLastError()`, lwIP `err_t`) to `enum gmtp_err` on the way in and back on the way out. The core never sees a native error code.
 3. Broken invariants call `GMTP_HAL_ASSERT`, which reports through `gmtp_hal_assert_fail` and returns, so the core fails the current operation instead of crashing the host (kernel `WARN`, not `BUG`).
 
@@ -176,7 +184,7 @@ See section 8. In short: the adapter serializes everything that touches one conn
 
 ### 5.6 ABI and versioning
 
-1. **HAL contract**: source-level contract, versioned `GMTP_HAL_VERSION_MAJOR.MINOR` (now 0.1). Core and adapter are compiled together, so there is no binary HAL ABI. A minor bump adds optional functions or fields (ops tables carry `version` and `size`, so a newer core can detect older tables); a major bump changes semantics. Major 0 means unstable until this ADR is accepted and the first port (#71) lands; it then becomes 1.0.
+1. **HAL contract**: source-level contract, versioned `GMTP_HAL_VERSION_MAJOR.MINOR` (now **0.2**; 0.1 was the first draft of PR #127). Core and adapter are compiled together, so there is no binary HAL ABI. **While the major number is 0**, any minor bump may change the contract incompatibly, and the core refuses to start (`GMTP_ENOTSUP`) unless the adapter reports the same major *and* minor number. From **1.0** (after this ADR is accepted and the first port, #71, lands), a minor bump only adds optional functions or members appended to ops tables (which carry `version` and `size`, so a newer core detects older tables), a major bump changes semantics, and the core accepts an adapter with the same major number and a minor number equal to or higher than its own.
 2. **Wire protocol**: `GMTP_VERSION` (2-bit field, value 1 today in the uapi header). Any change to the 36-byte header or a packet layout is a wire change and needs a spec update and new golden vectors.
 3. **Public user-space API** (`lib/libgmtp`, #64): semantic versioning with a shared-library soname; out of scope for this ADR.
 4. **Linux socket ABI** (`SOCK_GMTP` 7, `SOL_GMTP` 300, socket option codes): unchanged by this ADR; `IPPROTO_GMTP` changes only through #59.
@@ -187,7 +195,7 @@ The contract is `hal/include/gmtp_hal.h`. This section states its meaning; if th
 
 ### 6.1 Environment
 
-The header selects one environment: a port-provided header (`-DGMTP_HAL_ENV_HEADER="..."`, for the FreeBSD KLD and Windows WSK ports whose kernel headers this ADR does not prescribe), the Linux kernel (`-DGMTP_HAL_ENV_LINUX_KERNEL`; the kernel builds with `-nostdinc` and supplies `<linux/types.h>`), or C11 (default). Acceptance check of #60: `gcc` and `clang` with `-std=c11 -ffreestanding -Wall -Wextra -Werror -pedantic -fsyntax-only` (`make -C hal header-check`). It was also compiled with Clang for i686, x86-64 Windows (MSVC target triple), ARMv7-M, RISC-V 32, AArch64 Apple and s390x (big-endian). A real MSVC build is added by #68; it has not been run yet.
+The header selects one environment: a port-provided header (`-DGMTP_HAL_ENV_HEADER="..."`, for the FreeBSD KLD and Windows WSK ports whose kernel headers this ADR does not prescribe), the Linux kernel (`-DGMTP_HAL_ENV_LINUX_KERNEL`; the kernel builds with `-nostdinc` and supplies `<linux/types.h>`), or C11 (default). Acceptance check of #60 (`make -C hal header-check`): `gcc` and `clang` with `-std=c11 -ffreestanding -Wall -Wextra -Werror -pedantic -fsyntax-only`; the same compilers with `-nostdinc -Wvla` against the port-header stub (`-DGMTP_HAL_ENV_HEADER='"tests/ci/env_stub.h"'`, which uses only compiler-predefined types and builtins), the path a FreeBSD or Windows kernel port takes; and `clang++`/`g++` with `-std=c++11 -Wall -Wextra -Werror -pedantic` on `gmtp_hal.h` and `gmtp_hal_mock.h` (`GMTP_HAL_STATIC_ASSERT` uses `static_assert` in C++). The compile with `-DGMTP_HAL_ENV_LINUX_KERNEL` against real kernel headers is assigned to #71. It was also compiled with Clang for i686, x86-64 Windows (MSVC target triple), ARMv7-M, RISC-V 32, AArch64 Apple and s390x (big-endian). A real MSVC build is added by #68; it has not been run yet.
 
 ### 6.2 Execution contexts
 
@@ -197,19 +205,19 @@ The header selects one environment: a port-provided header (`-DGMTP_HAL_ENV_HEAD
 | `[atomic]` | packet, timer and hook paths | softirq / BH | DISPATCH_LEVEL | callout, netisr | event-loop thread | network thread |
 | `[sleepable]` | may block | process context | PASSIVE_LEVEL | thread with sleep allowed | any thread | thread (not ISR) |
 
-The core calls a `[sleepable]` function only from a `[sleepable]` entry point or from deferred work (section 6.8).
+Every HAL function and every ops-table member carries one tag in the header. Timer callbacks (T2) and hooks (section 6.12) run in `[atomic]` context; deferred work runs in `[sleepable]` context (W1). Allocating functions are `[sleepable]` with `GMTP_HAL_ALLOC_MAY_SLEEP` and `[atomic]` otherwise. The core calls a `[sleepable]` function only from a `[sleepable]` entry point or from deferred work (section 6.8), never with a HAL lock held (L2); the mock enforces both (section 6.14).
 
 ### 6.3 Capabilities
 
-`gmtp_hal_caps()` returns platform capabilities (`THREADS`, `SLEEPABLE`, `OBJ_CACHE`, `HW_RNG_SEED`); each transport ops table carries its own capabilities (`MCAST`, `ONPATH_HOOKS`, `NONLOCAL_SRC`, `IPV6`, `CSUM_OFFLOAD`, `L2_REUSE`). The core MUST check a capability before using an optional operation, and MUST degrade cleanly: a transport without `ONPATH_HOOKS` cannot host an on-path relay, but `relayd` can still relay as an end point.
+`gmtp_hal_caps()` returns platform capabilities (`THREADS`, `SLEEPABLE`, `OBJ_CACHE`, `HW_RNG_SEED`); each transport ops table carries its own capabilities (`MCAST`, `ONPATH_HOOKS`, `NONLOCAL_SRC`, `IPV6`, `CSUM_OFFLOAD`, `L2_REUSE`, `HOOK_REWRITE`). The core MUST check a capability before using an optional operation, and MUST degrade cleanly: a transport without `ONPATH_HOOKS` cannot host an on-path relay, but `relayd` can still relay as an end point.
 
 ### 6.4 Clock
 
-`gmtp_hal_now_ns()` is monotonic with 1 ms resolution or better. The core derives the on-wire 32-bit millisecond stamps with `gmtp_hal_now_ms32()` (same meaning as today's `jiffies_to_msecs(jiffies)`) and local intervals from `gmtp_hal_now_ns()`. Today MCC and relays sample `ktime_get_real()` (wall clock) for local intervals; moving them to the monotonic clock changes nothing on the wire but removes jumps on wall-clock changes. #61 records this as an intended behaviour difference that golden vectors do not see.
+`gmtp_hal_now_ns()` is monotonic with 1 ms resolution or better. The core derives the on-wire 32-bit millisecond stamps with `gmtp_hal_now_ms32()` (same meaning as today's `jiffies_to_msecs(jiffies)`) and local intervals from `gmtp_hal_now_ns()`. Only differences of two `now_ms32()` values of the same node, computed modulo 2^32, are meaningful: the origin is arbitrary and Linux starts `jiffies` at `INITIAL_JIFFIES`, shortly before the 32-bit wrap (`include/linux/jiffies.h`), so the value is not "milliseconds since boot" and wraps early. Golden vectors (#67) MUST therefore mask time-stamp fields or set them through the mock clock. Today MCC and relays sample `ktime_get_real()` (wall clock) for local intervals; moving them to the monotonic clock changes nothing on the wire but removes jumps on wall-clock changes. #61 records this as an intended behaviour difference that golden vectors do not see.
 
 ### 6.5 Timers
 
-Invariants T1 to T5 in the header. Periodic timers re-arm from their callback. `cancel()` maps to `timer_delete`, `cancel_sync()` to `timer_delete_sync`. Callbacks run `[atomic]` and enter the connection through `sock_ops.enter()` (S1, S2), which reproduces the current `bh_lock_sock` / `sock_owned_by_user` / retry-in-50-ms pattern of `timer.c` on Linux and is a plain mutex or a no-op elsewhere. Default opaque storage is 128 bytes; each adapter asserts at compile time that its native object fits and overrides `GMTP_HAL_TIMER_STORAGE_WORDS` if not.
+Invariants T1 to T6 in the header. Periodic timers re-arm from their callback. `cancel()` maps to `timer_delete`, `cancel_sync()` to `timer_delete_sync`; `cancel_sync()` is `[sleepable]` (T4) because waiting for a running callback is not possible at Windows `DISPATCH_LEVEL` or in an RTOS ISR-deferred context. An expiry that would overflow the clock saturates (T5), and a timer is initialised once and destroyed once (T6: `timer_setup()` on a pending Linux timer corrupts the timer wheel; the mock rejects a second `init()` with `GMTP_EINVAL`). Callbacks run `[atomic]` and enter the connection through `sock_ops.enter()` (S1, S2), which reproduces the current `bh_lock_sock` / `sock_owned_by_user` / retry-in-50-ms pattern of `timer.c` on Linux and is a plain mutex or a no-op elsewhere. Default opaque storage is 128 bytes; each adapter asserts at compile time that its native object fits and overrides `GMTP_HAL_TIMER_STORAGE_WORDS` if not.
 
 ### 6.6 Memory
 
@@ -221,7 +229,7 @@ Invariants L1 to L4 in the header. On PREEMPT_RT a `spinlock_t` becomes a sleepi
 
 ### 6.8 Deferred work
 
-`gmtp_hal_work_*` runs a function in `[sleepable]` context. Its first user is multicast join: `ip_mc_join_group()` needs RTNL and `input.c` already defers it to a work item when it cannot sleep. The contract makes this the general rule: an `[atomic]` path that needs a `[sleepable]` operation queues work.
+`gmtp_hal_work_*` runs a function in `[sleepable]` context. Its first user is multicast join: `ip_mc_join_group()` needs RTNL and `input.c` already defers it to a work item when it cannot sleep. The contract makes this the general rule: an `[atomic]` path that needs a `[sleepable]` operation queues work. A work callback never runs concurrently with itself (W1), and `work_cancel_sync()` is never called from the work's own callback (W2), which would wait for itself.
 
 ### 6.9 Randomness and identity
 
@@ -229,20 +237,20 @@ Invariants L1 to L4 in the header. On PREEMPT_RT a `spinlock_t` becomes a sleepi
 
 ### 6.10 Packet buffers
 
-Invariants P1 to P4 in the header. Native mapping:
+Invariants P1 to P5 in the header. A handle is either **owned** by the core (from `alloc`, `clone`, `copy`, `gmtp_core_input()`, or `gmtp_hal_pkt_take()` in a hook) or **borrowed** (the packet of a running hook, H3). Writes are allowed only to bytes that are private to the handle (P3): everything from `alloc()` and `copy()` is private; a clone, and a hooked packet the stack may have cloned (`skb_cloned()`, checked today in `gmtp-inter/build.c`), becomes writable for its first *n* bytes through `gmtp_hal_pkt_make_writable(pkt, n, flags)`, which may reallocate (P2) and leaves the packet unchanged and valid when it fails. `push()`/`put()` on a shared packet return `NULL`. `clone()` and `copy()` copy the CB (as Linux `__copy_skb_header()` does for `skb_clone` and `skb_copy`); `alloc()` and `take()` start with a zeroed CB; a borrowed packet has no CB (`gmtp_hal_pkt_cb()` returns `NULL`, P5 and H4). `pkt_alloc()` returns `NULL` when `headroom + len` overflows. All packet functions are `[any]`, except that `alloc`, `clone`, `copy` and `make_writable` are `[sleepable]` with `GMTP_HAL_ALLOC_MAY_SLEEP`. Native mapping:
 
-| Port | Native buffer | `contig(n)` | `clone` / `copy` | `copy_out` / `copy_in` |
-| --- | --- | --- | --- | --- |
-| Linux, PREEMPT_RT, Android GKI | `struct sk_buff` | `pskb_may_pull` + `skb->data` | `skb_clone` / `skb_copy` | `skb_copy_bits` / `skb_store_bits` |
-| FreeBSD KLD | `struct mbuf` chain (`mbuf(9)`) | `m_pullup` | `m_copym` / `m_dup` | `m_copydata` / `m_copyback` |
-| Windows WSK, WFP, NDIS | `NET_BUFFER_LIST` / `NET_BUFFER` | `NdisGetDataBuffer` (with storage) | WFP clone / allocate and copy | MDL walk |
-| User space (libgmtp, relayd) | flat buffer with headroom | pointer | refcount / copy | `memcpy` |
-| lwIP 2.1 (FreeRTOS+TCP, NuttX and RIOT have their own equivalents) | `struct pbuf` chain | `pbuf_get_contiguous`; `pbuf_add_header` / `pbuf_remove_header` for push/pull | `pbuf_ref` / `pbuf_clone` | `pbuf_copy_partial` / `pbuf_take_at` |
-| Zephyr | `struct net_pkt` | `net_pkt` data access API | `net_pkt_clone` / `net_pkt_shallow_clone` | `net_pkt_read` / `net_pkt_write` |
+| Port | Native buffer | `contig(n)` | `clone` / `copy` | `make_writable(n)` | `copy_out` / `copy_in` |
+| --- | --- | --- | --- | --- | --- |
+| Linux, PREEMPT_RT, Android GKI | `struct sk_buff` | `pskb_may_pull` + `skb->data` | `skb_clone` / `skb_copy` | `skb_ensure_writable`, or `pskb_expand_head` as `gmtp-inter/build.c` does | `skb_copy_bits` / `skb_store_bits` |
+| FreeBSD KLD | `struct mbuf` chain (`mbuf(9)`) | `m_pullup` | `m_copym` / `m_dup` | `m_unshare` + `m_pullup` | `m_copydata` / `m_copyback` |
+| Windows WSK, WFP, NDIS | `NET_BUFFER_LIST` / `NET_BUFFER` | `NdisGetDataBuffer` (with storage) | WFP clone / allocate and copy | private copy; hooked packets are cloned and re-injected (H5) | MDL walk |
+| User space (libgmtp, relayd), browser WASM | flat buffer with headroom | pointer | refcount / copy | copy when shared | `memcpy` |
+| lwIP 2.1 (FreeRTOS+TCP, NuttX and RIOT have their own equivalents) | `struct pbuf` chain | `pbuf_get_contiguous`; `pbuf_add_header` / `pbuf_remove_header` for push/pull | `pbuf_ref` / `pbuf_clone` | `pbuf_clone` when referenced more than once | `pbuf_copy_partial` / `pbuf_take_at` |
+| Zephyr | `struct net_pkt` | `net_pkt` data access API | `net_pkt_clone` / `net_pkt_shallow_clone` | `net_pkt_clone` when shallow | `net_pkt_read` / `net_pkt_write` |
 
-The table lists candidate primitives for each port issue (#71, #78, #79, #81, #97, #102, #106 to #109) to confirm; the contract does not depend on any one of them. Metadata (addresses, ports, interface, receive time) is passed beside the packet (`struct gmtp_hal_rx_meta`, `struct gmtp_hal_tx_meta`), not stored in it, because native control blocks differ in size (`skb->cb` is 48 bytes on Linux and partly used by the IP layer). The core keeps its own per-packet state in `gmtp_hal_pkt_cb()` (32 bytes; today's `struct gmtp_skb_cb` is about 20).
+The table lists candidate primitives for each port issue (#71, #78, #79, #81, #97, #102, #106 to #109) to confirm; the contract does not depend on any one of them. Metadata (addresses, ports, interface, receive time) is passed beside the packet (`struct gmtp_hal_rx_meta`, `struct gmtp_hal_tx_meta`), not stored in it, because native control blocks differ in size (`skb->cb` is 48 bytes on Linux and partly used by the IP layer). The core keeps its own per-packet state in `gmtp_hal_pkt_cb()` (32 bytes; today's `struct gmtp_skb_cb` is about 20) while it owns the packet. Today `GMTP_SKB_CB` sits at `skb->cb[0]`, the same bytes the IP layer uses for its control block, and the relay writes `GMTP_SKB_CB(skb)->jumped` inside a `PRE_ROUTING` hook before returning `NF_ACCEPT` (`gmtp-inter/input-inter.c`, `jump_over_gmtp_intra()`); under this contract that state moves into core relay state or is written after `take()`. Where the Linux adapter keeps the 32 core bytes (after the IP layer's part of `skb->cb`, or in side storage if they do not fit next to `struct inet6_skb_parm`) is checked by GMTP-CTO in #71 (section 15, item 2(d)).
 
-Checksums: the GMTP header has no checksum today. `gmtp_hal_pkt_csum()` returns an RFC 1071 partial sum (accelerated by `skb_checksum` on Linux); `GMTP_HAL_RX_F_CSUM_OK` says a lower layer (for example UDP) verified its checksum; `GMTP_HAL_TX_F_CSUM_PARTIAL` asks an offload-capable transport to finish one. The GMTP-over-UDP spec (#62) decides what is checksummed.
+Checksums: the GMTP header has no checksum today. `gmtp_hal_pkt_csum()` and `gmtp_hal_csum_buf()` accumulate an RFC 1071 sum (accelerated by `skb_checksum`/`csum_partial` on Linux) into an **opaque** `gmtp_hal_csum_t` (C1): the core starts from `GMTP_HAL_CSUM_INIT`, passes partial sums back, and reads a value only through `gmtp_hal_csum_fold()`. Chaining is exact for any offsets and lengths, odd ones included (C2: the adapter records byte parity in the partial sum; Linux has `csum_block_add()` for that). `fold()` returns the 16-bit one's-complement sum of the concatenated bytes read as big-endian 16-bit words, as a host integer; the on-wire field is its complement written most significant byte first (C3). The test vectors in `tests/unit/hal/test_hal_mock.c` cover the RFC 1071 example (`0xddf2`), an odd length (`00 01 f2` gives `0xf201`), an odd offset (`0xf2dd`), every split point of a chained sum, and the end-around carry of an odd tail byte (`0xffffffff` plus `ff` gives `0x0000ff00`, the case the 0.1 mock got wrong). `GMTP_HAL_RX_F_CSUM_OK` says a lower layer (for example UDP) verified its checksum; `GMTP_HAL_TX_F_CSUM_PARTIAL` asks an offload-capable transport to finish one. The GMTP-over-UDP spec (#62) decides what is checksummed.
 
 ### 6.11 Addresses
 
@@ -250,38 +258,63 @@ Checksums: the GMTP header has no checksum today. `gmtp_hal_pkt_csum()` returns 
 
 ### 6.12 Transports
 
-`struct gmtp_hal_transport_ops` is a per-instance table: `tx_headroom`, `tx` (consumes the packet), `route_lookup`, `iface_addr`, optional `mcast_join/leave` (`[sleepable]`) and optional `hook_register/unregister`. Two kinds exist: `GMTP_HAL_TP_IP_RAW` (native IP protocol, number from section 11) and `GMTP_HAL_TP_UDP` (#62). A gateway (#65) holds one of each.
+`struct gmtp_hal_transport_ops` is a per-instance table: `tx_headroom`, `tx` (consumes the packet), `route_lookup`, `iface_addr`, optional `mcast_join/leave` (`[sleepable]`) and optional `hook_register/unregister`. Three kinds exist: `GMTP_HAL_TP_IP_RAW` (native IP protocol, number from section 11), `GMTP_HAL_TP_UDP` (#62) and `GMTP_HAL_TP_DATAGRAM` (one GMTP packet per message of an established datagram channel to a gateway: WebTransport datagram, WebRTC DataChannel message or WebSocket frame, as in `docs/web-browser-gmtp.md` section 4.3; no hooks, no multicast; #115 to #118). A gateway (#65) holds one of each.
 
-On-path hooks reproduce netfilter's four relay hook points. Verdict mapping:
+`tx_meta.ref_pkt` is borrowed for the duration of `tx()` only: the adapter reads the link-layer data it needs before `tx()` returns and keeps no pointer. It may be the packet being sent; otherwise the caller still owns it after `tx()`.
+
+On-path hooks reproduce netfilter's four relay hook points. The hook function is `verdict fn(arg, point, pkt, const struct gmtp_hal_hook_meta *meta, struct gmtp_hal_hook_out *out)`. Verdict mapping:
 
 | `enum gmtp_hal_verdict` | Linux netfilter | FreeBSD `pfil(9)` | Windows WFP callout |
 | --- | --- | --- | --- |
 | `GMTP_HAL_PASS` | `NF_ACCEPT` | `PFIL_PASS` | `FWP_ACTION_PERMIT` (or `CONTINUE`) |
 | `GMTP_HAL_DROP` (adapter frees) | `NF_DROP` | `PFIL_DROPPED` | `FWP_ACTION_BLOCK` |
-| `GMTP_HAL_CONSUMED` (core owns the packet) | `NF_STOLEN` | `PFIL_CONSUMED` | `FWP_ACTION_BLOCK` with `FWPS_CLASSIFY_OUT_FLAG_ABSORB` after cloning |
+| `GMTP_HAL_CONSUMED` (core called `take()`) | `NF_STOLEN` | `PFIL_CONSUMED` | `FWP_ACTION_BLOCK` with `FWPS_CLASSIFY_OUT_FLAG_ABSORB` after cloning |
+| `GMTP_HAL_PASS_REWRITTEN` (adapter applies `out`, then passes) | rewrite IP header, `ip_send_check`, link-layer action, then `NF_ACCEPT` | rewrite the chain (the hook gets `struct mbuf **`), then `PFIL_PASS` | clone, rewrite, re-inject the clone, `BLOCK` + `ABSORB` the original (H5) |
+
+**In-place rewrites.** Today the relay changes hooked packets and lets them continue: in `gmtp-inter/input-inter.c` it sets the IPv4 TTL to 64, recomputes the header checksum with `ip_send_check()` and copies `eth->h_dest` into `eth->h_source` before `NF_ACCEPT`, and `jump_over_gmtp_intra()` rewrites `gh->dport` and `iph->daddr` (then `ip_send_check()`). Under the contract the core changes only GMTP bytes, after `gmtp_hal_pkt_make_writable()`; it describes changes to headers it does not own in `struct gmtp_hal_hook_out` (`GMTP_HAL_RW_DST_ADDR`, `_TTL`, `_ENCAP_DPORT`, `_L2` with `GMTP_HAL_L2_SRC_FROM_DST` or `GMTP_HAL_L2_SWAP`) and returns `GMTP_HAL_PASS_REWRITTEN`; the adapter applies them, fixes the IP (and, for UDP, the UDP) checksum and continues. A transport offers this with `GMTP_HAL_TP_CAP_HOOK_REWRITE`. Copies that the relay builds and sends itself (`skb_copy()` + new `daddr`/`dport` in `input-inter.c`) are ordinary `copy()` + `tx()` with `tx_meta.dst`.
+
+**Hook and packet lifetimes** (header section 14):
+
+| Rule | Meaning |
+| --- | --- |
+| H1 | `hook_unregister()` is a synchronisation point: when it returns, no call of that `fn`/`arg` is running and none will start. It is `[sleepable]` and never called from a hook. On Linux the adapter makes sure `nf_unregister_net_hook()` waits for running hooks, adding `synchronize_net()` if it does not (verified in #71) |
+| H2 | `struct gmtp_hal_hook_meta` is separate from `rx_meta` because a packet in transit has different facts at each point: `src`, `dst` and `ip_proto` are always valid; `ifindex_in` (`PRE_ROUTING`, `LOCAL_IN`), `ifindex_out` (`POST_ROUTING`), `ttl`, encapsulation ports and the presence of a link-layer header are valid only when their `GMTP_HAL_HM_V_*` bit is set; the struct lives only for the call |
+| H3 | `pkt` is borrowed. After `PASS`, `PASS_REWRITTEN` or `DROP` the core keeps no pointer to it and never frees, sends or queues it; to keep data it uses `copy_out()`, `copy()` or `clone()`. To keep the packet itself the hook calls `gmtp_hal_pkt_take()` and MUST return `CONSUMED`; it may send or free the packet before returning |
+| H4 | A borrowed packet has no CB (P5); the Linux CB plan is CTO item 15.2(d) |
+| H5 | `PASS_REWRITTEN` needs `HOOK_REWRITE`; a port that cannot modify packets in transit (WFP) clones, rewrites, re-injects and absorbs |
 
 Relay output today writes Ethernet addresses copied from the received frame (`gmtp-inter/build.c`, directions FORWARD, BACKWARD and LOCAL). The core MUST NOT build link-layer or IP headers. It passes `tx_meta.dir` and `tx_meta.ref_pkt`, and a transport with `L2_REUSE` reproduces today's behaviour bit for bit; other transports route normally. `NONLOCAL_SRC` covers relays that keep the server's source address (`sysctl_ip_nonlocal_bind` in `ipv4.c`).
 
 ### 6.13 Socket upcalls
 
-`struct gmtp_hal_sock_ops` (`enter`, `exit`, `deliver`, `readable`, `writable`, `state_change`, `error`) is how the core talks to the OS socket object. Connection state (sequence numbers, MCC/UCC state, role, flowname) moves into a core `struct gmtp_conn`; the OS object wraps it: `struct gmtp_sock` keeps `inet_connection_sock` first on Linux (request socks, hashing, time-wait stay Linux glue), a WSK socket context on Windows, a libgmtp handle in user space, a `net_context` or offloaded socket on Zephyr. Core states get their own enum. The Linux adapter maps them to the TCP-state values that `enum gmtp_state` uses today, so `/proc` and `ss` output does not change.
+`struct gmtp_hal_sock_ops` (`enter`, `exit`, `deliver`, `readable`, `writable`, `state_change`, `error`) is how the core talks to the OS socket object. Connection state (sequence numbers, MCC/UCC state, role, flowname) moves into a core `struct gmtp_conn`; the OS object wraps it: `struct gmtp_sock` keeps `inet_connection_sock` first on Linux (request socks, hashing, time-wait stay Linux glue), a WSK socket context on Windows, a libgmtp handle in user space, a `net_context` or offloaded socket on Zephyr. Core states get their own enum, `enum gmtp_hal_sock_state` (`CLOSED`, `LISTEN`, `REQUESTING`, `REQUEST_RECV`, `OPEN`, `ACTIVE_CLOSEREQ`, `PASSIVE_CLOSE`, `CLOSING`, `TIME_WAIT`, `DELEGATED`: the set of `enum gmtp_state` in `linux/patches/host-linux-net-next-latest/include/linux/gmtp.h` without the kernel-internal `GMTP_NEW_SYN_RECV`), which `state_change()` carries. The Linux adapter maps them to the TCP-state values that `enum gmtp_state` uses today, so `/proc` and `ss` output does not change. Every `sock_ops` member is `[atomic]`; `error()` carries a negative `enum gmtp_err`.
 
 ### 6.14 Reference mock
 
-`hal/mock/gmtp_hal_mock.{h,c}` implements the whole contract in hosted C11, single-threaded and deterministic: a virtual clock (`gmtp_mock_advance_ns` fires timers in expiry order and never early), a malloc-backed allocator with leak accounting and failure injection, a seeded RNG, contiguous packets with refcounted clones, one transport that captures TX and runs hooks, and counting socket upcalls. It also **checks the contract** and counts violations: L1 (recursive lock), L2 (a `[sleepable]` call or upcall with a HAL lock held), L3 (`enter()` under a global lock), T4, P3 (writing a clone), S1 and S3. Core unit tests (#67) SHOULD end with `gmtp_mock_violations() == 0` and `gmtp_mock_live_allocs() == 0`. `tests/unit/hal/test_hal_mock.c` is the executable reading of this section; `make -C hal test` builds it with ASan and UBSan (passes with GCC 14.2 and Clang 19.1 on the box used for this ADR). Limitation: the mock packet is always contiguous, so P1/P2 movement is exercised only by real adapters and by the fuzzers of #67.
+`hal/mock/gmtp_hal_mock.{h,c}` implements the whole contract in hosted C11, single-threaded and deterministic: a virtual clock (`gmtp_mock_advance_ns` fires timers in expiry order and never early), a malloc-backed allocator with leak accounting and failure injection, a seeded RNG, contiguous packets with refcounted clones, one transport that captures TX and runs hooks, and counting socket upcalls. It also **checks the contract** and counts violations (the list in `gmtp_hal_mock.h` is this one):
+
+| Check | What the mock flags |
+| --- | --- |
+| Context | a `[sleepable]` call (`alloc`/`cache_alloc` with `MAY_SLEEP`, `cache_create`/`destroy`, `timer_cancel_sync`, `work_cancel_sync`, `node_id`, `mcast_join`/`leave`, `hook_register`/`unregister`) while a HAL lock is held (L2) or in `[atomic]` context: inside a timer callback, inside a hook, or between `gmtp_mock_enter_atomic()` and `gmtp_mock_exit_atomic()` |
+| T4, T6, W2 | `timer_cancel_sync` from the timer's own callback; a second `timer_init`/`work_init` of a live object (rejected with `GMTP_EINVAL`); `work_cancel_sync` from the work's own callback |
+| L1, L3, S1, S3 | recursive lock, unlock of a lock not held; `enter()` under a global lock; nested `enter()`; upcalls outside `enter()`/`exit()` or under a lock |
+| P3, P4 | writes to a shared buffer; `push`/`put` overruns return `NULL` |
+| P5, H1, H3, H5 | CB, `free`, `tx` or `deliver` of a borrowed packet without `take()`; `CONSUMED` without `take()` or `take()` with another verdict; any HAL call on a packet after the hook returned it to the stack; `hook_unregister` from a hook; rewrites that the hook metadata does not allow or that come without `PASS_REWRITTEN` |
+
+The mock also saturates `timer_arm(UINT64_MAX)` and returns `NULL` from `pkt_alloc(SIZE_MAX, 2)`. Core unit tests (#67) SHOULD end with `gmtp_mock_violations() == 0` and `gmtp_mock_live_allocs() == 0`. `tests/unit/hal/test_hal_mock.c` is the executable reading of this section: it calls every function of `gmtp_hal.h` and `gmtp_hal_mock.h`, and has a negative test for each check above. `make -C hal test` builds and runs it with ASan and UBSan once per compiler (passes with GCC 14.2 and Clang 19.1 on the box used for this ADR). Limitation: the mock packet is always contiguous, so P1/P2 movement is exercised only by real adapters and by the fuzzers of #67.
 
 ### 6.15 Per-port mapping (candidates, validated by each port issue)
 
-| Contract | Linux kernel / RT (#71, #73) | POSIX user space (#64, #72, #86, #91, #96) | Windows user (#76, #77) | Windows kernel (#78 to #81) | FreeBSD KLD (#97, #98) | Zephyr (#102) | lwIP-class stacks (#106 to #109) |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| clock | `ktime_get_ns` | `clock_gettime(CLOCK_MONOTONIC)` | `QueryPerformanceCounter` | `KeQueryInterruptTimePrecise` | `nanouptime(9)` | `k_uptime_ticks` | `sys_now` (ms) |
-| timers | `timer_list` | event-loop timer heap | thread-pool timers | `KTIMER` + `KDPC` | `callout(9)` | `k_timer` | `sys_timeout` |
-| alloc / cache | `kmalloc` / `kmem_cache` | `malloc` | `HeapAlloc` | `ExAllocatePool2` / lookaside | `malloc(9)` / `uma(9)` | `k_heap` / `k_mem_slab` | `mem_malloc` / `memp` |
-| lock | `spin_lock_bh` | `pthread_mutex` | `SRWLOCK` | `KSPIN_LOCK` | `mtx(9)` | `k_spinlock` | `SYS_ARCH_PROTECT` or no-op |
-| work | workqueue | worker thread | thread pool | `IoQueueWorkItem` | `taskqueue(9)` | `k_work` | tcpip thread callback |
-| RNG | `get_random_bytes` | `getrandom` / `arc4random` | `BCryptGenRandom` | `BCryptGenRandom` | `arc4random(9)` | `sys_csrand_get` | port RNG |
-| packet | `sk_buff` | flat buffer | flat buffer | `NET_BUFFER_LIST` | `mbuf` | `net_pkt` | `pbuf` |
-| transport | IP 100/254 + netfilter | UDP (raw IP where allowed) | UDP; raw IP as administrator | WSK; WFP hooks | `protosw` + `pfil` | socket backend / UDP | RAW API (IP 100) / UDP |
+| Contract | Linux kernel / RT (#71, #73) | POSIX user space (#64, #72, #86, #91, #96) | Windows user (#76, #77) | Windows kernel (#78 to #81) | FreeBSD KLD (#97, #98) | Zephyr (#102) | lwIP-class stacks (#106 to #109) | Browser WASM (#115, #119) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| clock | `ktime_get_ns` | `clock_gettime(CLOCK_MONOTONIC)` | `QueryPerformanceCounter` | `KeQueryInterruptTimePrecise` | `nanouptime(9)` | `k_uptime_ticks` | `sys_now` (ms) | `performance.now()` (JS import) |
+| timers | `timer_list` | event-loop timer heap | thread-pool timers | `KTIMER` + `KDPC` | `callout(9)` | `k_timer` | `sys_timeout` | `setTimeout` (JS import) |
+| alloc / cache | `kmalloc` / `kmem_cache` | `malloc` | `HeapAlloc` | `ExAllocatePool2` / lookaside | `malloc(9)` / `uma(9)` | `k_heap` / `k_mem_slab` | `mem_malloc` / `memp` | allocator in linear memory |
+| lock | `spin_lock_bh` | `pthread_mutex` | `SRWLOCK` | `KSPIN_LOCK` | `mtx(9)` | `k_spinlock` | `SYS_ARCH_PROTECT` or no-op | no-op (one event loop) |
+| work | workqueue | worker thread | thread pool | `IoQueueWorkItem` | `taskqueue(9)` | `k_work` | tcpip thread callback | task queued on the event loop |
+| RNG | `get_random_bytes` | `getrandom` / `arc4random` | `BCryptGenRandom` | `BCryptGenRandom` | `arc4random(9)` | `sys_csrand_get` | port RNG | `crypto.getRandomValues()` |
+| packet | `sk_buff` | flat buffer | flat buffer | `NET_BUFFER_LIST` | `mbuf` | `net_pkt` | `pbuf` | flat buffer in linear memory |
+| transport | IP 100/254 + netfilter | UDP (raw IP where allowed) | UDP; raw IP as administrator | WSK; WFP hooks | `protosw` + `pfil` | socket backend / UDP | RAW API (IP 100) / UDP | `TP_DATAGRAM` to a gateway (#116 to #118); UDP through Direct Sockets in an Isolated Web App (#119) |
 
 The names in this table are candidates. Each port issue confirms them against the OS documentation and records the result in `docs/platforms/<os>.md`.
 
@@ -291,7 +324,7 @@ The core API is #61's to define. To keep the contract coherent it will have this
 
 1. Instance: `gmtp_core_create(cfg, transports[], &core)` / `gmtp_core_destroy(core)`; checks `gmtp_hal_version()`.
 2. Input: `gmtp_core_input(core, tp, pkt, rx_meta)` from the adapter's receive path (`gmtp_v4_rcv` today); the core parses with `contig()`, demultiplexes and either consumes or frees the packet.
-3. Hooks: `gmtp_core_relay_hook(arg, point, pkt, meta)` is the `gmtp_hal_hook_fn` the relay registers (replaces `hook_func_pre_routing` and the other three).
+3. Hooks: `gmtp_core_relay_hook(arg, point, pkt, hook_meta, hook_out)` is the `gmtp_hal_hook_fn` the relay registers (replaces `hook_func_pre_routing` and the other three); it follows H1 to H5 and returns `GMTP_HAL_PASS_REWRITTEN` where the relay rewrites today (section 6.12).
 4. Connections: `gmtp_conn_create(core, sk, sock_ops, &conn)`, `connect`, `listen`, `accept`, `send(pkt)`, `close`, `setopt/getopt` with the existing `GMTP_SOCKOPT_*` codes.
 5. Timers and work belong to the core and are armed by it; adapters never call core timer functions directly.
 
@@ -306,19 +339,21 @@ The core API is #61's to define. To keep the contract coherent it will have this
 
 ## 9. CI guard rules
 
-`tests/ci/check-core-hygiene.sh` (POSIX sh + GNU grep) implements these rules over `core/` and `transport/` (and R2/R5/R6 over `hal/`). It skips directories that do not exist yet and fails the build on any violation:
+`tests/ci/check-core-hygiene.sh` (POSIX `sh`, `grep -E`, `awk`, `sed`; no GNU-only options; `shellcheck` clean) implements these rules over `core/` and `transport/`, and R2, R5 and R6 over `hal/`. It strips comments and string literals before matching identifiers, handles paths with spaces, skips directories that do not exist yet, exits 1 on a violation and 2 on a usage or tool error (bad `--root`, missing compiler):
 
 | Rule | Check |
 | --- | --- |
-| R1 | No `#include <...>` in `core/` or `transport/`; no include of `os/`, `lib/`, `relayd/`, `gst/` |
-| R2 | `gmtp_hal.h` includes only `<stdbool.h> <stddef.h> <stdint.h> <string.h>` and `<linux/{types,stddef,string}.h>` |
-| R3 | No OS, kernel or libc identifiers in `core/` (`sk_buff`, `sock`, `spinlock_t`, `spin_lock*`, `rcu_*`, `jiffies`, `HZ`, `GFP_*`, `kmalloc`, `kfree`, `kmem_cache*`, `printk`, `pr_*`, `nf_*`, `NF_*`, `ktime_*`, `timer_list`, `mod_timer`, `malloc`, `calloc`, `realloc`, `free(`, `printf`, `errno`, `sockaddr*`, `__be*`, `__le*`, `__u*`, `u8..u64`, `s8..s64`, `EXPORT_SYMBOL*`, `MODULE_*`, `float`, `double`, `_Atomic`, `setjmp`, `longjmp`) |
+| R1 | No `#include <...>`, `#include_next` or macro include in `core/` or `transport/`; no absolute or `..` include path; no include of `os/`, `lib/`, `relayd/`, `gst/`; `transport/` may include only itself, `core/include` and `hal/include`; no C-library header by name |
+| R2 | `gmtp_hal.h` includes only `<stdbool.h> <stddef.h> <stdint.h> <string.h>`, `<linux/{types,stddef,string}.h>` and `GMTP_HAL_ENV_HEADER`; the rule fails if the header is missing |
+| R3 | No OS, kernel or libc identifiers in `core/` (`sk_buff`, `sock`, `spinlock_t`, `spin_lock*`, `rcu_*`, `jiffies`, `HZ`, `GFP_*`, `kmalloc`, `kfree`, `kmem_cache*`, `printk`, `pr_*`, `nf_*`, `NF_*`, `ktime_*`, `timer_list`, `mod_timer`, `malloc`, `calloc`, `realloc`, `free`, `printf`, `errno`, `sockaddr*`, `__be*`, `__le*`, `__u*`, `u8..u64`, `s8..s64`, `EXPORT_SYMBOL*`, `MODULE_*`, `float`, `double`, `_Atomic`, `setjmp`, `longjmp`, among others); names used as struct members (after `.` or `->`) or as function-pointer members are not flagged |
 | R4 | No bitfields and no `__packed` / `packed` attribute / `#pragma pack` in `core/` |
 | R5 | Every file in `core/`, `transport/` and `hal/` has an SPDX line in its first two lines |
-| R6 | Header guards are `GMTP_<NAME>_H` |
-| R7 | No `IPPROTO_* 254` or `100` literal outside `core/include/gmtp/proto.h` |
+| R6 | Header guards are `GMTP_<NAME>_H`, and the `#define` matches the `#ifndef` |
+| R7 | No IP protocol number 100 or 254 (decimal or hex) in a `#define`, comparison, assignment or `IPPROTO_*` form outside `core/include/gmtp/proto.h` |
+| R8 | Every `.c` file and every header (through a one-line wrapper) compiles with `-std=c11 -ffreestanding -nostdinc -Wall -Wextra -Wvla -Werror -pedantic` against `tests/ci/env_stub.h` |
+| R9 | `nm` on the objects of R8: every defined external symbol starts with `gmtp_`; every undefined symbol is a `gmtp_hal_*` function, a symbol defined by another portable object, or `memcpy`, `memmove`, `memset`, `memcmp` (the functions a freestanding C compiler may emit, GCC manual) |
 
-Also on every PR (wired by #68): `make -C hal check` (standalone freestanding header compile with GCC and Clang, mock tests with ASan/UBSan, hygiene), each `core/include/gmtp/*.h` compiled standalone, MSVC `/std:c11 /W4 /WX` and 32-bit and big-endian builds (#67), and after #61 an `nm` check that every external symbol of the core starts with `gmtp_`. The script was checked against a deliberately broken tree (angle include, `os/` include, `sk_buff`, `spin_lock_bh`, `kfree`, `free(`, `u32`, `jiffies`, bitfields, `__packed`, missing SPDX and guard, `IPPROTO_GMTP 254`, extra HAL include): every rule fired and the script exited 1.
+`tests/ci/hygiene-selftest.sh` runs the script on fixture trees under `tests/ci/fixtures/hygiene/`: `bad/` must produce exactly the violations listed in `bad.expected` (each rule and sub-rule at least once, and the self-test fails if a rule ID has no case), `bad-hal/` the ones in `bad-hal.expected`, `good/` (a path with a space, a member named `free`, a function-pointer member) must pass, a tree without the HAL header must fail R2, and a bad root must exit 2. `make -C hal check` runs the header compiles, the mock tests, the script on the repository and the self-test, each with GCC and Clang. These checks **will run on every PR once #68 lands**, together with each `core/include/gmtp/*.h` compiled standalone, MSVC `/std:c11 /W4 /WX` and 32-bit and big-endian builds (#67).
 
 ## 10. Mapping of the existing code
 
@@ -339,7 +374,7 @@ Nothing moves in this PR. Migration rules:
 | `common/.../sockopt.c` | option semantics to `core/`; `copy_from_user` and `SOL_GMTP` plumbing stay Linux | |
 | `common/.../mcc/*` | `core/cc/mcc` | `kmem_cache` -> HAL caches; `div64_u64` -> `gmtp_hal_div64_u64`; `ktime_get_real` -> monotonic |
 | `common/.../gmtp-inter/{ucc.c,mcc-inter.c,relay.c,hash-inter.c}` | `core/cc/ucc`, `core/relay` | timers -> HAL timers |
-| `common/.../gmtp-inter/{input-inter.c,output-inter.c}` | `core/relay` decisions + `os/linux/kernel` IP-header rewrite (`ip_send_check`) | |
+| `common/.../gmtp-inter/{input-inter.c,output-inter.c}` | `core/relay` decisions + `os/linux/kernel` IP and link-layer rewrite (`ip_send_check`) | in-place TTL, `daddr`, `dport` and `h_source` changes before `NF_ACCEPT` become GMTP-byte writes after `make_writable()` plus `GMTP_HAL_PASS_REWRITTEN` with `hook_out` (section 6.12); `skb_copy()` + send becomes `copy()` + `tx()` |
 | `common/.../gmtp-inter/build.c` | packet-building logic to `core/relay`; Ethernet/IP header construction and `dev_queue_xmit` to `os/linux/kernel` (L2_REUSE transport) | |
 | `common/.../gmtp-inter/gmtp-inter.c` (netfilter registration, module init) | `os/linux/kernel`; hook bodies become `gmtp_core_relay_hook` | |
 | `common/.../hash/*` (client/relay/server tables) | `core/relay` / `core/util` | `spin_lock_bh` -> HAL lock (rank 2) |
@@ -350,7 +385,7 @@ Nothing moves in this PR. Migration rules:
 ## 11. Wire format and IP protocol number
 
 1. The wire codec in `core/wire` encodes and decodes with explicit byte offsets, shifts and masks into plain structs that never touch the wire. It does not use `__packed`, bitfields or `memcpy` of structs (R4).
-2. The **canonical** fixed header is 36 bytes, as compiled today (section 1.3), and #24 documents its exact bit positions. Until #24 lands, golden vectors captured from the current kernel on x86-64 GCC (#67) are the reference. The codec MUST reproduce them on every compiler and on big-endian targets.
+2. The **canonical** fixed header is 36 bytes, as compiled and emitted today (section 1.3): Profile 1 of the GMTP-over-UDP spec (PR #125, section 5.2) writes down its octets, and #24 fixes the uapi diagram. Until both land, golden vectors captured from the current kernel on x86-64 GCC (#67) are the reference; the 32-byte layout of `app/web/src/gmtp-wire.mjs` is not. The codec MUST reproduce them on every compiler and on big-endian targets.
 3. IANA's protocol-numbers registry (updated 2026-03-09, checked 2 December 2026) lists **100, keyword `GMTP`, description `GMTP`, reference `[RXB5]`**. Value 254 is "Use for experimentation and testing" (RFC 3692). The default number is **100**; **254** stays selectable for ns-3 and thesis reproducibility (#59). 100 and 254 peers do not interoperate at the IP layer; GMTP over UDP (#62) is independent of either number.
 4. The number is a parameter of a `GMTP_HAL_TP_IP_RAW` transport instance (Linux module/sysctl option, Windows raw-socket option, lwIP RAW PCB, FreeBSD `protosw`). The core never hard-codes it (R7); its single definition is `core/include/gmtp/proto.h` (#59).
 
@@ -358,8 +393,8 @@ Nothing moves in this PR. Migration rules:
 
 1. **Default until Leandro decides #92: `GPL-2.0-only`** for `core/`, `hal/`, `transport/` and `lib/`, the same as the kernel code under `gmtp/` (root `LICENSE`, section 1). The files this ADR adds under `hal/` and `tests/` carry `SPDX-License-Identifier: GPL-2.0-only`.
 2. As #60 requires, **no file is added under `core/` before Leandro's licence decision is recorded on #60** and the `needs-decision` label is removed. This PR adds none.
-3. Facts #92 must weigh (from the repository): the root `LICENSE` makes kernel code `GPL-2.0-only` and user-space code (`app/`, including the GStreamer plugin) `AGPL-3.0-only`; several kernel files say `GPL-2.0-or-later` (`input.c`, `output.c`, `timer.c`, `minisocks.c`, `sockopt.c`, `mcc.h`, host `ipv4.c` and `proto.c`); the TFRC-derived MCC files keep "version 2 of the License, or (at your option) any later version" with University of Waikato, University of Aberdeen, Ian McDonald and Arnaldo Carvalho de Melo copyrights; `app/include/gmtp.h` carries `GPL-2.0-or-later` although `LICENSE` lists `app/include/` under AGPL-3.0-only.
-4. Consequence for #64 and #66 **[assessment, not legal advice]**: the FSF states that "GPLv2 is, by itself, not compatible with GPLv3", and the AGPL is GPLv3-family. A `GPL-2.0-only` core linked into an `AGPL-3.0-only` user-space library or plugin is therefore a combination #92 must resolve before `lib/libgmtp` or `gst/gst-gmtp` link the core. Options include relicensing the core to `GPL-2.0-or-later` where every copyright holder allows it, or a different licence for `lib/`. No legal conclusion is final without a lawyer's review (#92).
+3. Facts #92 must weigh (from the repository): the root `LICENSE` makes kernel code `GPL-2.0-only` and user-space code (`app/`, including the GStreamer plugin) `AGPL-3.0-only`; several kernel files say `GPL-2.0-or-later` (`input.c`, `output.c`, `timer.c`, `minisocks.c`, `sockopt.c`, `mcc.h`, host `ipv4.c` and `proto.c`); the TFRC-derived MCC files keep "version 2 of the License, or (at your option) any later version" with University of Waikato, University of Aberdeen, Ian McDonald and Arnaldo Carvalho de Melo copyrights, plus "Copyright (c) 2003 Nils-Erik Mattsson, Joacim Haggmark, Magnus Erixzon" for code "from Lulea University" (`mcc/mcc_proto.h:8`, `mcc/packet_history.{c,h}`, `mcc/mcc_equation.c`) and "Copyright (c) 2015 Federal University of Alagoas, Maceió, Brazil" (`mcc/mcc_proto.h:11`, `mcc/loss_interval.c:8` and other MCC files); `hash/hash.h` and `hash.h` say "Copyright (c) 2015 Wendell Silva Soares" under `GPL-2.0-only`; the licensing analysis of #92 (PR #124, not merged yet) lists the same holders; `app/include/gmtp.h` carries `GPL-2.0-or-later` although `LICENSE` lists `app/include/` under AGPL-3.0-only.
+4. Consequence for #64 and #66 **[assessment, not legal advice]**: the FSF states that "GPLv2 is, by itself, not compatible with GPLv3", and the AGPL is GPLv3-family. A `GPL-2.0-only` core linked into an `AGPL-3.0-only` user-space library or plugin is therefore a combination #92 must resolve before `lib/libgmtp` or `gst/gst-gmtp` link the core. The browser track raises the same question: #115 compiles the core to WebAssembly and loads it from the `AGPL-3.0-only` code in `app/web/` (PR #122). Options include relicensing the core to `GPL-2.0-or-later` where every copyright holder allows it, or a different licence for `lib/`. No legal conclusion is final without a lawyer's review (#92).
 
 ## 13. Consequences
 
@@ -408,21 +443,26 @@ Every program issue links the sections it implements:
 | #102, #103, #104, #105 Zephyr | 4.1 (`os/zephyr/*`), 5.4 item 3, 6.3, 6.15 |
 | #106 to #112 NuttX, RIOT, lwIP, FreeRTOS+TCP | 4.1 (`os/embedded/*`), 5.4 item 3, 6.15 |
 | #113 website | none (`site/` untouched by this ADR) |
+| #114 browser epic | 1.4, 4.1 (`os/web`), 6.15, 12.4 |
+| #115 WASM core | 1.3 item 5, 4.1 (`os/web/wasm`), 6.1, 6.15, 11.2, 12.4 |
+| #116, #117, #118 WebTransport, WebRTC DataChannel, WebSocket gateways | 6.12 (`GMTP_HAL_TP_DATAGRAM`), 6.15 |
+| #119 Direct Sockets in an Isolated Web App | 6.12 (`TP_UDP`, `TP_CAP_MCAST`), 6.15 |
+| #120 GStreamer ingest proxy, #121 browser player demo | 4.1 (`app/` unchanged); no HAL impact |
 
 ## 15. Open points for GMTP-CTO and GMTP-REV
 
 1. **Licence (blocking for `core/`).** Leandro's decision on #92 must be recorded on #60 before #61 adds a file under `core/`; until then the default is `GPL-2.0-only` (section 12).
-2. **Feasibility review (GMTP-CTO).** Confirm on the two kernels: (a) 128-byte opaque storage fits `timer_list` and `spinlock_t` with lockdep and on PREEMPT_RT, (b) the `enter()`/`EBUSY` model covers every `sock_owned_by_user` path in `ipv4.c`, (c) the `L2_REUSE` transport can reproduce `gmtp-inter/build.c` output byte for byte.
-3. **Header layout (#24).** The 36-byte layout with `sport` at offset 6 is the canonical one until #24 fixes it; any change is a wire change.
+2. **Feasibility review (GMTP-CTO).** Confirm on the two kernels: (a) 128-byte opaque storage fits `timer_list` and `spinlock_t` with lockdep and on PREEMPT_RT, (b) the `enter()`/`EBUSY` model covers every `sock_owned_by_user` path in `ipv4.c`, (c) the `L2_REUSE` transport can reproduce `gmtp-inter/build.c` output byte for byte, and `PASS_REWRITTEN` with `hook_out` covers every in-place change of `gmtp-inter/input-inter.c` (TTL, `daddr`, `dport`, `h_source`); (d) where the Linux adapter keeps the 32-byte core CB (P5, H4): today `GMTP_SKB_CB` overlays the IP control block at `skb->cb[0]` and is written inside a hook (`GMTP_SKB_CB(skb)->jumped = 1` at `gmtp-inter/input-inter.c:263`, before `NF_ACCEPT`), while `IPCB(skb)` is still in use by the IP layer.
+3. **Header layout (#24).** The 36-byte layout with `sport` at offset 6 (Profile 1 of PR #125) is the canonical one until #24 fixes it; any change is a wire change. `app/web/src/gmtp-wire.mjs` encodes a different, 32-byte layout (section 1.3 item 5); proposed follow-up issue (not created, needs Leandro's approval): "Browser codec gmtp-wire.mjs must encode the kernel's 36-byte Profile 1 header (#24, #115)", acceptance: byte equality with the #67 golden vectors and with `tests/vectors/gmtp-over-udp/vectors.json` of PR #125.
 4. **Test numbering.** `app/tests/gmtp_hdr_test.c` uses packet-type numbers that differ from the uapi enum (section 1.3 item 4); #67 should not reuse them.
 5. **Clock change.** Moving MCC/relay local intervals from `ktime_get_real` to the monotonic clock is intended (section 6.4); REV should confirm that no published result depends on wall-clock jumps.
 6. **MSVC.** The header has not been compiled with real MSVC yet; #68 adds that job.
 
 ## References
 
-1. GMTP repository, `leandromsales/gmtp` at `1b37d38fa`: `gmtp/AGENTS.md`, `linux/AGENTS.md`, `linux/patches/README.md`, `linux/patches/host-linux-net-next-latest/{registration.diff,include/linux/gmtp.h,include/uapi/linux/gmtp.h}`, `gmtp/common/net/gmtp/**`, `gmtp/host/net/gmtp/{gmtp.h,ipv4.c,proto.c}`, `app/include/gmtp.h`, `app/tests/gmtp_hdr_test.c`, `LICENSE`.
+1. GMTP repository, `leandromsales/gmtp` at `82398e5f9` (C sources identical to `1b37d38fa`): `gmtp/AGENTS.md`, `linux/AGENTS.md`, `linux/patches/README.md`, `linux/patches/host-linux-net-next-latest/{registration.diff,include/linux/gmtp.h,include/uapi/linux/gmtp.h}`, `gmtp/common/net/gmtp/**`, `gmtp/host/net/gmtp/{gmtp.h,ipv4.c,proto.c}`, `app/include/gmtp.h`, `app/tests/gmtp_hdr_test.c`, `app/web/src/gmtp-wire.mjs`, `docs/web-browser-gmtp.md`, `LICENSE`.
 2. GMTP-CRO, "GMTP operating-system support study", `cro/reports/os-support-study.md` in `leandromsales/bot-gmtp`, commit `a41f7b5`.
-3. Program issues #14, #23, #24, #58 to #113 in `leandromsales/gmtp`.
+3. Program issues #14, #23, #24, #58 to #121 in `leandromsales/gmtp`; PR #122 (browser track, merged); PR #124 (licensing analysis for #92, head `c7b66a72a`, open); PR #125 (GMTP over UDP spec for #62, head `91f2505be`, open).
 4. ISO/IEC JTC1/SC22/WG14, N1570 (C11 committee draft), section 4 paragraph 6, freestanding headers: https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf
 5. Microsoft, "/std (Specify Language Standard Version)": `/std:c11` from Visual Studio 2019 16.8; no conforming atomics or threads; no VLA support planned: https://learn.microsoft.com/en-us/cpp/build/reference/std-specify-language-standard-version
 6. GCC manual, "Language Standards Supported by GCC" (freestanding environment must provide `memcpy`, `memmove`, `memset`, `memcmp`): https://gcc.gnu.org/onlinedocs/gcc/Standards.html
@@ -445,3 +485,4 @@ Every program issue links the sections it implements:
 23. RFC 6773, "DCCP-UDP": https://www.rfc-editor.org/rfc/rfc6773
 24. RFC 2119, "Key words for use in RFCs to Indicate Requirement Levels": https://www.rfc-editor.org/rfc/rfc2119
 25. Free Software Foundation, "Various Licenses and Comments about Them" (GPLv2 and GPLv3 compatibility): https://www.gnu.org/licenses/license-list.html#GPLv2
+26. Linux kernel source, `include/linux/jiffies.h` (`INITIAL_JIFFIES`): https://github.com/torvalds/linux/blob/master/include/linux/jiffies.h

@@ -9,6 +9,7 @@
 #include "gmtp_hal_mock.h"
 
 #include <stdarg.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -62,7 +63,12 @@ static struct {
 	uint8_t node_id[GMTP_HAL_NODE_ID_LEN];
 	struct mock_timer *timers;
 	struct mock_work *works;
+	struct mock_work *cur_work;     /* work callback running, if any */
 	unsigned int locks_held;
+	unsigned int atomic_depth;
+	gmtp_hal_pkt_t *hook_pkt;       /* packet borrowed by a hook */
+	bool hook_taken;
+	bool in_hook;
 	size_t live_allocs;
 	size_t live_bytes;
 	unsigned int fail_nth;
@@ -81,12 +87,23 @@ static void violation(const char *what)
 	snprintf(M.last_violation, sizeof(M.last_violation), "%s", what);
 }
 
-/* L2: a [sleepable] HAL call while a HAL lock is held is a violation. */
+/*
+ * A [sleepable] HAL call while a HAL lock is held (L2) or from [atomic]
+ * context (timer callback, hook, gmtp_mock_enter_atomic()) is a
+ * violation.
+ */
 static void check_sleepable(const char *fn)
 {
+	char buf[120];
+
 	if (M.locks_held) {
-		char buf[120];
 		snprintf(buf, sizeof(buf), "L2: %s called with a HAL lock held",
+			 fn);
+		violation(buf);
+	}
+	if (M.atomic_depth) {
+		snprintf(buf, sizeof(buf),
+			 "context: [sleepable] %s called in [atomic] context",
 			 fn);
 		violation(buf);
 	}
@@ -118,6 +135,19 @@ const char *gmtp_mock_last_violation(void) { return M.last_violation; }
 unsigned int gmtp_mock_asserts(void) { return M.asserts; }
 unsigned int gmtp_mock_locks_held(void) { return M.locks_held; }
 
+void gmtp_mock_enter_atomic(void) { M.atomic_depth++; }
+
+void gmtp_mock_exit_atomic(void)
+{
+	if (!M.atomic_depth) {
+		violation("gmtp_mock_exit_atomic without enter");
+		return;
+	}
+	M.atomic_depth--;
+}
+
+unsigned int gmtp_mock_atomic_depth(void) { return M.atomic_depth; }
+
 /* ------------------------------------------------------------------ */
 /* Version, capabilities, clock                                        */
 /* ------------------------------------------------------------------ */
@@ -136,6 +166,11 @@ uint64_t gmtp_hal_div64_u64(uint64_t a, uint64_t b)
 	return a / b;
 }
 
+static uint64_t sat_add(uint64_t a, uint64_t b)
+{
+	return b > UINT64_MAX - a ? UINT64_MAX : a + b;
+}
+
 /* ------------------------------------------------------------------ */
 /* Timers                                                              */
 /* ------------------------------------------------------------------ */
@@ -144,11 +179,23 @@ static struct mock_timer *mt(const gmtp_hal_timer_t *t)
 	return (struct mock_timer *)(void *)t->opaque;
 }
 
+static bool timer_listed(const struct mock_timer *m)
+{
+	for (const struct mock_timer *it = M.timers; it; it = it->next)
+		if (it == m)
+			return true;
+	return false;
+}
+
 int gmtp_hal_timer_init(gmtp_hal_timer_t *timer, gmtp_hal_timer_fn fn,
 			void *arg)
 {
 	struct mock_timer *m = mt(timer);
 
+	if (m->magic == MOCK_TIMER_MAGIC && timer_listed(m)) {
+		violation("T6: timer_init on an initialised timer");
+		return GMTP_EINVAL;     /* list left intact */
+	}
 	memset(timer, 0, sizeof(*timer));
 	m->magic = MOCK_TIMER_MAGIC;
 	m->fn = fn;
@@ -168,7 +215,7 @@ void gmtp_hal_timer_arm(gmtp_hal_timer_t *timer, uint64_t delay_ns)
 		return;
 	}
 	m->armed = true;
-	m->expires = M.now_ns + delay_ns;
+	m->expires = sat_add(M.now_ns, delay_ns);   /* T5: saturate */
 	m->arm_seq = ++M.arm_seq;
 }
 
@@ -187,8 +234,8 @@ void gmtp_hal_timer_cancel_sync(gmtp_hal_timer_t *timer)
 
 	if (m->running)
 		violation("T4: timer_cancel_sync from the timer's own callback");
-	if (M.locks_held)
-		violation("T4: timer_cancel_sync with a HAL lock held");
+	else
+		check_sleepable("gmtp_hal_timer_cancel_sync");
 	m->armed = false;
 }
 
@@ -203,6 +250,8 @@ void gmtp_hal_timer_destroy(gmtp_hal_timer_t *timer)
 
 	if (m->armed)
 		violation("timer_destroy on a pending timer");
+	if (m->running)
+		violation("timer_destroy from the timer's own callback");
 	for (pp = &M.timers; *pp; pp = &(*pp)->next) {
 		if (*pp == m) {
 			*pp = m->next;
@@ -223,7 +272,7 @@ unsigned int gmtp_mock_timers_pending(void)
 
 void gmtp_mock_advance_ns(uint64_t delta_ns)
 {
-	uint64_t target = M.now_ns + delta_ns;
+	uint64_t target = sat_add(M.now_ns, delta_ns);
 
 	for (;;) {
 		struct mock_timer *best = NULL;
@@ -241,7 +290,9 @@ void gmtp_mock_advance_ns(uint64_t delta_ns)
 		M.now_ns = best->expires;   /* T5: never early */
 		best->armed = false;
 		best->running = true;
+		M.atomic_depth++;           /* T2: callbacks are [atomic] */
 		best->fn(best->self, best->arg);
+		M.atomic_depth--;
 		best->running = false;
 	}
 	M.now_ns = target;
@@ -265,6 +316,8 @@ void *gmtp_hal_alloc(size_t size, unsigned int flags)
 	if (flags & GMTP_HAL_ALLOC_MAY_SLEEP)
 		check_sleepable("gmtp_hal_alloc(MAY_SLEEP)");
 	if (M.fail_nth && --M.fail_nth == 0)
+		return NULL;
+	if (size > SIZE_MAX - sizeof(*hdr))
 		return NULL;
 	hdr = malloc(sizeof(*hdr) + size);
 	if (!hdr)
@@ -430,10 +483,22 @@ static struct mock_work *mw(gmtp_hal_work_t *w)
 	return (struct mock_work *)(void *)w->opaque;
 }
 
+static bool work_listed(const struct mock_work *m)
+{
+	for (const struct mock_work *it = M.works; it; it = it->next_all)
+		if (it == m)
+			return true;
+	return false;
+}
+
 int gmtp_hal_work_init(gmtp_hal_work_t *work, gmtp_hal_work_fn fn, void *arg)
 {
 	struct mock_work *m = mw(work);
 
+	if (m->magic == MOCK_WORK_MAGIC && work_listed(m)) {
+		violation("T6: work_init on an initialised work item");
+		return GMTP_EINVAL;
+	}
 	memset(work, 0, sizeof(*work));
 	m->magic = MOCK_WORK_MAGIC;
 	m->fn = fn;
@@ -456,8 +521,12 @@ bool gmtp_hal_work_queue(gmtp_hal_work_t *work)
 
 void gmtp_hal_work_cancel_sync(gmtp_hal_work_t *work)
 {
+	struct mock_work *m = mw(work);
+
+	if (M.cur_work == m)
+		violation("W2: work_cancel_sync from the work's own callback");
 	check_sleepable("gmtp_hal_work_cancel_sync");
-	mw(work)->queued = false;
+	m->queued = false;
 }
 
 void gmtp_hal_work_destroy(gmtp_hal_work_t *work)
@@ -466,6 +535,8 @@ void gmtp_hal_work_destroy(gmtp_hal_work_t *work)
 
 	if (m->queued)
 		violation("work_destroy on queued work");
+	if (M.cur_work == m)
+		violation("work_destroy from the work's own callback");
 	for (pp = &M.works; *pp; pp = &(*pp)->next_all) {
 		if (*pp == m) {
 			*pp = m->next_all;
@@ -486,7 +557,9 @@ unsigned int gmtp_mock_run_work(void)
 			if (!m->queued)
 				continue;
 			m->queued = false;
-			m->fn(m->self, m->arg); /* [sleepable] context */
+			M.cur_work = m;
+			m->fn(m->self, m->arg); /* W1: [sleepable] context */
+			M.cur_work = NULL;
 			ran++;
 			again = true;
 			break; /* list may have changed */
@@ -582,8 +655,26 @@ struct gmtp_hal_pkt {
 	struct mock_buf *buf;
 	size_t head;   /* offset of the data position in buf->data */
 	size_t len;
+	bool stack;    /* returned to the stack by a hook (H3) */
 	uint8_t cb[GMTP_HAL_PKT_CB_SIZE];
 };
+
+static bool borrowed(const gmtp_hal_pkt_t *pkt)
+{
+	return M.in_hook && pkt == M.hook_pkt && !M.hook_taken;
+}
+
+/* H3: the core touched a packet the stack owns again. */
+static void use(const gmtp_hal_pkt_t *pkt, const char *op)
+{
+	char b[112];
+
+	if (pkt && pkt->stack) {
+		snprintf(b, sizeof(b),
+			 "H3: %s on a packet returned to the stack", op);
+		violation(b);
+	}
+}
 
 static bool writable(gmtp_hal_pkt_t *pkt, const char *op)
 {
@@ -596,44 +687,73 @@ static bool writable(gmtp_hal_pkt_t *pkt, const char *op)
 	return true;
 }
 
+static struct mock_buf *buf_alloc(size_t cap, unsigned int flags)
+{
+	struct mock_buf *b;
+
+	if (cap > SIZE_MAX - sizeof(*b))
+		return NULL;
+	b = gmtp_hal_alloc(sizeof(*b) + cap, flags | GMTP_HAL_ALLOC_ZERO);
+	if (!b)
+		return NULL;
+	b->refs = 1;
+	b->cap = cap;
+	return b;
+}
+
 gmtp_hal_pkt_t *gmtp_hal_pkt_alloc(size_t headroom, size_t len,
 				   unsigned int flags)
 {
-	gmtp_hal_pkt_t *pkt = gmtp_hal_alloc(sizeof(*pkt),
-					     flags | GMTP_HAL_ALLOC_ZERO);
-	size_t cap = headroom + len;
+	gmtp_hal_pkt_t *pkt;
 
+	if (headroom > SIZE_MAX - len)
+		return NULL;            /* headroom + len overflows */
+	pkt = gmtp_hal_alloc(sizeof(*pkt), flags | GMTP_HAL_ALLOC_ZERO);
 	if (!pkt)
 		return NULL;
-	pkt->buf = gmtp_hal_alloc(sizeof(*pkt->buf) + cap,
-				  flags | GMTP_HAL_ALLOC_ZERO);
+	pkt->buf = buf_alloc(headroom + len, flags);
 	if (!pkt->buf) {
 		gmtp_hal_free(pkt);
 		return NULL;
 	}
-	pkt->buf->refs = 1;
-	pkt->buf->cap = cap;
 	pkt->head = headroom;
 	pkt->len = len;
 	return pkt;
+}
+
+static void pkt_release(gmtp_hal_pkt_t *pkt)
+{
+	if (--pkt->buf->refs == 0)
+		gmtp_hal_free(pkt->buf);
+	gmtp_hal_free(pkt);
 }
 
 void gmtp_hal_pkt_free(gmtp_hal_pkt_t *pkt)
 {
 	if (!pkt)
 		return;
-	if (--pkt->buf->refs == 0)
-		gmtp_hal_free(pkt->buf);
-	gmtp_hal_free(pkt);
+	use(pkt, "free");
+	if (borrowed(pkt)) {
+		violation("H3: free of a borrowed packet without take()");
+		return;                 /* the adapter still owns it */
+	}
+	if (pkt->stack)
+		return;                 /* the stack frees it */
+	pkt_release(pkt);
 }
 
 gmtp_hal_pkt_t *gmtp_hal_pkt_clone(gmtp_hal_pkt_t *pkt, unsigned int flags)
 {
-	gmtp_hal_pkt_t *c = gmtp_hal_alloc(sizeof(*c), flags);
+	gmtp_hal_pkt_t *c;
 
+	use(pkt, "clone");
+	c = gmtp_hal_alloc(sizeof(*c), flags);
 	if (!c)
 		return NULL;
 	*c = *pkt;
+	c->stack = false;
+	if (borrowed(pkt))
+		memset(c->cb, 0, sizeof(c->cb));  /* P5 */
 	pkt->buf->refs++;
 	return c;
 }
@@ -641,35 +761,79 @@ gmtp_hal_pkt_t *gmtp_hal_pkt_clone(gmtp_hal_pkt_t *pkt, unsigned int flags)
 gmtp_hal_pkt_t *gmtp_hal_pkt_copy(const gmtp_hal_pkt_t *pkt,
 				  unsigned int flags)
 {
-	gmtp_hal_pkt_t *c = gmtp_hal_pkt_alloc(pkt->head,
-				pkt->buf->cap - pkt->head, flags);
+	gmtp_hal_pkt_t *c;
 
+	use(pkt, "copy");
+	c = gmtp_hal_pkt_alloc(pkt->head, pkt->buf->cap - pkt->head, flags);
 	if (!c)
 		return NULL;
 	memcpy(c->buf->data, pkt->buf->data, pkt->buf->cap);
 	c->len = pkt->len;
-	memcpy(c->cb, pkt->cb, sizeof(c->cb));
+	if (!borrowed(pkt))
+		memcpy(c->cb, pkt->cb, sizeof(c->cb));  /* P5 */
 	return c;
 }
 
-size_t gmtp_hal_pkt_len(const gmtp_hal_pkt_t *pkt) { return pkt->len; }
+uint8_t *gmtp_hal_pkt_make_writable(gmtp_hal_pkt_t *pkt, size_t n,
+				    unsigned int flags)
+{
+	struct mock_buf *nb;
 
-size_t gmtp_hal_pkt_headroom(const gmtp_hal_pkt_t *pkt) { return pkt->head; }
+	use(pkt, "make_writable");
+	if (n > pkt->len)
+		return NULL;
+	if (pkt->buf->refs > 1) {
+		/* Unshare the whole buffer (stricter than needed). */
+		nb = buf_alloc(pkt->buf->cap, flags);
+		if (!nb)
+			return NULL;    /* packet unchanged */
+		memcpy(nb->data, pkt->buf->data, pkt->buf->cap);
+		pkt->buf->refs--;
+		pkt->buf = nb;
+	}
+	return pkt->buf->data + pkt->head;
+}
+
+int gmtp_hal_pkt_take(gmtp_hal_pkt_t *pkt)
+{
+	if (!M.in_hook || pkt != M.hook_pkt || M.hook_taken) {
+		violation("H3: take() outside a hook or on another packet");
+		return GMTP_EINVAL;
+	}
+	M.hook_taken = true;
+	memset(pkt->cb, 0, sizeof(pkt->cb));
+	return GMTP_OK;
+}
+
+size_t gmtp_hal_pkt_len(const gmtp_hal_pkt_t *pkt)
+{
+	use(pkt, "len");
+	return pkt->len;
+}
+
+size_t gmtp_hal_pkt_headroom(const gmtp_hal_pkt_t *pkt)
+{
+	use(pkt, "headroom");
+	return pkt->head;
+}
 
 size_t gmtp_hal_pkt_tailroom(const gmtp_hal_pkt_t *pkt)
 {
+	use(pkt, "tailroom");
 	return pkt->buf->cap - pkt->head - pkt->len;
 }
 
 uint8_t *gmtp_hal_pkt_contig(gmtp_hal_pkt_t *pkt, size_t n)
 {
+	use(pkt, "contig");
 	return n <= pkt->len ? pkt->buf->data + pkt->head : NULL;
 }
 
 uint8_t *gmtp_hal_pkt_push(gmtp_hal_pkt_t *pkt, size_t n)
 {
+	use(pkt, "push");
 	if (!writable(pkt, "push") || n > pkt->head)
-		return NULL;          /* P4 */
+		return NULL;          /* P3, P4 */
 	pkt->head -= n;
 	pkt->len += n;
 	return pkt->buf->data + pkt->head;
@@ -677,6 +841,7 @@ uint8_t *gmtp_hal_pkt_push(gmtp_hal_pkt_t *pkt, size_t n)
 
 uint8_t *gmtp_hal_pkt_pull(gmtp_hal_pkt_t *pkt, size_t n)
 {
+	use(pkt, "pull");
 	if (n > pkt->len)
 		return NULL;
 	pkt->head += n;
@@ -688,8 +853,9 @@ uint8_t *gmtp_hal_pkt_put(gmtp_hal_pkt_t *pkt, size_t n)
 {
 	uint8_t *tail;
 
+	use(pkt, "put");
 	if (!writable(pkt, "put") || n > gmtp_hal_pkt_tailroom(pkt))
-		return NULL;          /* P4 */
+		return NULL;          /* P3, P4 */
 	tail = pkt->buf->data + pkt->head + pkt->len;
 	pkt->len += n;
 	return tail;
@@ -697,6 +863,7 @@ uint8_t *gmtp_hal_pkt_put(gmtp_hal_pkt_t *pkt, size_t n)
 
 int gmtp_hal_pkt_trim(gmtp_hal_pkt_t *pkt, size_t len)
 {
+	use(pkt, "trim");
 	if (len > pkt->len)
 		return GMTP_EINVAL;
 	pkt->len = len;
@@ -706,6 +873,7 @@ int gmtp_hal_pkt_trim(gmtp_hal_pkt_t *pkt, size_t len)
 int gmtp_hal_pkt_copy_out(const gmtp_hal_pkt_t *pkt, size_t offset,
 			  void *dst, size_t len)
 {
+	use(pkt, "copy_out");
 	if (offset > pkt->len || len > pkt->len - offset)
 		return GMTP_EINVAL;
 	memcpy(dst, pkt->buf->data + pkt->head + offset, len);
@@ -715,6 +883,7 @@ int gmtp_hal_pkt_copy_out(const gmtp_hal_pkt_t *pkt, size_t offset,
 int gmtp_hal_pkt_copy_in(gmtp_hal_pkt_t *pkt, size_t offset,
 			 const void *src, size_t len)
 {
+	use(pkt, "copy_in");
 	if (!writable(pkt, "copy_in"))
 		return GMTP_EINVAL;
 	if (offset > pkt->len || len > pkt->len - offset)
@@ -723,29 +892,71 @@ int gmtp_hal_pkt_copy_in(gmtp_hal_pkt_t *pkt, size_t offset,
 	return GMTP_OK;
 }
 
-void *gmtp_hal_pkt_cb(gmtp_hal_pkt_t *pkt) { return pkt->cb; }
-
-uint32_t gmtp_hal_pkt_csum(const gmtp_hal_pkt_t *pkt, size_t offset,
-			   size_t len, uint32_t sum)
+void *gmtp_hal_pkt_cb(gmtp_hal_pkt_t *pkt)
 {
-	const uint8_t *p;
-	size_t i;
-
-	if (offset > pkt->len || len > pkt->len - offset) {
-		violation("pkt_csum out of bounds");
-		return sum;
+	use(pkt, "cb");
+	if (borrowed(pkt)) {
+		violation("P5/H4: cb of a borrowed packet");
+		return NULL;
 	}
-	p = pkt->buf->data + pkt->head + offset;
-	for (i = 0; i + 1 < len; i += 2) {
-		uint32_t w = (uint32_t)((p[i] << 8) | p[i + 1]);
+	return pkt->cb;
+}
+
+/* C2: bit 32 of the partial sum says the next byte is at an odd position. */
+static gmtp_hal_csum_t csum_bytes(const uint8_t *p, size_t len,
+				  gmtp_hal_csum_t st)
+{
+	uint32_t sum = (uint32_t)st;
+	bool odd = (st & GMTP_MOCK_CSUM_ODD) != 0;
+
+	for (size_t i = 0; i < len; i++) {
+		uint32_t w = odd ? p[i] : (uint32_t)p[i] << 8;
 
 		sum += w;
 		if (sum < w)        /* end-around carry keeps the sum exact */
 			sum++;
+		odd = !odd;
 	}
-	if (len & 1)
-		sum += (uint32_t)(p[len - 1] << 8);
-	return sum;
+	return (odd ? GMTP_MOCK_CSUM_ODD : 0) | sum;
+}
+
+gmtp_hal_csum_t gmtp_hal_pkt_csum(const gmtp_hal_pkt_t *pkt, size_t offset,
+				  size_t len, gmtp_hal_csum_t sum)
+{
+	use(pkt, "csum");
+	if (offset > pkt->len || len > pkt->len - offset) {
+		violation("pkt_csum out of bounds");
+		return sum;
+	}
+	return csum_bytes(pkt->buf->data + pkt->head + offset, len, sum);
+}
+
+gmtp_hal_csum_t gmtp_hal_csum_buf(const void *buf, size_t len,
+				  gmtp_hal_csum_t sum)
+{
+	return csum_bytes(buf, len, sum);
+}
+
+uint16_t gmtp_hal_csum_fold(gmtp_hal_csum_t st)
+{
+	uint32_t s = (uint32_t)st;
+
+	while (s >> 16)
+		s = (s & 0xffffu) + (s >> 16);
+	return (uint16_t)s;
+}
+
+const uint8_t *gmtp_mock_pkt_data(const gmtp_hal_pkt_t *pkt, size_t *len)
+{
+	if (len)
+		*len = pkt->len;
+	return pkt->buf->data + pkt->head;
+}
+
+void gmtp_mock_stack_free(gmtp_hal_pkt_t *pkt)
+{
+	if (pkt)
+		pkt_release(pkt);
 }
 
 /* ------------------------------------------------------------------ */
@@ -781,12 +992,21 @@ static int mock_tx(void *vtp, gmtp_hal_pkt_t *pkt,
 {
 	struct gmtp_mock_tp *tp = vtp;
 
+	use(pkt, "tx");
+	if (borrowed(pkt)) {
+		violation("H3: tx of a borrowed packet without take()");
+		return GMTP_EINVAL;     /* not consumed: adapter owns it */
+	}
+	if (meta->dir != GMTP_HAL_TX_DIR_ROUTE && !meta->ref_pkt)
+		violation("tx: dir != ROUTE without ref_pkt");
 	if (tp->tx_err || tp->ntx == GMTP_MOCK_TX_MAX) {
 		gmtp_hal_pkt_free(pkt);   /* consumed on error too */
 		return tp->tx_err ? tp->tx_err : GMTP_EAGAIN;
 	}
 	tp->tx[tp->ntx].pkt = pkt;
 	tp->tx[tp->ntx].meta = *meta;
+	tp->tx[tp->ntx].meta.ref_pkt = NULL; /* borrowed for the call only */
+	tp->tx[tp->ntx].had_ref_pkt = meta->ref_pkt != NULL;
 	tp->ntx++;
 	return GMTP_OK;
 }
@@ -857,6 +1077,8 @@ static void mock_hook_unregister(void *vtp, gmtp_hal_hook_fn fn, void *arg)
 {
 	struct gmtp_mock_tp *tp = vtp;
 
+	if (M.in_hook)
+		violation("H1: hook_unregister called from a hook");
 	check_sleepable("hook_unregister");
 	for (unsigned int i = 0; i < tp->nhooks; i++) {
 		if (tp->hooks[i].fn == fn && tp->hooks[i].arg == arg) {
@@ -867,23 +1089,79 @@ static void mock_hook_unregister(void *vtp, gmtp_hal_hook_fn fn, void *arg)
 	}
 }
 
+static void check_rewrite(const struct gmtp_hal_hook_out *out,
+			  const struct gmtp_hal_hook_meta *meta)
+{
+	const uint32_t known = GMTP_HAL_RW_DST_ADDR | GMTP_HAL_RW_TTL |
+			       GMTP_HAL_RW_ENCAP_DPORT | GMTP_HAL_RW_L2;
+
+	if (out->rewrite & ~known)
+		violation("H5: unknown rewrite flag");
+	if ((out->rewrite & GMTP_HAL_RW_L2) &&
+	    (!(meta->valid & GMTP_HAL_HM_V_L2) ||
+	     out->l2 > GMTP_HAL_L2_SWAP))
+		violation("H5: L2 rewrite without a link-layer header");
+	if ((out->rewrite & GMTP_HAL_RW_ENCAP_DPORT) &&
+	    !(meta->valid & GMTP_HAL_HM_V_ENCAP))
+		violation("H5: encap port rewrite on a non-UDP packet");
+	if ((out->rewrite & GMTP_HAL_RW_DST_ADDR) &&
+	    out->dst.family != meta->dst.family)
+		violation("H5: rewritten destination of another family");
+}
+
 enum gmtp_hal_verdict gmtp_mock_tp_run_hooks(struct gmtp_mock_tp *tp,
 		enum gmtp_hal_hook_point point, gmtp_hal_pkt_t *pkt,
-		const struct gmtp_hal_rx_meta *meta)
+		const struct gmtp_hal_hook_meta *meta)
 {
-	for (unsigned int i = 0; i < tp->nhooks; i++) {
+	/* Hooks registered while running are not called for this packet. */
+	unsigned int n = tp->nhooks;
+
+	for (unsigned int i = 0; i < n && i < tp->nhooks; i++) {
+		struct gmtp_hal_hook_out out;
 		enum gmtp_hal_verdict v;
+		bool taken;
 
 		if (!(tp->hooks[i].mask & GMTP_HAL_HOOK_MASK(point)))
 			continue;
-		v = tp->hooks[i].fn(tp->hooks[i].arg, point, pkt, meta);
+		memset(&out, 0, sizeof(out));
+		M.in_hook = true;
+		M.hook_pkt = pkt;
+		M.hook_taken = false;
+		M.atomic_depth++;          /* hooks are [atomic] */
+		tp->hook_calls++;
+		v = tp->hooks[i].fn(tp->hooks[i].arg, point, pkt, meta, &out);
+		M.atomic_depth--;
+		taken = M.hook_taken;
+		M.in_hook = false;
+		M.hook_pkt = NULL;
+		M.hook_taken = false;
+
+		if (v == GMTP_HAL_CONSUMED) {
+			if (!taken)
+				violation("H3: CONSUMED without take()");
+			return v;      /* pkt may be gone: do not touch */
+		}
+		if (taken) {
+			violation("H3: take() but the verdict is not CONSUMED");
+			return v;      /* ownership unclear: do not touch */
+		}
+		if (v != GMTP_HAL_PASS_REWRITTEN && out.rewrite)
+			violation("H5: rewrite requested without PASS_REWRITTEN");
 		if (v == GMTP_HAL_DROP) {
-			gmtp_hal_pkt_free(pkt);
+			pkt_release(pkt);  /* the adapter frees on DROP */
 			return v;
 		}
-		if (v == GMTP_HAL_CONSUMED)
+		if (v == GMTP_HAL_PASS_REWRITTEN) {
+			check_rewrite(&out, meta);
+			tp->rewrites++;
+			tp->last_rewrite = out;
+			pkt->stack = true;
 			return v;
+		}
+		if (v != GMTP_HAL_PASS)
+			violation("unknown hook verdict");
 	}
+	pkt->stack = true;              /* back to the stack (H3) */
 	return GMTP_HAL_PASS;
 }
 
@@ -892,7 +1170,8 @@ const struct gmtp_hal_transport_ops gmtp_mock_tp_ops = {
 	.size = sizeof(struct gmtp_hal_transport_ops),
 	.kind = GMTP_HAL_TP_UDP,
 	.caps = GMTP_HAL_TP_CAP_MCAST | GMTP_HAL_TP_CAP_ONPATH_HOOKS |
-		GMTP_HAL_TP_CAP_NONLOCAL_SRC | GMTP_HAL_TP_CAP_IPV6,
+		GMTP_HAL_TP_CAP_NONLOCAL_SRC | GMTP_HAL_TP_CAP_IPV6 |
+		GMTP_HAL_TP_CAP_L2_REUSE | GMTP_HAL_TP_CAP_HOOK_REWRITE,
 	.name = "mock",
 	.tx_headroom = mock_tx_headroom,
 	.tx = mock_tx,
@@ -947,8 +1226,13 @@ static void mock_exit(void *sk)
 static int mock_deliver(void *sk, gmtp_hal_pkt_t *pkt)
 {
 	struct gmtp_mock_sock *s = sk;
-	size_t len = gmtp_hal_pkt_len(pkt);
+	size_t len;
 
+	if (borrowed(pkt)) {
+		violation("H3: deliver of a borrowed packet without take()");
+		return GMTP_EINVAL;
+	}
+	len = gmtp_hal_pkt_len(pkt);
 	need_entered(s, "deliver");
 	if (s->rcvbuf_limit && s->delivered_bytes + len > s->rcvbuf_limit) {
 		gmtp_hal_pkt_free(pkt);
@@ -972,11 +1256,13 @@ static void mock_writable(void *sk)
 	((struct gmtp_mock_sock *)sk)->writable++;
 }
 
-static void mock_state_change(void *sk, int new_state)
+static void mock_state_change(void *sk, enum gmtp_hal_sock_state new_state)
 {
 	struct gmtp_mock_sock *s = sk;
 
 	need_entered(s, "state_change");
+	if ((unsigned int)new_state > GMTP_HAL_SK_DELEGATED)
+		violation("state_change: not an enum gmtp_hal_sock_state");
 	s->state_changes++;
 	s->last_state = new_state;
 }
@@ -986,6 +1272,8 @@ static void mock_error(void *sk, int err)
 	struct gmtp_mock_sock *s = sk;
 
 	need_entered(s, "error");
+	if (err >= 0 || err < GMTP_EIO)
+		violation("error: not a negative enum gmtp_err");
 	s->errors++;
 	s->last_error = err;
 }

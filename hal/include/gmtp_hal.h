@@ -10,21 +10,27 @@
  * embedded stacks) implements it once, under os/<os>/ (or, for the shared
  * user-space backends, under lib/libgmtp/backends/).
  *
- * Status: HAL contract 0.1 (draft until the ADR is merged). A 0.x major
- * version means the contract may still change without compatibility.
+ * Status: HAL contract 0.2 (draft until the ADR is merged). See section 2
+ * for the compatibility rule while the major version is 0.
  *
  * Rules that apply to every declaration below:
  *   - C11 (ISO/IEC 9899:2011). The header must compile on its own with
- *     -std=c11 -ffreestanding -Wall -Wextra -Werror (GCC and Clang) and
- *     with MSVC /std:c11. No VLAs, no bitfields, no floating point.
- *   - Context tags. [any]: callable from any context, never sleeps.
+ *     -std=c11 -ffreestanding -Wall -Wextra -Werror -pedantic (GCC and
+ *     Clang), with MSVC /std:c11, and as C++11 or later (-pedantic) for
+ *     ports written in C++. No VLAs, no bitfields, no floating point.
+ *   - Context tags. Every function and every ops-table member carries one.
+ *     [any]: callable from any context, never sleeps.
  *     [atomic]: callable from atomic context (Linux softirq/BH, Windows
- *     DISPATCH_LEVEL, FreeBSD callout/netisr, RTOS ISR-deferred thread);
- *     never sleeps. [sleepable]: only from a context that may block
- *     (Linux process context, Windows PASSIVE_LEVEL, user-space thread).
+ *     DISPATCH_LEVEL, FreeBSD callout/netisr, RTOS ISR-deferred thread)
+ *     and from sleepable context; never sleeps.
+ *     [sleepable]: only from a context that may block (Linux process
+ *     context, Windows PASSIVE_LEVEL, user-space thread), never with a
+ *     HAL lock held (L2), never from a timer callback or a hook.
+ *     Allocating functions are [sleepable] when called with
+ *     GMTP_HAL_ALLOC_MAY_SLEEP and [atomic] otherwise.
  *   - Errors are 0 or a negative enum gmtp_err value; adapters translate
- *     errno/NTSTATUS/etc. to these codes. Functions returning pointers
- *     return NULL on failure.
+ *     errno/NTSTATUS/etc. to these codes. Allocation failure is always
+ *     GMTP_ENOMEM. Functions returning pointers return NULL on failure.
  *   - Ownership: a function that "consumes" a packet owns it after the
  *     call, on success and on error alike.
  */
@@ -41,7 +47,9 @@
  *                              int64_t, size_t, bool, true, false, NULL
  *                              and gmtp_hal_memcpy/memmove/memset/memcmp.
  *                              Used by kernels that are neither Linux
- *                              nor hosted C (FreeBSD KLD, Windows WSK).
+ *                              nor hosted C (FreeBSD KLD, Windows WSK),
+ *                              and by the CI freestanding check
+ *                              (tests/ci/env_stub.h).
  *   GMTP_HAL_ENV_LINUX_KERNEL  Linux kernel and the DCE/NUSE library
  *                              (kernel builds use -nostdinc, so the C
  *                              library headers are not available).
@@ -84,7 +92,12 @@
 #define GMTP_HAL_PRINTF(fmt_idx, arg_idx)
 #endif
 
+/* C11 _Static_assert; C++11 static_assert (a keyword there). */
+#if defined(__cplusplus)
+#define GMTP_HAL_STATIC_ASSERT(expr, msg) static_assert(expr, msg)
+#else
 #define GMTP_HAL_STATIC_ASSERT(expr, msg) _Static_assert(expr, msg)
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -94,14 +107,19 @@ extern "C" {
 /* 2. Versioning                                                       */
 /* ------------------------------------------------------------------ */
 #define GMTP_HAL_VERSION_MAJOR 0
-#define GMTP_HAL_VERSION_MINOR 1
+#define GMTP_HAL_VERSION_MINOR 2
 #define GMTP_HAL_VERSION \
 	((uint32_t)((GMTP_HAL_VERSION_MAJOR << 16) | GMTP_HAL_VERSION_MINOR))
 
 /*
- * [any] Version of the contract the adapter implements. The core refuses
- * to start (GMTP_ENOTSUP) when the major number differs from the one it
- * was compiled against, or when the adapter's minor number is lower.
+ * [any] Version of the contract the adapter implements.
+ * While the major number is 0, any minor bump may change the contract
+ * incompatibly: the core refuses to start (GMTP_ENOTSUP) unless major
+ * AND minor are equal to the ones it was compiled against. From 1.0 on,
+ * minor bumps are additive only (new functions, new members appended to
+ * ops tables, whose size field tells which members exist); the core then
+ * refuses a different major number or an adapter minor number lower than
+ * its own.
  */
 uint32_t gmtp_hal_version(void);
 
@@ -178,13 +196,19 @@ typedef struct gmtp_hal_work {
 /*
  * [any] Nanoseconds on a monotonic clock: never goes backwards, not
  * affected by wall-clock changes, resolution 1 ms or better. The origin
- * is arbitrary (boot on most ports). On-wire 32-bit millisecond
- * timestamps (today jiffies_to_msecs(jiffies) in output.c) are derived by
- * the core with gmtp_hal_now_ms32() and wrap modulo 2^32.
+ * is arbitrary and differs between ports and between boots.
  */
 uint64_t gmtp_hal_now_ns(void);
 
-/* [any] gmtp_hal_now_ns() / 1e6 truncated to 32 bits (on-wire stamps). */
+/*
+ * [any] A 32-bit millisecond counter for on-wire timestamps (today
+ * jiffies_to_msecs(jiffies) in output.c). Only differences computed
+ * modulo 2^32 between two values of the same node are meaningful: the
+ * origin is arbitrary (Linux starts jiffies at INITIAL_JIFFIES, shortly
+ * before the 32-bit wrap, include/linux/jiffies.h), so the value is not
+ * "time since boot" and wraps. Golden vectors (#67) therefore mask
+ * timestamp fields or inject them through the mock clock.
+ */
 uint32_t gmtp_hal_now_ms32(void);
 
 /*
@@ -204,28 +228,37 @@ uint64_t gmtp_hal_div64_u64(uint64_t a, uint64_t b);
  *   T1  A callback of a given timer never runs concurrently with itself.
  *   T2  Callbacks run in [atomic] context. They are NOT serialized with
  *       packet input of the same connection by the HAL; the core enters
- *       the connection with gmtp_hal_sock_ops.enter() (section 13).
+ *       the connection with gmtp_hal_sock_ops.enter() (section 15).
  *   T3  arm() on a pending timer moves its expiry (mod_timer semantics).
- *   T4  cancel_sync() must not be called from the timer's own callback
- *       nor while holding any lock the callback takes.
+ *   T4  cancel_sync() is [sleepable]; it must not be called from the
+ *       timer's own callback nor while holding any lock the callback
+ *       takes (waiting for a running callback is not possible at Windows
+ *       DISPATCH_LEVEL or in an RTOS ISR-deferred context).
  *   T5  Expiry is never early; it may be late by the port's timer
- *       granularity (one jiffy on Linux, one tick on RTOS).
+ *       granularity (one jiffy on Linux, one tick on RTOS). An expiry
+ *       that would overflow the clock saturates ("never" in practice).
+ *   T6  init() requires storage that is not an initialised timer: a
+ *       timer is initialised once and destroyed once (Linux timer_setup()
+ *       on a pending timer corrupts the timer wheel). Re-initialising
+ *       without destroy() is a contract violation.
  */
 typedef void (*gmtp_hal_timer_fn)(gmtp_hal_timer_t *timer, void *arg);
 
-/* [any] Prepare an embedded timer. Returns 0 or GMTP_ENOMEM. */
+/* [any] Prepare an embedded timer. Returns 0 or GMTP_ENOMEM; an adapter
+ * that detects a T6 violation returns GMTP_EINVAL (the mock does). */
 int gmtp_hal_timer_init(gmtp_hal_timer_t *timer, gmtp_hal_timer_fn fn,
 			void *arg);
-/* [any] (Re-)arm to fire delay_ns from now. */
+/* [any] (Re-)arm to fire delay_ns from now (T3, T5). */
 void gmtp_hal_timer_arm(gmtp_hal_timer_t *timer, uint64_t delay_ns);
 /* [any] Deactivate; true if it was pending. Does not wait (timer_delete). */
 bool gmtp_hal_timer_cancel(gmtp_hal_timer_t *timer);
-/* [sleepable or atomic per T4] Deactivate and wait for a running callback
- * to finish (timer_delete_sync). */
+/* [sleepable] Deactivate and wait for a running callback to finish
+ * (timer_delete_sync); see T4. */
 void gmtp_hal_timer_cancel_sync(gmtp_hal_timer_t *timer);
 /* [any] true if armed and not yet fired. */
 bool gmtp_hal_timer_pending(const gmtp_hal_timer_t *timer);
-/* [any] Release native resources; the timer must be cancelled (sync). */
+/* [any] Release native resources; the timer must not be pending nor
+ * running (call cancel_sync() first). */
 void gmtp_hal_timer_destroy(gmtp_hal_timer_t *timer);
 
 /* ------------------------------------------------------------------ */
@@ -233,12 +266,13 @@ void gmtp_hal_timer_destroy(gmtp_hal_timer_t *timer);
 /* ------------------------------------------------------------------ */
 #define GMTP_HAL_ALLOC_MAY_SLEEP (1u << 0) /* GFP_KERNEL-like; [sleepable] */
 #define GMTP_HAL_ALLOC_ZERO      (1u << 1) /* zero-fill */
-/* flags == 0 means "must not sleep" (GFP_ATOMIC-like), usable [atomic]. */
+/* flags without MAY_SLEEP mean "must not sleep" (GFP_ATOMIC-like). */
 
 /*
- * Memory returned is aligned for any of the C types used by the core
- * (at least alignof(uint64_t) and alignof(void *)). Allocation may fail;
- * the core handles NULL on every call. There is no realloc.
+ * [atomic], or [sleepable] with GMTP_HAL_ALLOC_MAY_SLEEP. Memory returned
+ * is aligned for any of the C types used by the core (at least
+ * alignof(uint64_t) and alignof(void *)). Allocation may fail (NULL); the
+ * core handles NULL on every call. There is no realloc.
  */
 void *gmtp_hal_alloc(size_t size, unsigned int flags);
 void gmtp_hal_free(void *ptr); /* [any] NULL is a no-op */
@@ -250,9 +284,11 @@ void gmtp_hal_free(void *ptr); /* [any] NULL is a no-op */
  * implement them on top of gmtp_hal_alloc().
  */
 typedef struct gmtp_hal_cache gmtp_hal_cache_t;
-/* [sleepable] */
+/* [sleepable] NULL on failure. */
 gmtp_hal_cache_t *gmtp_hal_cache_create(const char *name, size_t obj_size);
-void gmtp_hal_cache_destroy(gmtp_hal_cache_t *cache); /* [sleepable] */
+/* [sleepable] Every object must have been freed. NULL is a no-op. */
+void gmtp_hal_cache_destroy(gmtp_hal_cache_t *cache);
+/* [atomic], or [sleepable] with GMTP_HAL_ALLOC_MAY_SLEEP. */
 void *gmtp_hal_cache_alloc(gmtp_hal_cache_t *cache, unsigned int flags);
 void gmtp_hal_cache_free(gmtp_hal_cache_t *cache, void *obj); /* [any] */
 
@@ -277,24 +313,24 @@ void gmtp_hal_cache_free(gmtp_hal_cache_t *cache, void *obj); /* [any] */
  *       no-ops.
  */
 int gmtp_hal_lock_init(gmtp_hal_lock_t *lock);   /* [any] 0 or ENOMEM */
-void gmtp_hal_lock_destroy(gmtp_hal_lock_t *lock);
+void gmtp_hal_lock_destroy(gmtp_hal_lock_t *lock); /* [any] not held */
 void gmtp_hal_lock(gmtp_hal_lock_t *lock);       /* [atomic] */
 void gmtp_hal_unlock(gmtp_hal_lock_t *lock);     /* [atomic] */
 
 /*
  * 32-bit atomic counters for statistics and reference counts. Sequentially
  * consistent. Kept as functions because MSVC's C11 mode has no conforming
- * <stdatomic.h> and the Linux kernel has its own atomic_t.
+ * <stdatomic.h> and the Linux kernel has its own atomic_t. All [any].
  */
 typedef struct gmtp_hal_atomic32 {
 	volatile uint32_t value; /* accessed only through the functions */
 } gmtp_hal_atomic32_t;
 
 uint32_t gmtp_hal_atomic32_load(const gmtp_hal_atomic32_t *a);   /* [any] */
-void gmtp_hal_atomic32_store(gmtp_hal_atomic32_t *a, uint32_t v);
-/* Adds delta (two's complement) and returns the new value. */
+void gmtp_hal_atomic32_store(gmtp_hal_atomic32_t *a, uint32_t v); /* [any] */
+/* [any] Adds delta (two's complement) and returns the new value. */
 uint32_t gmtp_hal_atomic32_add(gmtp_hal_atomic32_t *a, uint32_t delta);
-/* Returns true and stores desired if *a == expected. */
+/* [any] Returns true and stores desired if *a == expected. */
 bool gmtp_hal_atomic32_cas(gmtp_hal_atomic32_t *a, uint32_t expected,
 			   uint32_t desired);
 
@@ -305,25 +341,33 @@ bool gmtp_hal_atomic32_cas(gmtp_hal_atomic32_t *a, uint32_t expected,
  * Runs a function later in [sleepable] context: Linux workqueue (used
  * today by gmtp_mc_join_worker in input.c because ip_mc_join_group()
  * needs RTNL), Windows IoQueueWorkItem, FreeBSD taskqueue(9), Zephyr
- * k_work, a user-space event-loop thread.
+ * k_work, a user-space event-loop thread. Invariants:
+ *   W1  A work callback never runs concurrently with itself and runs in
+ *       [sleepable] context.
+ *   W2  cancel_sync() must not be called from the work's own callback
+ *       (it would wait for itself) nor while holding a lock the callback
+ *       takes. init() follows the T6 rule (once, then destroy()).
  */
 typedef void (*gmtp_hal_work_fn)(gmtp_hal_work_t *work, void *arg);
 
+/* [any] 0 or GMTP_ENOMEM (GMTP_EINVAL on a detected T6 violation). */
 int gmtp_hal_work_init(gmtp_hal_work_t *work, gmtp_hal_work_fn fn,
-		       void *arg); /* [any] */
+		       void *arg);
 /* [any] Queue; false if it was already queued and has not started. */
 bool gmtp_hal_work_queue(gmtp_hal_work_t *work);
-void gmtp_hal_work_cancel_sync(gmtp_hal_work_t *work); /* [sleepable] */
+/* [sleepable] Dequeue and wait for a running callback (W2). */
+void gmtp_hal_work_cancel_sync(gmtp_hal_work_t *work);
+/* [any] Release; the work must be neither queued nor running. */
 void gmtp_hal_work_destroy(gmtp_hal_work_t *work);
 
 /* ------------------------------------------------------------------ */
-/* 11. Randomness and node identity                                    */
+/* 11. Randomness, addresses and node identity                         */
 /* ------------------------------------------------------------------ */
 /* [any] Cryptographically strong random bytes. Cannot fail: a port that
  * cannot seed must fail at start-up instead. */
 void gmtp_hal_random_bytes(void *buf, size_t len);
 
-/* Addresses (also used by sections 12-13). Bytes in network order. */
+/* Addresses (used in sections 11, 14 and 15). Bytes in network order. */
 #define GMTP_HAL_AF_UNSPEC 0
 #define GMTP_HAL_AF_INET4  4
 #define GMTP_HAL_AF_INET6  6
@@ -354,7 +398,7 @@ uint32_t gmtp_hal_initial_seq(const struct gmtp_hal_addr *local,
  * Linux code hashes up to ten interface MAC addresses with MD5
  * (gmtp_build_relay_id in proto.c) and falls back to random bytes; the
  * algorithm is being fixed in issue #14, so the HAL only fixes the
- * length and the stability requirement.
+ * length and the stability requirement. 0 or a negative gmtp_err.
  */
 int gmtp_hal_node_id(uint8_t out[GMTP_HAL_NODE_ID_LEN]);
 
@@ -392,62 +436,133 @@ void gmtp_hal_assert_fail(const char *expr, const char *file, int line);
  * (WSK/WFP) or a contiguous buffer (user space), lwIP struct pbuf, Zephyr
  * struct net_pkt. The "data" position starts at the GMTP header on input
  * and grows to the front with push() on output.
+ * A handle is either owned by the core (returned by alloc/clone/copy,
+ * passed to gmtp_core_input(), or taken in a hook with
+ * gmtp_hal_pkt_take()) or borrowed (the pkt argument of a hook, H3).
+ * Every function in this section is [any], except that the allocating
+ * ones (alloc, clone, copy, make_writable) are [sleepable] when called
+ * with GMTP_HAL_ALLOC_MAY_SLEEP.
  * Invariants:
  *   P1  Only the first gmtp_hal_pkt_contig(n) bytes may be accessed through
  *       a pointer; payload beyond them is reached with copy_out/copy_in.
- *   P2  Any call to contig/push/pull/put/trim may move the data; pointers
- *       obtained before it are invalid afterwards (pskb_may_pull, m_pullup).
- *   P3  A clone shares payload with its original and is read-only; use
- *       gmtp_hal_pkt_copy() before writing.
+ *   P2  Any call to contig/push/pull/put/trim/make_writable may move the
+ *       data; pointers obtained before it are invalid afterwards
+ *       (pskb_may_pull, m_pullup).
+ *   P3  Bytes may be written (copy_in, a contig/push/put pointer) only
+ *       while they are private to the handle. All bytes of a packet from
+ *       alloc() or copy() are private. A clone shares its data with the
+ *       original, and a borrowed hook packet may be shared with clones the
+ *       stack made (skb_cloned(), as gmtp-inter/build.c checks); before
+ *       writing such a packet the core calls make_writable(n), which makes
+ *       at least the first n bytes private. push() and put() on a packet
+ *       that is not private fail with NULL.
  *   P4  push/put never overrun: they return NULL when headroom/tailroom
  *       is insufficient (Linux skb_push would BUG instead).
+ *   P5  The control block (cb) belongs to the core only while the core
+ *       owns the handle. clone() and copy() copy the CB bytes of the
+ *       source (Linux __copy_skb_header() copies skb->cb in both); take()
+ *       and alloc() start with a zeroed CB. For a borrowed packet cb()
+ *       returns NULL (on Linux skb->cb still holds the IP layer's
+ *       control block in a hook; see H4).
  */
 typedef struct gmtp_hal_pkt gmtp_hal_pkt_t;
 
 #define GMTP_HAL_PKT_CB_SIZE 32 /* core-private control block per packet */
 
-/* Allocate a packet with headroom bytes in front and len bytes of data. */
+/* Allocate a packet with headroom bytes in front and len bytes of data.
+ * NULL on failure, including when headroom + len overflows size_t. */
 gmtp_hal_pkt_t *gmtp_hal_pkt_alloc(size_t headroom, size_t len,
 				   unsigned int flags /* GMTP_HAL_ALLOC_* */);
-void gmtp_hal_pkt_free(gmtp_hal_pkt_t *pkt);                     /* [any] */
+/* Free an owned packet. NULL is a no-op. Never on a borrowed packet. */
+void gmtp_hal_pkt_free(gmtp_hal_pkt_t *pkt);
+/* New owned handle sharing the data (P3), CB copied (P5). */
 gmtp_hal_pkt_t *gmtp_hal_pkt_clone(gmtp_hal_pkt_t *pkt, unsigned int flags);
+/* New owned handle with private data and the same headroom, CB copied. */
 gmtp_hal_pkt_t *gmtp_hal_pkt_copy(const gmtp_hal_pkt_t *pkt,
 				  unsigned int flags);
+/*
+ * Make the first n bytes contiguous and private (P3) and return them, or
+ * NULL (GMTP_ENOMEM-like failure or n > len; the packet is unchanged and
+ * still valid). Linux: skb_ensure_writable() or pskb_expand_head() as in
+ * gmtp-inter/build.c; FreeBSD: m_unshare() + m_pullup(); WFP: the
+ * adapter works on a clone it will inject (H5); lwIP: pbuf_clone() when
+ * the pbuf is referenced more than once.
+ */
+uint8_t *gmtp_hal_pkt_make_writable(gmtp_hal_pkt_t *pkt, size_t n,
+				    unsigned int flags);
+/*
+ * Inside a hook only: take ownership of the borrowed pkt. The CB becomes
+ * available and is zeroed. After take() the hook MUST return
+ * GMTP_HAL_CONSUMED (H3). Returns 0, or GMTP_EINVAL if pkt is not the
+ * packet borrowed by the running hook.
+ */
+int gmtp_hal_pkt_take(gmtp_hal_pkt_t *pkt);
 
-size_t gmtp_hal_pkt_len(const gmtp_hal_pkt_t *pkt);              /* [any] */
+size_t gmtp_hal_pkt_len(const gmtp_hal_pkt_t *pkt);
 size_t gmtp_hal_pkt_headroom(const gmtp_hal_pkt_t *pkt);
 size_t gmtp_hal_pkt_tailroom(const gmtp_hal_pkt_t *pkt);
 
-/* [any] Make the first n bytes contiguous and return them, or NULL. */
+/* Make the first n bytes contiguous (read access) and return them, or
+ * NULL. */
 uint8_t *gmtp_hal_pkt_contig(gmtp_hal_pkt_t *pkt, size_t n);
 uint8_t *gmtp_hal_pkt_push(gmtp_hal_pkt_t *pkt, size_t n); /* prepend */
 uint8_t *gmtp_hal_pkt_pull(gmtp_hal_pkt_t *pkt, size_t n); /* strip front */
 uint8_t *gmtp_hal_pkt_put(gmtp_hal_pkt_t *pkt, size_t n);  /* append */
 int gmtp_hal_pkt_trim(gmtp_hal_pkt_t *pkt, size_t len);    /* cut to len */
 
+/* 0 or GMTP_EINVAL (out of bounds; copy_in also on non-private bytes). */
 int gmtp_hal_pkt_copy_out(const gmtp_hal_pkt_t *pkt, size_t offset,
 			  void *dst, size_t len);
 int gmtp_hal_pkt_copy_in(gmtp_hal_pkt_t *pkt, size_t offset,
 			 const void *src, size_t len);
 
-/* [any] GMTP_HAL_PKT_CB_SIZE bytes owned by the core (today skb->cb). */
+/* GMTP_HAL_PKT_CB_SIZE bytes owned by the core (P5), or NULL when the
+ * packet is borrowed. */
 void *gmtp_hal_pkt_cb(gmtp_hal_pkt_t *pkt);
 
 /*
- * [any] 32-bit one's-complement partial sum (RFC 1071) of len bytes at
- * offset, added to sum; may use accelerated native code (skb_checksum on
- * Linux, used today in gmtp_check_packet). The GMTP header itself has no
- * checksum field today; checksum rules for GMTP over UDP are set by #62.
+ * Internet checksum (RFC 1071), computed by the adapter so it can use
+ * native code (skb_checksum()/csum_partial() on Linux, in_cksum on
+ * FreeBSD). The GMTP v1 header has no checksum field; checksum rules for
+ * GMTP over UDP are set by #62.
+ *   C1  gmtp_hal_csum_t is an opaque partial sum in an adapter-defined
+ *       representation. The core only starts from GMTP_HAL_CSUM_INIT,
+ *       passes results back to these functions and folds them; it never
+ *       compares, shifts, stores or transmits a partial sum.
+ *   C2  Chaining is exact for any offsets and lengths: the result of
+ *       successive calls equals the sum over the concatenation of all the
+ *       byte ranges in call order, also when a range has an odd length or
+ *       starts at an odd offset (the adapter records the byte parity in
+ *       the partial sum; Linux uses csum_block_add() for odd positions).
+ *   C3  gmtp_hal_csum_fold() returns the 16-bit one's-complement sum of
+ *       that concatenation read as big-endian 16-bit words (an odd final
+ *       byte is the high byte of a zero-padded word), as a host integer.
+ *       The on-wire checksum field is the bitwise complement of this
+ *       value, written most significant byte first.
+ * All three functions are [any].
  */
-uint32_t gmtp_hal_pkt_csum(const gmtp_hal_pkt_t *pkt, size_t offset,
-			   size_t len, uint32_t sum);
+typedef uint64_t gmtp_hal_csum_t;
+#define GMTP_HAL_CSUM_INIT ((gmtp_hal_csum_t)0)
+
+gmtp_hal_csum_t gmtp_hal_pkt_csum(const gmtp_hal_pkt_t *pkt, size_t offset,
+				  size_t len, gmtp_hal_csum_t sum);
+gmtp_hal_csum_t gmtp_hal_csum_buf(const void *buf, size_t len,
+				  gmtp_hal_csum_t sum);
+uint16_t gmtp_hal_csum_fold(gmtp_hal_csum_t sum);
 
 /* ------------------------------------------------------------------ */
 /* 14. Transports: packet TX/RX, routes, multicast, on-path hooks      */
 /* ------------------------------------------------------------------ */
 enum gmtp_hal_tp_kind {
 	GMTP_HAL_TP_IP_RAW = 1, /* native IP protocol (100, or 254 compat) */
-	GMTP_HAL_TP_UDP = 2     /* GMTP over UDP, docs/spec/gmtp-over-udp.md */
+	GMTP_HAL_TP_UDP = 2,    /* GMTP over UDP, docs/spec/gmtp-over-udp.md */
+	/*
+	 * One GMTP packet per message of an established datagram channel
+	 * to a gateway (WebTransport datagram, WebRTC DataChannel message,
+	 * WebSocket frame; docs/web-browser-gmtp.md, #115-#118). No
+	 * multicast, no on-path hooks; addresses identify the channel.
+	 */
+	GMTP_HAL_TP_DATAGRAM = 3
 };
 
 #define GMTP_HAL_TP_CAP_MCAST        (1u << 0) /* mcast_join/leave work */
@@ -456,6 +571,7 @@ enum gmtp_hal_tp_kind {
 #define GMTP_HAL_TP_CAP_IPV6         (1u << 3)
 #define GMTP_HAL_TP_CAP_CSUM_OFFLOAD (1u << 4) /* TX csum by NIC/stack */
 #define GMTP_HAL_TP_CAP_L2_REUSE     (1u << 5) /* honours tx_meta.ref_pkt */
+#define GMTP_HAL_TP_CAP_HOOK_REWRITE (1u << 6) /* honours PASS_REWRITTEN */
 
 /* Receive metadata, filled by the adapter for every input packet. */
 #define GMTP_HAL_RX_F_CSUM_OK   (1u << 0) /* lower layer verified checksum */
@@ -497,7 +613,14 @@ struct gmtp_hal_tx_meta {
 	uint16_t reserved;
 	uint32_t ifindex;           /* 0: chosen by the route */
 	uint32_t flags;             /* GMTP_HAL_TX_F_* */
-	const gmtp_hal_pkt_t *ref_pkt; /* for dir != ROUTE, else NULL */
+	/*
+	 * For dir != ROUTE, else NULL. Borrowed for the duration of tx()
+	 * only: the adapter reads the link-layer data it needs before tx()
+	 * returns and keeps no pointer to ref_pkt. ref_pkt may be the packet
+	 * being sent (tx() then reads it before consuming it); otherwise the
+	 * caller still owns ref_pkt after tx() and may read or free it.
+	 */
+	const gmtp_hal_pkt_t *ref_pkt;
 };
 
 struct gmtp_hal_route {
@@ -517,14 +640,107 @@ enum gmtp_hal_hook_point {      /* Linux netfilter equivalents */
 enum gmtp_hal_verdict {
 	GMTP_HAL_PASS = 0,     /* NF_ACCEPT, PFIL_PASS, FWP_ACTION_PERMIT */
 	GMTP_HAL_DROP = 1,     /* NF_DROP, PFIL_DROPPED; adapter frees pkt */
-	GMTP_HAL_CONSUMED = 2  /* NF_STOLEN, PFIL_CONSUMED, WFP absorb;
-				* the core now owns pkt */
+	GMTP_HAL_CONSUMED = 2, /* NF_STOLEN, PFIL_CONSUMED, WFP absorb;
+				* the core took pkt with gmtp_hal_pkt_take() */
+	GMTP_HAL_PASS_REWRITTEN = 3 /* apply gmtp_hal_hook_out, then PASS */
 };
 
-/* [atomic] On-path hook. pkt's data starts at the GMTP header. */
+/*
+ * Metadata of a hooked packet. Unlike rx_meta it describes a packet in
+ * transit through the stack, so some fields exist only at some hook
+ * points; a field is meaningful only when its GMTP_HAL_HM_V_* bit is set
+ * in valid. src, dst and ip_proto are always valid.
+ *   ifindex_in   PRE_ROUTING, LOCAL_IN
+ *   ifindex_out  POST_ROUTING (LOCAL_OUT when the port knows it)
+ *   ttl          every point where the IP header is visible
+ *   encap ports  UDP transports
+ *   L2           a link-layer header is attached (PRE_ROUTING/LOCAL_IN on
+ *                Ethernet), so GMTP_HAL_RW_L2 can be honoured
+ */
+#define GMTP_HAL_HM_V_TTL         (1u << 0)
+#define GMTP_HAL_HM_V_IFINDEX_IN  (1u << 1)
+#define GMTP_HAL_HM_V_IFINDEX_OUT (1u << 2)
+#define GMTP_HAL_HM_V_ENCAP       (1u << 3)
+#define GMTP_HAL_HM_V_L2          (1u << 4)
+
+struct gmtp_hal_hook_meta {
+	struct gmtp_hal_addr src;
+	struct gmtp_hal_addr dst;
+	uint16_t encap_sport;
+	uint16_t encap_dport;
+	uint8_t ip_proto;
+	uint8_t ttl;
+	uint16_t valid;        /* GMTP_HAL_HM_V_* */
+	uint32_t ifindex_in;
+	uint32_t ifindex_out;
+	uint32_t flags;        /* GMTP_HAL_RX_F_MCAST, _LOCAL_DST if known */
+};
+
+/*
+ * In-place rewrite requested with GMTP_HAL_PASS_REWRITTEN. Today the relay
+ * rewrites hooked packets and lets them continue (gmtp-inter/
+ * input-inter.c: TTL 64 + ip_send_check() + a link-layer address copy
+ * before NF_ACCEPT; destination address and GMTP dport rewritten in
+ * jump_over_gmtp_intra()). Changes to GMTP header bytes are made by the
+ * core itself after gmtp_hal_pkt_make_writable(); changes to headers the
+ * core does not own (IP, UDP, link layer) are described here and applied
+ * by the adapter, which then fixes the IP header checksum (and the UDP
+ * checksum of an encapsulated packet) and continues as for PASS.
+ */
+#define GMTP_HAL_RW_DST_ADDR    (1u << 0) /* IP destination := dst */
+#define GMTP_HAL_RW_TTL         (1u << 1) /* IPv4 TTL / hop limit := ttl */
+#define GMTP_HAL_RW_ENCAP_DPORT (1u << 2) /* UDP dst port := encap_dport */
+#define GMTP_HAL_RW_L2          (1u << 3) /* apply l2 (needs HM_V_L2) */
+
+enum gmtp_hal_l2_action {
+	GMTP_HAL_L2_KEEP = 0,         /* leave the link-layer header alone */
+	GMTP_HAL_L2_SRC_FROM_DST = 1, /* source := destination address, as
+				       * input-inter.c does with
+				       * ether_addr_copy(h_source, h_dest) */
+	GMTP_HAL_L2_SWAP = 2          /* swap source and destination
+				       * (send back to the link-layer peer) */
+};
+
+struct gmtp_hal_hook_out {
+	uint32_t rewrite;      /* GMTP_HAL_RW_*; zeroed before the call */
+	uint8_t ttl;
+	uint8_t l2;            /* enum gmtp_hal_l2_action */
+	uint16_t encap_dport;
+	struct gmtp_hal_addr dst;
+};
+
+/*
+ * [atomic] On-path hook; pkt's data starts at the GMTP header.
+ * Invariants:
+ *   H1  hook_unregister() is a synchronisation point: when it returns, no
+ *       invocation of that fn/arg is running and none will start. It is
+ *       [sleepable] and must not be called from a hook. (Linux: the
+ *       adapter makes sure nf_unregister_net_hook() waits for running
+ *       hooks, adding synchronize_net() if needed; verified in #71.)
+ *   H2  meta is valid only during the call and only for the fields whose
+ *       valid bit is set; the core copies what it needs.
+ *   H3  pkt is borrowed. PASS, PASS_REWRITTEN and DROP leave ownership
+ *       with the adapter (which frees the packet on DROP): the core must
+ *       not free, send, queue or keep pkt or any pointer into it after
+ *       returning; to keep data it uses copy_out(), copy() or clone()
+ *       (new owned handles). To keep pkt itself the hook calls
+ *       gmtp_hal_pkt_take(pkt) and must then return CONSUMED; it may
+ *       send or free the packet before returning.
+ *   H4  The CB is not available for a borrowed packet (P5). On Linux the
+ *       hook's skb->cb holds the IP control block (IPCB) that the stack
+ *       still uses after NF_ACCEPT, so today's write of
+ *       GMTP_SKB_CB(skb)->jumped in a hook (input-inter.c) moves to core
+ *       state or happens after take(). The Linux adapter keeps the core
+ *       CB after the IP layer's part of skb->cb, or in side storage if
+ *       it does not fit (decided in #71).
+ *   H5  PASS_REWRITTEN needs GMTP_HAL_TP_CAP_HOOK_REWRITE. A port that
+ *       cannot modify a packet in transit (Windows WFP) implements it by
+ *       cloning, rewriting and re-injecting the clone, then absorbing the
+ *       original (FWPS_CLASSIFY_OUT_FLAG_ABSORB).
+ */
 typedef enum gmtp_hal_verdict (*gmtp_hal_hook_fn)(
 	void *arg, enum gmtp_hal_hook_point point, gmtp_hal_pkt_t *pkt,
-	const struct gmtp_hal_rx_meta *meta);
+	const struct gmtp_hal_hook_meta *meta, struct gmtp_hal_hook_out *out);
 
 struct gmtp_hal_transport_ops {
 	uint32_t version;  /* GMTP_HAL_VERSION the table was built against */
@@ -548,11 +764,13 @@ struct gmtp_hal_transport_ops {
 	/* [sleepable] Multicast membership; NULL if no TP_CAP_MCAST. */
 	int (*mcast_join)(void *tp, const struct gmtp_hal_addr *group,
 			  uint32_t ifindex);
+	/* [sleepable] */
 	int (*mcast_leave)(void *tp, const struct gmtp_hal_addr *group,
 			   uint32_t ifindex);
 	/* [sleepable] On-path hooks; NULL if no TP_CAP_ONPATH_HOOKS. */
 	int (*hook_register)(void *tp, uint32_t point_mask,
 			     gmtp_hal_hook_fn fn, void *arg);
+	/* [sleepable] H1. */
 	void (*hook_unregister)(void *tp, gmtp_hal_hook_fn fn, void *arg);
 };
 
@@ -560,9 +778,30 @@ struct gmtp_hal_transport_ops {
 /* 15. Socket upcalls (core -> OS socket layer)                        */
 /* ------------------------------------------------------------------ */
 /*
+ * Connection states reported by state_change(). Same set and meaning as
+ * enum gmtp_state in include/linux/gmtp.h of the kernel patches, minus
+ * the kernel-internal GMTP_NEW_SYN_RECV request-socket state; the
+ * Linux adapter maps them to those values (which alias TCP_* states),
+ * other ports to their socket layer's states.
+ */
+enum gmtp_hal_sock_state {
+	GMTP_HAL_SK_CLOSED = 0,
+	GMTP_HAL_SK_LISTEN = 1,
+	GMTP_HAL_SK_REQUESTING = 2,      /* client sent REQUEST */
+	GMTP_HAL_SK_REQUEST_RECV = 3,
+	GMTP_HAL_SK_OPEN = 4,
+	GMTP_HAL_SK_ACTIVE_CLOSEREQ = 5,
+	GMTP_HAL_SK_PASSIVE_CLOSE = 6,   /* received a CLOSE */
+	GMTP_HAL_SK_CLOSING = 7,
+	GMTP_HAL_SK_TIME_WAIT = 8,
+	GMTP_HAL_SK_DELEGATED = 9
+};
+
+/*
  * One table per OS socket flavour, one sk cookie per connection. The
  * connection state lives in the core; the OS object (struct sock, WSK
- * socket, libgmtp handle, Zephyr net_context) wraps it.
+ * socket, libgmtp handle, Zephyr net_context) wraps it. Every member is
+ * [atomic].
  * Invariants:
  *   S1  Per-connection serialization is the adapter's job. Every core
  *       entry for a connection (packet input, timer, application call)
@@ -578,15 +817,16 @@ struct gmtp_hal_sock_ops {
 	uint32_t version;  /* GMTP_HAL_VERSION */
 	uint32_t size;     /* sizeof(struct gmtp_hal_sock_ops) */
 
-	int (*enter)(void *sk);             /* 0 or GMTP_EBUSY */
-	void (*exit)(void *sk);
-	/* Queue payload for the application; consumes pkt. Data starts at
-	 * the payload. GMTP_ENOBUFS when the receive buffer is full. */
+	int (*enter)(void *sk);             /* [atomic] 0 or GMTP_EBUSY */
+	void (*exit)(void *sk);             /* [atomic] */
+	/* [atomic] Queue payload for the application; consumes pkt. Data
+	 * starts at the payload. GMTP_ENOBUFS when the buffer is full. */
 	int (*deliver)(void *sk, gmtp_hal_pkt_t *pkt);
-	void (*readable)(void *sk);         /* sk_data_ready */
-	void (*writable)(void *sk);         /* gmtp_write_space */
-	void (*state_change)(void *sk, int new_state);
-	void (*error)(void *sk, int err);   /* enum gmtp_err */
+	void (*readable)(void *sk);         /* [atomic] sk_data_ready */
+	void (*writable)(void *sk);         /* [atomic] gmtp_write_space */
+	/* [atomic] enum gmtp_hal_sock_state */
+	void (*state_change)(void *sk, enum gmtp_hal_sock_state new_state);
+	void (*error)(void *sk, int err);   /* [atomic] enum gmtp_err */
 };
 
 #ifdef __cplusplus
