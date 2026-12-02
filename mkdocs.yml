@@ -54,6 +54,7 @@ nav:
       - Browser GMTP: web-browser-gmtp.md
   - Protocol:
       - IANA IP protocol 100: iana-protocol-100.md
+      - GMTP over UDP (wire format): spec/gmtp-over-udp.md
   - Architecture:
       - "ADR-0001: Shared core, HAL and multi-OS layout": architecture/multi-os.md
   - Decisions:
