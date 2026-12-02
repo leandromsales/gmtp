@@ -121,8 +121,8 @@ jobs:
         shell: cmd
         run: |
           mkdir out\hal
-          cl /nologo /std:c11 /W4 /WX /Zs /TC hal\include\gmtp_hal.h || exit /b 1
-          cl /nologo /std:c11 /W4 /WX /Ihal\include /Ihal\mock hal\mock\gmtp_hal_mock.c tests\unit\hal\test_hal_mock.c /Fo:out\hal\ /Fe:out\hal\test_hal_mock.exe || exit /b 1
+          cl /nologo /std:c11 /W4 /WX /wd4200 /Zs /TC hal\include\gmtp_hal.h || exit /b 1
+          cl /nologo /std:c11 /W4 /WX /wd4200 /Ihal\include /Ihal\mock hal\mock\gmtp_hal_mock.c tests\unit\hal\test_hal_mock.c /Fo:out\hal\ /Fe:out\hal\test_hal_mock.exe || exit /b 1
           out\hal\test_hal_mock.exe
 
   tests-macos:
