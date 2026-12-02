@@ -46,5 +46,6 @@ r "On-path hooks" 'nf_register_net_hook|nf_unregister_net_hook|NF_INET_(PRE_ROUT
 r "Verdict NF_ACCEPT" 'NF_ACCEPT' "$@"
 r "Verdict NF_DROP" 'NF_DROP' "$@"
 r "Verdict NF_STOLEN" 'NF_STOLEN' "$@"
+r "Verdict NF_REPEAT" 'NF_REPEAT' "$@"
 r "Logging" 'printk|pr_(info|debug|err|warn|warning|notice|crit|alert|emerg|cont)|gmtp_print[a-z_]*' "$@"
 r "IPv6" 'ipv6|in6_addr' "$@"

@@ -653,12 +653,12 @@ enum gmtp_hal_verdict {
 	GMTP_HAL_PASS_REWRITTEN = 3, /* apply gmtp_hal_hook_out, then PASS */
 	/*
 	 * Apply gmtp_hal_hook_out (if any rewrite is set), then call the same
-	 * hook again with the same packet. Replaces NF_REPEAT of
-	 * gmtp-inter/output-inter.c. The adapter loops itself: current
-	 * mainline nf_hook_slow() has no NF_REPEAT case (WARN_ON_ONCE, the
-	 * packet is neither passed nor freed), so the Linux adapter must not
-	 * return NF_REPEAT to the stack. The core must end every repetition
-	 * chain with another verdict (H6).
+	 * hook again with the same packet and the same hook_meta (H2, H6).
+	 * Replaces NF_REPEAT of gmtp-inter/output-inter.c. The adapter loops
+	 * itself: current mainline nf_hook_slow() has no NF_REPEAT case
+	 * (WARN_ON_ONCE, the packet is neither passed nor freed), so the
+	 * Linux adapter must not return NF_REPEAT to the stack. The core
+	 * must end every repetition chain with another verdict (H6).
 	 */
 	GMTP_HAL_REPEAT = 4
 };
@@ -783,15 +783,33 @@ struct gmtp_hal_hook_out {
  *       state or happens after take(). The Linux adapter keeps the core
  *       CB after the IP layer's part of skb->cb, or in side storage if
  *       it does not fit (decided in #71).
- *   H5  PASS_REWRITTEN needs GMTP_HAL_TP_CAP_HOOK_REWRITE. A port that
- *       cannot modify a packet in transit (Windows WFP) implements it by
- *       cloning, rewriting and re-injecting the clone, then absorbing the
- *       original (FWPS_CLASSIFY_OUT_FLAG_ABSORB).
- *   H6  REPEAT calls the same hook again with the same packet (after
- *       applying out, if any); the hook MUST return another verdict
- *       within GMTP_HAL_REPEAT_MAX repetitions. REPEAT, like
- *       PASS_REWRITTEN, needs GMTP_HAL_TP_CAP_HOOK_REWRITE only when it
- *       carries a rewrite.
+ *   H5  PASS_REWRITTEN (and a REPEAT that carries a rewrite) needs
+ *       GMTP_HAL_TP_CAP_HOOK_REWRITE. A port that cannot modify a packet
+ *       in transit (Windows WFP) implements it by cloning, rewriting and
+ *       re-injecting the clone, then absorbing the original
+ *       (FWPS_CLASSIFY_OUT_FLAG_ABSORB). Which hook points honour a flag
+ *       is an adapter duty, recorded in #71: RW_L2 needs a link-layer
+ *       header (HM_V_L2, typically PRE_ROUTING/LOCAL_IN on Ethernet);
+ *       RW_OIF does not need HM_V_IFINDEX_OUT (it sets a new egress
+ *       device) and on Linux is reliable at POST_ROUTING / LOCAL_OUT;
+ *       at PRE_ROUTING (today input-inter.c:769) routing may replace
+ *       skb->dev. RW_SRC_ADDR and RW_DST_ADDR need a visible IP header
+ *       (every current hook point).
+ *   H6  REPEAT calls the same hook again with the same, still borrowed,
+ *       packet (after applying out, if any) and the same hook_meta
+ *       snapshot taken at hook entry: meta is not re-derived from the
+ *       rewritten packet. The core MUST NOT read src, dst, ttl,
+ *       ifindex_out or L2 fields from meta after it has requested a
+ *       rewrite of those fields; it uses the values it wrote in out.
+ *       The hook MUST return another verdict within
+ *       GMTP_HAL_REPEAT_MAX repetitions. If it does not, the adapter
+ *       stops looping, reports a contract breach if it can, and
+ *       continues as PASS (the packet is neither dropped nor leaked).
+ *       The core drains a buffered-packet queue in an internal loop
+ *       (output-inter.c:399-411 today returns NF_REPEAT once per
+ *       queued packet, which can exceed 16); REPEAT is only for
+ *       running the hook again on the same packet, as the state-only
+ *       case at output-inter.c:391 does.
  */
 typedef enum gmtp_hal_verdict (*gmtp_hal_hook_fn)(
 	void *arg, enum gmtp_hal_hook_point point, gmtp_hal_pkt_t *pkt,

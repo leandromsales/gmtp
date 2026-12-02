@@ -510,6 +510,7 @@ static struct {
 	unsigned int calls;
 	void *cb_seen;
 	uint32_t valid_seen;
+	uint8_t ttl_seen[8];
 	/* HM_CUSTOM: copy tmpl to out, return REPEAT repeat_left times,
 	 * then verdict. */
 	struct gmtp_hal_hook_out tmpl;
@@ -530,6 +531,8 @@ static enum gmtp_hal_verdict test_hook(void *arg,
 	(void)point;
 	H.calls++;
 	H.valid_seen = meta->valid;
+	if (H.calls <= 8)
+		H.ttl_seen[H.calls - 1] = meta->ttl;
 	CHECK(gmtp_mock_atomic_depth() == 1);
 	CHECK(out->rewrite == 0);                 /* zeroed by the adapter */
 	switch (H.mode) {
@@ -704,6 +707,13 @@ static void test_transport(void)
 	CHECK(gmtp_mock_violations() == v);
 	CHECK((tp.tx[0].meta.flags & GMTP_HAL_TX_F_L2_DST) &&
 	      tp.tx[0].meta.l2_len == 6 && tp.tx[0].meta.l2_dst[5] == 9);
+	tp.caps &= ~(uint32_t)GMTP_HAL_TP_CAP_L2_REUSE;
+	pkt = gmtp_hal_pkt_alloc(ops->tx_headroom(&tp), 36, 0);
+	v = gmtp_mock_violations();
+	CHECK(ops->tx(&tp, pkt, &tx) == 0);
+	CHECK_VIOLATION(v, "without L2_REUSE");
+	tp.caps = gmtp_mock_tp_ops.caps;
+	v = gmtp_mock_violations();
 	tx.l2_len = 0;                            /* bad length */
 	pkt = gmtp_hal_pkt_alloc(ops->tx_headroom(&tp), 36, 0);
 	CHECK(ops->tx(&tp, pkt, &tx) == 0);
@@ -720,7 +730,7 @@ static void test_transport(void)
 	CHECK(ops->mcast_join(&tp, &group, 1) == 0 && tp.mcast_groups == 1);
 	CHECK(ops->mcast_leave(&tp, &group, 1) == 0);
 	CHECK(ops->mcast_leave(&tp, &group, 1) == GMTP_ENOENT);
-	CHECK(gmtp_mock_violations() == 3);   /* ref_pkt + two L2_DST */
+	CHECK(gmtp_mock_violations() == 4);   /* ref_pkt + L2_REUSE + two L2_DST */
 }
 
 static void test_hooks(void)
@@ -883,6 +893,29 @@ static void test_hooks(void)
 		      GMTP_HAL_PASS);                    /* plain repeat */
 		CHECK(H.calls == 4 && gmtp_mock_violations() == v);
 
+		/* H2/H6: after a rewrite, REPEAT still sees the entry meta
+		 * (ttl 3), not the rewritten value (64). */
+		memset(&t, 0, sizeof(t));
+		t.rewrite = GMTP_HAL_RW_TTL;
+		t.ttl = 64;
+		CHECK(m.ttl == 3);
+		CHECK(run_custom(&tp, GMTP_HAL_PASS_REWRITTEN, &t, 1, &m) ==
+		      GMTP_HAL_PASS_REWRITTEN);
+		CHECK(H.calls == 2 && H.ttl_seen[0] == 3 &&
+		      H.ttl_seen[1] == 3);
+		CHECK(gmtp_mock_violations() == v);
+
+		/* H5: rewrite without TP_CAP_HOOK_REWRITE. */
+		tp.caps &= ~(uint32_t)GMTP_HAL_TP_CAP_HOOK_REWRITE;
+		v = gmtp_mock_violations();
+		memset(&t, 0, sizeof(t));
+		t.rewrite = GMTP_HAL_RW_TTL;
+		t.ttl = 64;
+		(void)run_custom(&tp, GMTP_HAL_PASS_REWRITTEN, &t, 0, &m);
+		CHECK_VIOLATION(v, "without HOOK_REWRITE");
+		tp.caps = gmtp_mock_tp_ops.caps;
+		v = gmtp_mock_violations();
+
 		/* H6: a hook that never stops repeating is cut off. */
 		CHECK(run_custom(&tp, GMTP_HAL_PASS, &t,
 				 GMTP_HAL_REPEAT_MAX + 5, &m) == GMTP_HAL_PASS);
@@ -931,9 +964,18 @@ static void test_hooks(void)
 		v = gmtp_mock_violations();
 		memset(&t, 0, sizeof(t));
 		t.rewrite = GMTP_HAL_RW_L2;
-		t.l2 = 9;                                /* not an action */
+		t.l2 = (uint8_t)(GMTP_HAL_L2_SET_DST + 1); /* bound, not +N */
 		(void)run_custom(&tp, GMTP_HAL_PASS_REWRITTEN, &t, 0, &m);
-		CHECK_VIOLATION(v, "H5: L2");
+		CHECK_VIOLATION(v, "unknown L2 action");
+
+		v = gmtp_mock_violations();
+		memset(&t, 0, sizeof(t));
+		t.rewrite = GMTP_HAL_RW_L2;
+		t.l2 = GMTP_HAL_L2_SET_DST;
+		t.l2_len = 4;                            /* meta->l2_len is 6 */
+		memcpy(t.l2_dst, mac, 4);
+		(void)run_custom(&tp, GMTP_HAL_PASS_REWRITTEN, &t, 0, &m);
+		CHECK_VIOLATION(v, "does not match the link");
 
 		v = gmtp_mock_violations();
 		memset(&t, 0, sizeof(t));

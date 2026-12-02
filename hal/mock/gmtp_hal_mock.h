@@ -109,6 +109,7 @@ struct gmtp_mock_tp {
 	struct gmtp_hal_route route;        /* returned by route_lookup */
 	int route_err;                      /* 0 or forced error */
 	int tx_err;                         /* 0 or forced error */
+	uint32_t caps;                      /* starts as ops->caps; tests may clear bits */
 	unsigned int ntx;
 	struct gmtp_mock_tx tx[GMTP_MOCK_TX_MAX];
 	unsigned int mcast_groups;
@@ -131,7 +132,9 @@ void gmtp_mock_tp_clear(struct gmtp_mock_tp *tp); /* free captured pkts */
 /*
  * Emulate the stack: run the hooks registered for point, in [atomic]
  * context, with pkt borrowed; the first verdict other than PASS wins.
- * REPEAT calls the same hook again (at most GMTP_HAL_REPEAT_MAX times).
+ * REPEAT calls the same hook again (at most GMTP_HAL_REPEAT_MAX times),
+ * with the same hook_meta snapshot; a rewrite without HOOK_REWRITE, or
+ * TX_F_L2_DST without L2_REUSE, is a violation.
  * Frees pkt on DROP, as the adapter contract requires. On PASS and
  * PASS_REWRITTEN the packet goes back to the test (see above); for
  * PASS_REWRITTEN the requested rewrite is recorded in tp->last_rewrite.

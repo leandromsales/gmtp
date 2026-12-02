@@ -973,6 +973,7 @@ void gmtp_mock_tp_init(struct gmtp_mock_tp *tp)
 	tp->route.src.bytes[3] = 1;
 	tp->route.ifindex = 1;
 	tp->route.mtu = 1500;
+	tp->caps = gmtp_mock_tp_ops.caps;
 }
 
 void gmtp_mock_tp_clear(struct gmtp_mock_tp *tp)
@@ -999,6 +1000,9 @@ static int mock_tx(void *vtp, gmtp_hal_pkt_t *pkt,
 	}
 	if (meta->dir != GMTP_HAL_TX_DIR_ROUTE && !meta->ref_pkt)
 		violation("tx: dir != ROUTE without ref_pkt");
+	if ((meta->flags & GMTP_HAL_TX_F_L2_DST) &&
+	    !(tp->caps & GMTP_HAL_TP_CAP_L2_REUSE))
+		violation("tx: L2_DST without L2_REUSE");
 	if ((meta->flags & GMTP_HAL_TX_F_L2_DST) &&
 	    (meta->l2_len == 0 || meta->l2_len > GMTP_HAL_LLADDR_MAX))
 		violation("tx: L2_DST with a bad address length");
@@ -1102,13 +1106,21 @@ static void check_rewrite(const struct gmtp_hal_hook_out *out,
 	if (out->rewrite & ~known)
 		violation("H5: unknown rewrite flag");
 	if ((out->rewrite & GMTP_HAL_RW_L2) &&
-	    (!(meta->valid & GMTP_HAL_HM_V_L2) ||
-	     out->l2 > GMTP_HAL_L2_SET_DST))
+	    !(meta->valid & GMTP_HAL_HM_V_L2))
 		violation("H5: L2 rewrite without a link-layer header");
+	if ((out->rewrite & GMTP_HAL_RW_L2) &&
+	    out->l2 > GMTP_HAL_L2_SET_DST)
+		violation("H5: unknown L2 action");
 	if ((out->rewrite & GMTP_HAL_RW_L2) &&
 	    out->l2 == GMTP_HAL_L2_SET_DST &&
 	    (out->l2_len == 0 || out->l2_len > GMTP_HAL_LLADDR_MAX))
 		violation("H5: L2_SET_DST with a bad address length");
+	if ((out->rewrite & GMTP_HAL_RW_L2) &&
+	    out->l2 == GMTP_HAL_L2_SET_DST &&
+	    (meta->valid & GMTP_HAL_HM_V_L2) &&
+	    out->l2_len >= 1 && out->l2_len <= GMTP_HAL_LLADDR_MAX &&
+	    out->l2_len != meta->l2_len)
+		violation("H5: L2_SET_DST length does not match the link");
 	if ((out->rewrite & GMTP_HAL_RW_SRC_ADDR) &&
 	    out->src.family != meta->src.family)
 		violation("H5: rewritten source of another family");
@@ -1172,6 +1184,8 @@ enum gmtp_hal_verdict gmtp_mock_tp_run_hooks(struct gmtp_mock_tp *tp,
 			if (v == GMTP_HAL_PASS_REWRITTEN ||
 			    v == GMTP_HAL_REPEAT) {
 				if (out.rewrite) {
+					if (!(tp->caps & GMTP_HAL_TP_CAP_HOOK_REWRITE))
+						violation("H5: rewrite without HOOK_REWRITE");
 					check_rewrite(&out, meta);
 					tp->rewrites++;
 					tp->last_rewrite = out;
