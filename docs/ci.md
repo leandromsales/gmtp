@@ -12,6 +12,7 @@ account. Changing that needs Leandro's approval in his own words.
 | --- | --- | --- |
 | `.github/workflows/ci.yml` | push to `main`, pull requests touching code, manual | The PR gate, below |
 | `.github/workflows/nightly.yml` | daily 03:17 America/Maceio, manual | 60-min fuzzing, kernels with IP protocol 100 and 254, interop with netem profiles |
+| `.github/workflows/rt.yml` | PRs touching `gmtp/`, kernel patches or `os/linux/rt/`; Mondays; manual | PREEMPT_RT K1 kernel (lockdep, sleep-in-atomic, KASAN), QEMU demo with KVM, dmesg scan (#73) |
 | `.github/workflows/usage-report.yml` | 1st of the month, manual | Read-only summary of last month's run minutes and cache size |
 
 ### `ci.yml` jobs

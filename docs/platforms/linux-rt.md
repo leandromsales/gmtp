@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Status | **Planned** (validation). No real-time claim is made until the runs in this plan pass |
+| Status | **In progress** (first partial run, section 9). No real-time claim is made until the runs in this plan pass |
 | Strategy | The existing in-kernel GMTP, built with `CONFIG_PREEMPT_RT` |
 | Code | `gmtp/` (unchanged), `os/linux/rt/configs/` (Kconfig fragments), `os/linux/rt/scripts/merge-configs.sh` (builds K1 to K4 and checks the merge), `os/linux/rt/audit/count-live.py` (static audit counts) |
 | Tested versions | Kernel tree: `linux/host/linux-net-next-latest` (net-next, Linux 7.3.0-rc5, snapshot `45ad84d2800e` used to check the fragments). GMTP: `main` at `1b37d38fa`. Tools to be pinned and recorded with every result: rt-tests tag `v2.11` (tag object `711978b9a377f97d4b04e8e1a4a91ef412942ebc`, commit `62da2befac98f811af8e56f2b7992fb09faa33d6`), `rtla` built from the same kernel tree as the kernel under test (section 6.1) |
@@ -228,12 +228,68 @@ C2 is asymmetric by design: its rate is tuned to the baseline, so K3 is tested a
 
 ## 9. Results
 
-Not run yet. GMTP-CTO fills this section with, under `os/linux/rt/results/<date>/`:
+Run on 2026-12-02 (America/Maceio) by GMTP-CTO on the patched host tree, with the scripts in `os/linux/rt/` (`build.sh`, `validate.sh`, `scan-dmesg.sh`). **This is a first, partial result: one or two trials per scenario, QEMU software emulation (TCG) on a heavily loaded shared box. It is not the section 5 pass (at least 10 trials per scenario, no unlisted report) and no real-time claim follows from it.**
 
-1. Kernel and GMTP SHAs, the four `.config` files and the two `diffconfig` reports (`diffconfig-K2-K1.txt`, `diffconfig-K4-K3.txt` from `os/linux/rt/scripts/merge-configs.sh`).
-2. `host.json` (section 4.2), the rt-tests version and commit, the `rtla` build commit, the `seed.txt` of section 6.4, `CONFIG_HZ`, and for every run the `Dynamic Preempt:` boot line and `/sys/kernel/debug/sched/preempt`.
-3. The dmesg scan summary per trial and per guest (section 5), including noise lines with reasons, and the measured CI run times (section 7.5).
-4. The latency and throughput tables of section 6, the list of invalid runs with reasons, and the list of deviations from the pre-registered protocol.
+### 9.1 Versions and host
+
+| Item | Value |
+| --- | --- |
+| Kernel | `linux/host/linux-net-next-latest`, net-next `45ad84d2800e` (Linux 7.3.0-rc5) plus the GMTP registration patch (IP protocol 100, #59) |
+| GMTP | branch `feat/preempt-rt-validation` on top of #59, #67, #68 (see the PR for the exact SHA), including the three fixes of section 9.4 |
+| Builds | K1 `rt-debug` and K2 `dyn-debug` built and booted; K3 `rt-perf` and K4 `dyn-perf` only merged and checked (`.config` committed), **not built** |
+| Configs | `os/linux/rt/results/2026-12-02/K{1..4}-*.kconfig`: `x86_64_defconfig` + fragments of `os/linux/rt/configs/` + `ci/kernel/gmtp.fragment` (IP multicast, netem, `CONFIG_WERROR` off) |
+| Host | 8 vCPU Intel Xeon (a VM itself, host kernel 6.12.113), QEMU 10.0.13, cyclictest 2.60; `/dev/kvm` present but a KVM guest did not produce console output in 95 s, so every run below is TCG. Load average on the box was 20 to 200 from other jobs |
+| Topology | the QEMU demo of `app/gstreamer/demo/run-qemu-demo.sh` (server, router with GMTP-Inter, 1 or 2 clients; 2 vCPU, 768 MB guests, 9p root), not the `app/vm-wendell/` W-VM scenarios, and `gmtp_socket_smoke` was not run |
+
+### 9.2 Section 5 correctness runs (dmesg scan)
+
+`os/linux/rt/scan-dmesg.sh` uses the patterns of section 5.3 plus every kernel `WARNING:` and a few RT-specific lines. Known lines are listed in `os/linux/rt/known-noise.txt` with the reason and are still printed.
+
+| Kernel | Trial | Scenario | Delivery | Unlisted dmesg reports |
+| --- | --- | --- | --- | --- |
+| K1 (RT) | 1 | direct, 1 client | 983/983 datagrams, identical | 0 (1 known boot-time KASAN line, see below) |
+| K1 (RT) | 1 | relay, 2 clients | server sent 33 datagrams, clients 12 each: **not delivered** | 0 (1 known `nf_hook_slow` warning, 1 known boot KASAN line) |
+| K1 (RT) | 2 | direct, 1 client | 983/983, identical | 0 |
+| K1 (RT) | 2 | relay, 2 clients | demo timed out after 600 s (host load 200) | 0 |
+| K2 (dynamic) | 1 | direct, 1 client | 983/983, identical | **5**: three `rcu_preempt detected stalls` on the router, one on the server, one `WARNING` in `hrtimer_forward` from `dl_task_timer` (+ 1 known boot KASAN line) |
+| K2 (dynamic) | 1 | relay, 2 clients | server 983, clients 704 and 627 datagrams (relay loss) | 0 (1 known `nf_hook_slow` warning) |
+
+Reading of the results **[assessment]**:
+
+1. No lockdep report (circular, inconsistent, recursive), no `Invalid wait context`, no `sleeping function called from invalid context`, no `scheduling while atomic`, no `ODEBUG` and no KASAN report inside GMTP appeared in any of the 6 trials, on RT and on the dynamic baseline. That is encouraging but far short of the 10-trial pass criterion, and the relay scenario barely ran on K1 (33 datagrams), so the relay forwarding path (where the candidates of section 2 are) was exercised very little.
+2. The five K2 reports happened while the box had a load average of 40 to 70 and the guests ran under TCG with lockdep and KASAN; the stack of the RCU stalls is the RCU grace-period kthread starved in `schedule_timeout`, and the `hrtimer_forward` warning is in the scheduler's deadline timer. They contain no GMTP frames, but they are **not cleared**: they are the reason K2 does not pass, and the trial must be repeated on an unloaded host or with KVM.
+3. One known, not RT-specific bug appears on every relay run on both K1 and K2: `WARNING: net/netfilter/core.c:652 at nf_hook_slow` (see section 9.4, item 4).
+4. A boot-time `BUG: KASAN: wild-memory-access in do_raw_spin_lock` appeared in 4 of the 21 guest boots of K1 and K2 at 0.005 to 1.1 s, in `handle_edge_irq` from `identify_cpu`, before GMTP is loaded. It was not reproduced on a kernel without GMTP (not tried), so it is listed in `known-noise.txt` as unconfirmed kernel-core noise.
+
+### 9.3 Section 6 latency
+
+`cyclictest` (10 s on the router guest while the stream ran) was run only to prove the tooling works inside the guest. Under TCG on a loaded host the maximum latencies were 19.4 ms (K1) and 33.5 ms (K2); these numbers are dominated by emulation and host load and **must not be compared or quoted**. K3 and K4 were not built, so sections 6.2 to 6.4 have no data.
+
+### 9.4 Code findings and the minimal fixes made on this branch
+
+Static audit of `gmtp/common` and `gmtp/host` (the `ns3` copy of `proto.c` gets the same change):
+
+1. **`gmtp-inter/ucc.c` `gmtp_inter_delay_cc()`** called `schedule_timeout(delay2)` right after arming a timer, from a netfilter hook or from that timer's softirq handler. A sleep in atomic context: "scheduling while atomic" on a normal kernel, a voluntary sleep inside an RCU read-side section on RT. Fix: keep the sleep only for the ns-3/DCE library build (`IS_ENABLED(CONFIG_LIB)`); on a real kernel the timer already sends the packet.
+2. **`gmtp-inter/gmtp-inter.h` `gmtp_inter_wait_ms()`**, called from `gmtp_inter_mcc_delay()` in the `gmtp_inter_data_out` hook path, looped on `schedule_timeout(1)` for up to the whole delay, which is both a sleep in atomic context and a long busy loop in softirq. Fix: on a real kernel it now returns at once (one `pr_warn_once`); the delay itself is therefore not applied on the host kernel, a behaviour change to be re-measured with the MCC evaluation. ns-3 keeps its behaviour.
+3. **`print_gmtp_data()`** (`host/` and `ns3/` `proto.c`) used `kmalloc(GFP_KERNEL)` without a NULL check from `gmtp_inter_media_adapt_cc`, which runs in the hook. Fix: `GFP_ATOMIC` and a NULL check.
+4. Not fixed here (needs its own issue): `gmtp_inter_close_out()` returns `NF_REPEAT` from the `NF_INET_POST_ROUTING` hook (`hook_func_post_routing`) when a relay forwards CLOSE or RESET; the kernel accepts only DROP, ACCEPT, STOLEN and QUEUE there and prints the `nf_hook_slow` warning. Same on RT and non-RT.
+5. Process-context sleeps judged correct: `gmtp_wait_for_delay`, `gmtp_v4_build_control_sk`, `gmtp_send_close`.
+6. Before the fixes, no run was made with `DEBUG_ATOMIC_SLEEP` on the unfixed code, so items 1 to 3 are justified by reading the code (and by the comment in `gmtp-inter.h` itself), not by a captured report. The runs above are with the fixes.
+
+### 9.5 Notes on the fragments of this method (checked on the patched 7.3 tree)
+
+Merged and compared with `olddefconfig` on `45ad84d2800e`; every option of the five fragments survives in K1 to K4, `PREEMPT_RT_NEEDS_BH_LOCK` is unset in K1 and K3, and `x86_64_defconfig` already has 9p, virtio, `DEVTMPFS`, initrd and serial console for the QEMU topology. Tweaks that are needed or recommended:
+
+1. `NET_SCH_NETEM` is not in `gmtp.fragment` and not in the defconfig; the netem profiles of `ci/netem-profiles.env` need it (`ci/kernel/gmtp.fragment` adds it). `IP_MULTICAST` is already set by the defconfig but the relay needs it, so it should be listed in `gmtp.fragment`.
+2. **K1 and K3 keep `CONFIG_PREEMPT_DYNAMIC=y`** together with `PREEMPT_RT=y` (boot log: `Dynamic Preempt: lazy`, banner `PREEMPT_{RT,(lazy)}`). The fragments merged in PR #129 now set `PREEMPT_DYNAMIC=y` explicitly in `preempt-rt.fragment`, so the boot parameter `preempt=` works on the RT builds as well. RT locking is compile-time, so the RT results hold. Adding `# CONFIG_PREEMPT_DYNAMIC is not set` instead would give a plain RT build (checked on the earlier fragment: `PREEMPT_RT=y`, `PREEMPT_BUILD=y`, `PREEMPT_LAZY=y`, `PREEMPT_DYNAMIC` unset). The runs in this section used a fragment that left the defconfig default (also `y`).
+3. `debug-locking.fragment` makes a 29 MB `bzImage` and a boot of about 5 minutes under TCG; use KVM for CI (`.github/workflows/rt.yml` does) and keep the 600 s demo timeout in mind.
+4. `DEBUG_OBJECTS_TIMERS` and `PROVE_LOCKING` change the size of the objects behind the HAL opaque storage of PR #127; see `os/linux/rt/hal-size-probe/`.
+
+### 9.6 CI
+
+`.github/workflows/rt.yml` builds K1 (cached by tree, GMTP and fragment hashes), boots it with KVM on a GitHub-hosted runner, runs `validate.sh` (1 trial per scenario, 30 s cyclictest smoke test) and fails on any unlisted report. It has not run on GitHub yet; the KVM step follows the GitHub runner documentation cited in section 7 and is untested here.
+
+The pre-registered items of the method that this first fill does not yet include (diffconfig reports, `host.json`, `seed.txt`, the 10-run latency protocol of section 6, and measured CI run times) remain open; they belong in a later update of this section.
 
 ## References
 

@@ -6,7 +6,7 @@
 #
 #   ci/interop.sh --kernel bzImage [--relay on|off] [--clients N]
 #                 [--seconds N] [--netem PROFILE] [--out DIR]
-#                 [--summary FILE] [--allow-fail]
+#                 [--summary FILE] [--allow-fail] [--kvm]
 #
 # --netem PROFILE   a profile of ci/netem-profiles.env (clean, backbone,
 #                   access, lossy)
@@ -15,11 +15,13 @@
 #                   (relay runs: known loss, see the PR #57 follow-ups);
 #                   GMTP packets on the expected IP protocol are still
 #                   required.
+# --kvm             use KVM instead of TCG (GitHub Linux runners allow it
+#                   once the runner user may open /dev/kvm)
 # GMTP_IPPROTO=254 runs against a CONFIG_GMTP_IPPROTO_EXPERIMENTAL kernel.
 set -euo pipefail
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 KERNEL=""; RELAY=off; CLIENTS=1; SECS=10; NETEM=clean; OUT=""; SUMMARY=""
-ALLOW_FAIL=0
+ALLOW_FAIL=0; KVM=()
 while [ $# -gt 0 ]; do
 	case $1 in
 	--kernel) KERNEL=$2; shift 2;;
@@ -30,6 +32,7 @@ while [ $# -gt 0 ]; do
 	--out) OUT=$2; shift 2;;
 	--summary) SUMMARY=$2; shift 2;;
 	--allow-fail) ALLOW_FAIL=1; shift;;
+	--kvm) KVM=(--kvm); shift;;
 	*) echo "unknown argument $1" >&2; exit 2;;
 	esac
 done
@@ -45,7 +48,7 @@ rm -rf "$OUT"; mkdir -p "$OUT"
 
 rc=0
 "$REPO/app/gstreamer/demo/run-qemu-demo.sh" --kernel "$KERNEL" \
-	--relay "$RELAY" --clients "$CLIENTS" --seconds "$SECS" --out "$OUT" || rc=$?
+	--relay "$RELAY" --clients "$CLIENTS" --seconds "$SECS" --out "$OUT" "${KVM[@]}" || rc=$?
 
 python3 - "$OUT" "$RELAY" "$CLIENTS" "$NETEM" "$GMTP_IPPROTO" "$rc" \
 	> "$OUT/summary.md" <<'PY'

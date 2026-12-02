@@ -22,6 +22,8 @@
 # NETEM_A / NETEM_B (netem arguments, e.g. "delay 5ms rate 100mbit") shape
 # the router's server-side (eth0) and client-side (eth1) links with tc
 # netem; see ci/netem-profiles.env. Empty (default) leaves the links as is.
+# ROUTER_PROBE runs a command on the router during the stream (output in
+# out/router-probe.txt), e.g. cyclictest for os/linux/rt/validate.sh.
 #
 # Guests use TCG (software emulation) by default; --kvm uses KVM, which
 # needs working (nested) virtualization on the host.
@@ -84,13 +86,16 @@ cd $OUT/out
 SENT_COPY=$OUT/out/server-sent.ts CLIP=$OUT/clip.ts CLIENTS=$SRV_CLIENTS sh $HERE/run-server.sh > server-gst.txt 2>&1
 rc=\$?; touch server.done; exit \$rc
 EOS
-NETEM_A=${NETEM_A:-}; NETEM_B=${NETEM_B:-}
+NETEM_A=${NETEM_A:-}; NETEM_B=${NETEM_B:-}; ROUTER_PROBE=${ROUTER_PROBE:-}
 cat > "$OUT/guest-router.sh" <<EOS
 # Optional link impairment (needs CONFIG_NET_SCH_NETEM and the host's tc).
 PATH=/usr/sbin:/sbin:\$PATH
 [ -n "$NETEM_A" ] && tc qdisc replace dev eth0 root netem $NETEM_A
 [ -n "$NETEM_B" ] && tc qdisc replace dev eth1 root netem $NETEM_B
 tc qdisc show > $OUT/out/router-qdisc.txt 2>&1
+# Optional measurement on the router while the stream runs (ROUTER_PROBE,
+# e.g. a cyclictest command line, os/linux/rt/validate.sh).
+[ -n "$ROUTER_PROBE" ] && ( $ROUTER_PROBE > $OUT/out/router-probe.txt 2>&1 & )
 # Wait until the server and every client are done (or 180 s).
 for i in \$(seq 900); do
   n=\$(ls $OUT/out/*.done 2>/dev/null | wc -l)

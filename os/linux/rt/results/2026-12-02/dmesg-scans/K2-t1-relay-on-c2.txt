@@ -1,0 +1,2 @@
+known  router-dmesg.txt: [  138.836865] WARNING: net/netfilter/core.c:652 at nf_hook_slow+0x176/0x1e0, CPU#1: sh/490
+scan-dmesg: no unlisted reports in 4 file(s)
