@@ -1,0 +1,16 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<meta charset="utf-8"><title>GMTP over WebTransport</title>
+<pre id="out">connecting...</pre>
+<script type="module">
+import { WebTransportTransport } from '../../src/transports/webtransport.mjs';
+import { parsePacket } from '../../src/gmtp-wire.mjs';
+const hashB64 = new URLSearchParams(location.search).get('hash'); // from run-gateway.sh
+const hash = hashB64 ? Uint8Array.from(atob(hashB64), (c) => c.charCodeAt(0)) : null;
+const t = new WebTransportTransport('https://localhost:4433/gmtp', { serverCertificateHashes: hash ? [hash] : undefined });
+let n = 0;
+t.onControl = (m) => (out.textContent += `\ncontrol: ${JSON.stringify(m)}`);
+t.onPacket = (b) => { const p = parsePacket(b); if (++n % 100 === 1) out.textContent += `\nDATA seq=${p.seq} (${n} packets)`; };
+await t.open();
+await t.subscribe('31323334353637383132333435363738'); // flow "1234567812345678"
+</script>

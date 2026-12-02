@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Example configuration for the production edge gateway (issue #117), WebRTC DataChannel listener.
+[gateway]
+upstream_flows = "auto"
+upstream_server = "192.0.2.10:5001"
+
+[webrtc]
+signaling_listen = "0.0.0.0:8444"  # HTTPS; POST /gmtp/rtc/offer {sdp,type} -> {sdp,type}
+signaling_path = "/gmtp/rtc/offer"
+udp_port_range = "50000-50100"     # ICE host candidates
+stun_servers = []                  # none by default (zero cost); TURN requires explicit approval
+data_channel = { label = "gmtp-data", ordered = false, max_retransmits = 0 }
+control_channel = { label = "gmtp-ctl", ordered = true }
+message_max = 1200
+
+[limits]
+max_sessions = 300
+session_backlog_bytes = 1048576

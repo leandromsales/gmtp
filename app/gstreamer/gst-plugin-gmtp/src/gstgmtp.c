@@ -79,12 +79,14 @@ gst_gmtp_apply_sockopts (GstElement * element, int fd,
 gint
 gst_gmtp_create_socket (GstElement * element, const GstGMTPSockOpts * o)
 {
-  int fd = socket (AF_INET, SOCK_GMTP, IPPROTO_GMTP);
+  int proto = gmtp_ipproto ();
+  int fd = socket (AF_INET, SOCK_GMTP, proto);
 
   if (fd < 0) {
     GST_ELEMENT_ERROR (element, RESOURCE, OPEN_READ_WRITE, (NULL),
         ("socket(AF_INET, SOCK_GMTP=%d, IPPROTO_GMTP=%d) failed: %s. "
-            "Is this a kernel with CONFIG_GMTP?", SOCK_GMTP, IPPROTO_GMTP,
+            "Is this a kernel with CONFIG_GMTP on the same IP protocol "
+            "(100 by default, 254 with GMTP_IPPROTO=254)?", SOCK_GMTP, proto,
             g_strerror (errno)));
     return -1;
   }

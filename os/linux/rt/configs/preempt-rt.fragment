@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Real-time preemption model (mainline since Linux 6.12).
+# PREEMPT_RT depends on EXPERT && ARCH_SUPPORTS_RT && !COMPILE_TEST.
+# EXPERT is also set by preempt-dynamic.fragment so that it is not a
+# difference between the RT and non-RT builds.
+CONFIG_EXPERT=y
+CONFIG_PREEMPT_RT=y
+# PREEMPT_DYNAMIC is on by default on x86 and also applies to RT builds, so
+# the boot parameter preempt=full or preempt=lazy works on K1 and K3 as well.
+# Set it explicitly so that RT and non-RT builds are configured alike.
+CONFIG_PREEMPT_DYNAMIC=y
+# Keep the default (n): the per-CPU softirq "BKL" is the old behaviour,
+# offered by the kernel only for testing.
+# CONFIG_PREEMPT_RT_NEEDS_BH_LOCK is not set

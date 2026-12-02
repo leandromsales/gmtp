@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 /*
  * gst-plugin-gmtp: GStreamer elements for the Global Media Transmission
- * Protocol (SOCK_GMTP, IPPROTO_GMTP 254, SOL_GMTP 300).
+ * Protocol (SOCK_GMTP, IPPROTO_GMTP 100, SOL_GMTP 300).
  *
  * Copyright (C) 2007-2026 Leandro Melo de Sales <leandroal@gmail.com>
  *

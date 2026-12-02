@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Correctness builds only (lockdep, sleep-in-atomic, KASAN, lockup detectors).
+# These options distort latency and throughput: never use them for latency
+# results.
+CONFIG_DEBUG_KERNEL=y
+CONFIG_PROVE_LOCKING=y
+# PROVE_RAW_LOCK_NESTING has no prompt on architectures with ARCH_SUPPORTS_RT
+# (x86, arm, arm64, loongarch, riscv): it is "default y if ARCH_SUPPORTS_RT"
+# (lib/Kconfig.debug), so this line is documentation, not a choice. It is
+# listed so that the intent survives a port to an architecture without RT.
+CONFIG_PROVE_RAW_LOCK_NESTING=y
+CONFIG_DEBUG_ATOMIC_SLEEP=y
+CONFIG_DEBUG_PREEMPT=y
+CONFIG_DEBUG_OBJECTS=y
+CONFIG_DEBUG_OBJECTS_TIMERS=y
+# Deferred work (GMTP uses schedule_work in input.c) and lockup detectors:
+# the busy-wait in gmtp_inter_wait_ms() shows up as a soft lockup or a
+# stalled task, not as a lock report.
+CONFIG_DEBUG_OBJECTS_WORK=y
+CONFIG_SOFTLOCKUP_DETECTOR=y
+CONFIG_DETECT_HUNG_TASK=y
+CONFIG_WQ_WATCHDOG=y
+CONFIG_KASAN=y
+CONFIG_KASAN_GENERIC=y
+CONFIG_KASAN_INLINE=y

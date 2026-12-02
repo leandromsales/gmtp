@@ -32,7 +32,7 @@ int main(void)
 	socklen_t len;
 	int fd, rate = 300000, val;
 
-	fd = socket(AF_INET, SOCK_GMTP, IPPROTO_GMTP);
+	fd = socket(AF_INET, SOCK_GMTP, gmtp_ipproto());
 	CHECK(fd >= 0, "socket(AF_INET, SOCK_GMTP, IPPROTO_GMTP)");
 
 	CHECK(setsockopt(fd, SOL_GMTP, GMTP_SOCKOPT_FLOWNAME, flow,

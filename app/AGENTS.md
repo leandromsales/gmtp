@@ -6,7 +6,7 @@ Everything under `gmtp/app/` implements the applications and experiments from We
 
 Read `README.md` in this directory before changing a tool. Read `gmtp/AGENTS.md` for repository-wide rules. New prose, comments, and identifiers are English. Leave existing Portuguese source comments as they are unless the edit already touches that line.
 
-These programs assume a Linux kernel with GMTP loaded (`SOCK_GMTP` 7, `IPPROTO_GMTP` 254). Kernel code lives in `gmtp/linux/`, not here.
+These programs assume a Linux kernel with GMTP loaded (`SOCK_GMTP` 7, `IPPROTO_GMTP` 100; 254 only with `GMTP_IPPROTO=254` against a `CONFIG_GMTP_IPPROTO_EXPERIMENTAL` kernel). Kernel code lives in `gmtp/linux/`, not here.
 
 ## Layout
 

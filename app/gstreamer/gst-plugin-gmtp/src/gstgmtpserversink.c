@@ -13,7 +13,7 @@
 /**
  * SECTION:element-gmtpserversink
  *
- * Listens on a GMTP socket (SOCK_GMTP, IPPROTO_GMTP 254) and sends every
+ * Listens on a GMTP socket (SOCK_GMTP, IPPROTO_GMTP 100) and sends every
  * buffer to each accepted client, split into datagrams of at most
  * chunk-size bytes (default 1316 = 7 MPEG-TS packets; never above 1400 or
  * the socket MSS). Sends happen on the streaming thread with the buffer

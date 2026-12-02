@@ -4,6 +4,17 @@
 #include <linux/types.h>
 
 #define GMTP_VERSION (1)
+
+/*
+ * IP protocol numbers. IANA assigned 100 to GMTP (protocol-numbers
+ * registry, keyword GMTP); <linux/in.h> defines IPPROTO_GMTP as 100.
+ * 254 is the RFC 3692 experimental value that GMTP used before; it is
+ * only a build-time compatibility option (CONFIG_GMTP_IPPROTO_EXPERIMENTAL)
+ * for ns-3 and thesis reproducibility. Peers on 100 and 254 do not
+ * interoperate. See docs/iana-protocol-100.md.
+ */
+#define GMTP_IPPROTO_IANA		100
+#define GMTP_IPPROTO_EXPERIMENTAL	254
 #define GMTP_FLOWNAME_LEN (16) /* bytes */
 #define GMTP_FLOWNAME_STR_LEN ((GMTP_FLOWNAME_LEN * 2) + 1)
 
