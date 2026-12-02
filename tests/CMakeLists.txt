@@ -13,7 +13,7 @@
 cmake_minimum_required(VERSION 3.16)
 project(gmtp_tests C)
 
-set(CMAKE_C_STANDARD 99)
+set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 
@@ -26,7 +26,7 @@ set(REPO_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/..)
 set(KERNEL_UAPI ${REPO_ROOT}/linux/patches/host-linux-net-next-latest/include)
 
 if(MSVC)
-  add_compile_options(/W4 /WX /wd4996)
+  add_compile_options(/W4 /WX /wd4996 /wd4200)
   add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
   if(GMTP_SANITIZE MATCHES "address")
     add_compile_options(/fsanitize=address)
@@ -45,8 +45,30 @@ else()
   endif()
 endif()
 
-add_library(gmtp_wire STATIC support/gmtp_wire.c)
-target_include_directories(gmtp_wire PUBLIC support)
+# Portable core (#61) plus GMTP-over-UDP framing. Historical name gmtp_wire
+# is kept as an alias so existing tests link unchanged.
+set(GMTP_CORE_SOURCES
+  ${REPO_ROOT}/core/wire/wire.c
+  ${REPO_ROOT}/core/util/hash.c
+  ${REPO_ROOT}/core/fsm/fsm.c
+  ${REPO_ROOT}/core/cc/mcc/mcc_equation.c
+  ${REPO_ROOT}/core/cc/mcc/mcc.c
+  ${REPO_ROOT}/core/cc/ucc/ucc.c
+  ${REPO_ROOT}/core/relay/relay.c
+  ${REPO_ROOT}/core/core.c
+  ${REPO_ROOT}/transport/udp/gmtp_udp.c
+)
+add_library(gmtp_core STATIC ${GMTP_CORE_SOURCES})
+target_include_directories(gmtp_core PUBLIC
+  ${REPO_ROOT}/core/include
+  ${REPO_ROOT}/hal/include
+  ${REPO_ROOT}/transport/udp
+  ${CMAKE_CURRENT_SOURCE_DIR}/support)
+add_library(gmtp_wire ALIAS gmtp_core)
+
+add_library(gmtp_hal_mock STATIC ${REPO_ROOT}/hal/mock/gmtp_hal_mock.c)
+target_include_directories(gmtp_hal_mock PUBLIC
+  ${REPO_ROOT}/hal/include ${REPO_ROOT}/hal/mock)
 
 include(CTest)
 file(GLOB GMTP_VECTORS ${CMAKE_CURRENT_SOURCE_DIR}/vectors/*.hex)
@@ -99,8 +121,53 @@ if(GMTP_LIBFUZZER)
   if(NOT CMAKE_C_COMPILER_ID MATCHES "Clang")
     message(FATAL_ERROR "GMTP_LIBFUZZER needs Clang")
   endif()
-  add_executable(fuzz_wire fuzz/fuzz_wire.c support/gmtp_wire.c)
-  target_include_directories(fuzz_wire PRIVATE support)
+  add_executable(fuzz_wire fuzz/fuzz_wire.c)
+  target_link_libraries(fuzz_wire PRIVATE gmtp_core)
   target_compile_options(fuzz_wire PRIVATE -fsanitize=fuzzer)
   target_link_options(fuzz_wire PRIVATE -fsanitize=fuzzer)
+  add_executable(fuzz_udp fuzz/fuzz_udp.c)
+  target_link_libraries(fuzz_udp PRIVATE gmtp_core)
+  target_compile_options(fuzz_udp PRIVATE -fsanitize=fuzzer)
+  target_link_options(fuzz_udp PRIVATE -fsanitize=fuzzer)
 endif()
+
+add_executable(test_fsm unit/test_fsm.c)
+target_include_directories(test_fsm PRIVATE harness)
+target_link_libraries(test_fsm PRIVATE gmtp_core)
+add_test(NAME core.fsm COMMAND test_fsm)
+
+add_executable(test_cc unit/test_cc.c)
+target_include_directories(test_cc PRIVATE harness)
+target_link_libraries(test_cc PRIVATE gmtp_core gmtp_hal_mock)
+add_test(NAME core.cc COMMAND test_cc)
+
+add_executable(test_relay unit/test_relay.c)
+target_include_directories(test_relay PRIVATE harness)
+target_link_libraries(test_relay PRIVATE gmtp_core gmtp_hal_mock)
+add_test(NAME core.relay COMMAND test_relay)
+
+add_executable(test_core unit/test_core.c)
+target_include_directories(test_core PRIVATE harness)
+target_link_libraries(test_core PRIVATE gmtp_core gmtp_hal_mock)
+add_test(NAME core.instance COMMAND test_core)
+
+add_executable(test_udp unit/test_udp.c)
+target_include_directories(test_udp PRIVATE harness)
+target_link_libraries(test_udp PRIVATE gmtp_core)
+add_test(NAME core.udp_unit COMMAND test_udp)
+
+if(Python3_Interpreter_FOUND)
+  add_test(NAME core.udp_profile1_receive
+           COMMAND ${Python3_EXECUTABLE}
+                   ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-udp-core.py
+                   ${CMAKE_CURRENT_SOURCE_DIR}/vectors/gmtp-over-udp/vectors.json
+                   ${CMAKE_CURRENT_BINARY_DIR}/udp-core-vectors
+                   ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:test_udp>)
+  set_tests_properties(core.udp_profile1_receive PROPERTIES SKIP_RETURN_CODE 77)
+endif()
+
+add_executable(fuzz_udp_standalone fuzz/fuzz_udp.c fuzz/standalone_main.c)
+target_link_libraries(fuzz_udp_standalone PRIVATE gmtp_core)
+add_test(NAME fuzz.udp_standalone
+         COMMAND fuzz_udp_standalone -runs=${GMTP_FUZZ_RUNS} -seed=1
+                 ${GMTP_VECTORS})
