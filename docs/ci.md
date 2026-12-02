@@ -22,7 +22,7 @@ account. Changing that needs Leandro's approval in his own words.
 | `tests-linux` | ubuntu-24.04 | `tests/` with gcc and clang, each plain, ASan+UBSan and TSan |
 | `tests-cross` | ubuntu-24.04 | i686, aarch64 and big-endian s390x under qemu-user |
 | `tests-windows` | windows-2022 | MSVC and ClangCL, `/W4 /WX`; HAL header, mock and mock tests with `cl /std:c11 /W4 /WX` once `hal/` exists |
-| `tests-macos` | macos-14 | Apple clang arm64 with ASan+UBSan; `make -C hal test` once `hal/` exists |
+| `tests-macos` | macos-15 | Apple clang arm64 with ASan+UBSan; `make -C hal test` once `hal/` exists |
 | `tests-freebsd` | ubuntu-24.04 + FreeBSD 14.2 VM (`vmactions/freebsd-vm`) | `tests/` on FreeBSD |
 | `build-android-embedded` | ubuntu-24.04 | Android NDK arm64-v8a compile only; `gmtp_wire.c` and `gmtp_hal.h` freestanding for Cortex-M4 |
 | `hal` | ubuntu-24.04 | `make -C hal check` (header-check, mock tests with ASan/UBSan, hygiene) once PR #127 is merged; passes with "nothing to check" before |

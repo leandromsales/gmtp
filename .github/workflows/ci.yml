@@ -127,7 +127,7 @@ jobs:
 
   tests-macos:
     name: tests macOS (arm64, Apple clang)
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
