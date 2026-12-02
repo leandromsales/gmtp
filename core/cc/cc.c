@@ -7,7 +7,8 @@
 #include "gmtp/core.h"
 
 static const struct gmtp_cc_ops *const gmtp_cc_builtin[] = {
-	&gmtp_ccid0_ops
+	&gmtp_ccid0_ops,
+	&gmtp_ccid1_ops
 };
 
 static int bit_is_set(const uint32_t *m, unsigned bit)

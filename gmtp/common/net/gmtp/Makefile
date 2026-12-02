@@ -16,6 +16,7 @@ gmtp-y += core/fsm/fsm.o core/cc/mcc/mcc.o core/cc/mcc/mcc_equation.o
 gmtp-y += core/cc/ucc/ucc.o core/relay/relay.o
 gmtp-y += core/cc/cc.o core/cc/cc_math.o core/cc/cc_wire.o
 gmtp-y += core/cc/ccid0/ccid0.o
+gmtp-y += core/cc/ccid1/ccid1.o
 
 gmtp-y += hash/hash.o hash/hash_client.o hash/hash_server.o hash/client.o
 gmtp-y += input.o minisocks.o output.o sockopt.o sysctl.o proto.o timer.o gmtp_hashtables.o
