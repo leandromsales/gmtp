@@ -162,7 +162,7 @@ unsigned int hook_func_pre_routing(void *priv,
     if(gmtp_info->relay_enabled == 0)
         return ret;
 
-    if(iph->protocol == IPPROTO_GMTP) {
+    if(iph->protocol == GMTP_IPPROTO) {
 
         struct gmtp_hdr *gh = gmtp_hdr(skb);
         struct gmtp_inter_entry *entry;
@@ -262,7 +262,7 @@ unsigned int hook_func_local_in(void *priv,
     if(gmtp_info->relay_enabled == 0)
         goto in;
 
-    if(iph->protocol == IPPROTO_GMTP) {
+    if(iph->protocol == GMTP_IPPROTO) {
 
         struct gmtp_hdr *gh = gmtp_hdr(skb);
 
@@ -297,7 +297,7 @@ unsigned int hook_func_local_out(void *priv,
     if(gmtp_info->relay_enabled == 0)
         return ret;
 
-    if(iph->protocol == IPPROTO_GMTP) {
+    if(iph->protocol == GMTP_IPPROTO) {
 
         struct gmtp_hdr *gh = gmtp_hdr(skb);
 
@@ -345,7 +345,7 @@ unsigned int hook_func_post_routing(void *priv, struct sk_buff *skb,
     if(gmtp_info->relay_enabled == 0)
         goto out;
 
-    if(iph->protocol == IPPROTO_GMTP) {
+    if(iph->protocol == GMTP_IPPROTO) {
 
         struct gmtp_hdr *gh = gmtp_hdr(skb);
         struct gmtp_inter_entry *entry;

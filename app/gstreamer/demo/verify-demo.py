@@ -2,13 +2,16 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """verify-demo.py <run-dir>: check a run-qemu-demo.sh run.
 
-Counts IPv4 protocol 254 (GMTP) packets in the QEMU pcap dumps, by GMTP
+Counts IPv4 GMTP packets (IP protocol 100, or $GMTP_IPPROTO) in the QEMU pcap dumps, by GMTP
 packet type and destination, reads the byte counters that the GMTP
 elements log on stop, and runs ffprobe/ffmpeg on every received file.
 Writes <run-dir>/summary.json and prints a short report. Exit status 0
 only if every client file is a decodable H.264 + AAC MPEG-TS stream.
 """
 import collections, glob, json, os, re, struct, subprocess, sys
+
+# IANA protocol 100 by default; GMTP_IPPROTO=254 for experimental kernels.
+GMTP_IPPROTO = int(os.environ.get("GMTP_IPPROTO", "100"))
 
 TYPES = ["REQUEST", "REQUESTNOTIFY", "RESPONSE", "REGISTER", "REGISTER_REPLY",
          "ROUTE_NOTIFY", "RELAYQUERY", "RELAYQUERY_REPLY", "DATA", "ACK",
@@ -37,7 +40,7 @@ def pcap_gmtp(path):
                 continue
             ip = pkt[14:]
             ihl = (ip[0] & 0x0F) * 4
-            if ip[9] != 254:
+            if ip[9] != GMTP_IPPROTO:
                 continue
             # QEMU socket-multicast hubs echo a guest's own frames back, so
             # filter-dump can record a frame twice: count each frame once.

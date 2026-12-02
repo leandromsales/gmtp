@@ -10,7 +10,12 @@
 #define GMTP_H_
 
 #define SOCK_GMTP     7
+/* IANA protocol 100; -DGMTP_IPPROTO_COMPAT_254 for the 254 thesis runs. */
+#ifdef GMTP_IPPROTO_COMPAT_254
 #define IPPROTO_GMTP  254
+#else
+#define IPPROTO_GMTP  100
+#endif
 #define SOL_GMTP      300  /* canonical ABI; see app/include/gmtp.h */
 
 #define SERVER_PORT 2000

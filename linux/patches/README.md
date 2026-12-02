@@ -15,7 +15,7 @@ The historical 4.9.50 and 2015 diffs stay in the repository-root
 
 Each directory contains:
 
-- `registration.diff` — `SOCK_GMTP` 7, `SOL_GMTP` 300, `IPPROTO_GMTP` 254, `netns_gmtp`, `secure_gmtp_sequence_number`, and `net/Kconfig` plus `net/Makefile` hooks.
+- `registration.diff` — `SOCK_GMTP` 7, `SOL_GMTP` 300, `IPPROTO_GMTP` 100 (IANA; 254 only through `CONFIG_GMTP_IPPROTO_EXPERIMENTAL`), `netns_gmtp`, `secure_gmtp_sequence_number`, and `net/Kconfig` plus `net/Makefile` hooks.
 - `include/linux/gmtp.h`, `include/uapi/linux/gmtp.h`, `include/net/netns/gmtp.h` — registration headers that are new files, not patches of upstream ones.
 
 `net/gmtp` itself is not stored here. After the patches and headers are

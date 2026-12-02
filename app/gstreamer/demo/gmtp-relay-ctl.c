@@ -25,7 +25,7 @@ int main(int argc, char **argv)
 		return 2;
 	}
 	on = !strcmp(argv[1], "on");
-	fd = socket(AF_INET, SOCK_GMTP, IPPROTO_GMTP);
+	fd = socket(AF_INET, SOCK_GMTP, gmtp_ipproto());
 	if (fd < 0) {
 		perror("socket(SOCK_GMTP)");
 		return 1;

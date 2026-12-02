@@ -13,7 +13,7 @@ exec gst-launch-1.0 -q -e \
   videotestsrc num-buffers=$((SECS * FPS)) pattern=smpte \
   ! video/x-raw,width=$WIDTH,height=$HEIGHT,framerate=$FPS/1 \
   ! timeoverlay halignment=right valignment=bottom font-desc="Sans 18" \
-  ! textoverlay text="Streamed live over GMTP (IP proto 254) + GStreamer" \
+  ! textoverlay text="Streamed live over GMTP (IP proto ${GMTP_IPPROTO:-100}) + GStreamer" \
       valignment=top halignment=left font-desc="Sans 16" \
   ! videoconvert ! x264enc tune=zerolatency speed-preset=ultrafast \
       bitrate=$VBITRATE key-int-max=$FPS \

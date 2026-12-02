@@ -1,7 +1,7 @@
 # gst-plugin-gmtp
 
 GStreamer 1.x elements that carry media over GMTP, the Global Media
-Transmission Protocol (`socket(AF_INET, SOCK_GMTP=7, IPPROTO_GMTP=254)`,
+Transmission Protocol (`socket(AF_INET, SOCK_GMTP=7, IPPROTO_GMTP=100)`,
 socket options at `SOL_GMTP=300`, numbers from `app/include/gmtp.h`).
 
 GMTP is a Linux kernel protocol. The elements build anywhere GStreamer

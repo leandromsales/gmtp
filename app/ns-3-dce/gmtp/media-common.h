@@ -35,7 +35,12 @@
 #define SOCK_GMTP      7
 #endif
 #ifndef IPPROTO_GMTP
+/* IANA protocol 100; -DGMTP_IPPROTO_COMPAT_254 for the 254 thesis runs. */
+#ifdef GMTP_IPPROTO_COMPAT_254
 #define IPPROTO_GMTP   254
+#else
+#define IPPROTO_GMTP   100
+#endif
 #endif
 #ifndef SOL_GMTP
 #define SOL_GMTP       300

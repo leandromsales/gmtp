@@ -6,13 +6,16 @@ import socket
 import fcntl
 import struct
 import md5
+import os
 
 GMTP_HDR_LEN = 36
 IP_HDR_LEN = 20
 ETH_HDR_LEN = 14
 
 socket.SOCK_GMTP = 7
-socket.IPPROTO_GMTP = 254
+# IANA protocol 100 by default; GMTP_IPPROTO=254 selects the RFC 3692
+# experimental value for a CONFIG_GMTP_IPPROTO_EXPERIMENTAL kernel.
+socket.IPPROTO_GMTP = 254 if os.environ.get('GMTP_IPPROTO') == '254' else 100
 socket.SOL_GMTP = 300
 
 # Keep these in step with app/include/gmtp.h (SOL_GMTP 300).
