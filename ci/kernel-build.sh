@@ -86,6 +86,7 @@ set -e
 grep -E 'net/gmtp/.*(warning|error):' "$OUT/build.log" | sort -u > "$OUT/gmtp-warnings.txt" || true
 echo "net/gmtp warnings: $(grep -c 'warning:' "$OUT/gmtp-warnings.txt" || true), errors: $(grep -c 'error:' "$OUT/gmtp-warnings.txt" || true)"
 if [ $rc -ne 0 ]; then
+	grep -E 'error:|No rule to make target' "$OUT/build.log" | sort -u || true
 	tail -40 "$OUT/build.log"
 	echo "kernel build failed ($ARCH $TARGET)" >&2
 	exit $rc
