@@ -52,3 +52,4 @@ nav:
       - Browser GMTP: web-browser-gmtp.md
   - Decisions:
       - Multi-OS licensing analysis: decisions/licensing.md
+      - Windows mechanisms (NDIS, LSP, TDI): decisions/windows-mechanisms.md
