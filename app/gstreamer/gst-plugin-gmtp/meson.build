@@ -23,11 +23,12 @@ cdata.set_quoted('GST_PACKAGE_NAME', 'gst-plugin-gmtp')
 cdata.set_quoted('GST_PACKAGE_ORIGIN', 'https://github.com/leandromsales/gmtp')
 configure_file(output: 'config.h', configuration: cdata)
 
-c_args = [
-  '-DHAVE_CONFIG_H',
-  '-D_GNU_SOURCE',
-  '-Wno-unused-parameter',
-]
+c_args = ['-DHAVE_CONFIG_H']
+if host_os != 'windows'
+  c_args += ['-D_GNU_SOURCE']
+endif
+# GCC/Clang accept -Wno-*; MSVC rejects them as invalid numeric arguments.
+c_args += cc.get_supported_arguments(['-Wno-unused-parameter'])
 inc = include_directories('.', 'src', '../../include')
 deps = [gst_dep, gst_base_dep]
 plugin_src = files(
