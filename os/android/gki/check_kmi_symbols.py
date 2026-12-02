@@ -201,11 +201,11 @@ def main(argv=None):
     ap.add_argument("--simple-parser", action="store_true")
     args = ap.parse_args(argv)
 
-    required = read_required(args.symbols)
     results = {}  # branch -> (commit, nlists, {symbol: (lists, export class)})
     any_missing = False
     parser_diffs = []
     try:
+        required = read_required(args.symbols)
         for spec in args.branches or DEFAULT_BRANCHES:
             branch, commit = resolve(spec)
             _, lists, diffs = load_lists(commit, args.simple_parser)

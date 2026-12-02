@@ -70,5 +70,11 @@ class ExportTest(unittest.TestCase):
         self.assertEqual(len(syms), len(set(syms)))
 
 
+class UsageErrorTest(unittest.TestCase):
+    def test_missing_symbols_file_exits_2(self):
+        rc = c.main(["--symbols", "/nonexistent-gmtp-kmi-list", "android16-6.12@deadbeef"])
+        self.assertEqual(rc, 2)
+
+
 if __name__ == "__main__":
     unittest.main()
