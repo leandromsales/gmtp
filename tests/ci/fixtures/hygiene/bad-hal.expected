@@ -1,0 +1,3 @@
+R2-hal-include hal/include/gmtp_hal.h
+R5-spdx hal/include/gmtp_hal.h
+R6-guard hal/include/gmtp_hal.h
