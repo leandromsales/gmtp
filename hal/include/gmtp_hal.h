@@ -66,6 +66,23 @@
 #define gmtp_hal_memmove(d, s, n) memmove((d), (s), (n))
 #define gmtp_hal_memset(d, c, n)  memset((d), (c), (n))
 #define gmtp_hal_memcmp(a, b, n)  memcmp((a), (b), (n))
+/*
+ * linux/types.h does not provide the C11 stdint limit macros (and
+ * i386 kernel builds in particular do not pull them in from elsewhere).
+ * Mirror tests/ci/env_stub.h so core/ can use UINT64_MAX / INT64_* portably.
+ */
+#ifndef UINT32_MAX
+#define UINT32_MAX (~(uint32_t)0)
+#endif
+#ifndef UINT64_MAX
+#define UINT64_MAX (~(uint64_t)0)
+#endif
+#ifndef INT64_MAX
+#define INT64_MAX  ((int64_t)(UINT64_MAX >> 1))
+#endif
+#ifndef INT64_MIN
+#define INT64_MIN  (-INT64_MAX - 1)
+#endif
 #else
 #include <stdbool.h>
 #include <stddef.h>
