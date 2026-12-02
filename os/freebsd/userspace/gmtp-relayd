@@ -1,0 +1,19 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# PROVIDE: gmtp_relayd
+# REQUIRE: NETWORKING
+# KEYWORD: shutdown
+
+. /etc/rc.subr
+
+name="gmtp_relayd"
+rcvar="gmtp_relayd_enable"
+command="/usr/local/sbin/gmtp-relayd"
+command_args="-c /usr/local/etc/gmtp/relayd.conf"
+pidfile="/var/run/gmtp-relayd.pid"
+command_interpreter=""
+
+load_rc_config $name
+: ${gmtp_relayd_enable:="NO"}
+
+run_rc_command "$1"

@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-2.0-only
+[Unit]
+Description=GMTP portable relay daemon (relayd)
+Documentation=https://github.com/leandromsales/gmtp
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/gmtp-relayd -c /etc/gmtp/relayd.conf
+Restart=on-failure
+RestartSec=2
+# The kernel-to-UDP gateway needs CAP_NET_RAW; drop it when gateway is off.
+# AmbientCapabilities=CAP_NET_RAW
+# Fail-open for production traffic is implemented at the PE steering
+# layer (PBR/BGP), not inside this unit.
+User=gmtp
+Group=gmtp
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Sample WinSW (https://github.com/winsw/winsw) service definition for
+  gmtp-relayd. Install with: winsw install gmtp-relayd.xml
+  This is a service wrapper only; issue #76 covers a native Windows service.
+-->
+<service>
+  <id>gmtp-relayd</id>
+  <name>GMTP relayd</name>
+  <description>Portable GMTP-over-UDP relay daemon</description>
+  <executable>gmtp-relayd.exe</executable>
+  <arguments>-c C:\ProgramData\gmtp\relayd.conf</arguments>
+  <onfailure action="restart" delay="2 sec"/>
+  <log mode="roll-by-size">
+    <sizeThreshold>10240</sizeThreshold>
+    <keepFiles>8</keepFiles>
+  </log>
+</service>

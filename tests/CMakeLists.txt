@@ -201,3 +201,27 @@ set_tests_properties(
   libgmtp.api libgmtp.loopback_v4 libgmtp.loopback_v6
   libgmtp.mcast_v4 libgmtp.ipv6_only_netns
   PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
+
+# relayd (#65): portable user-space relay and IP-100/UDP gateway.
+set(GMTP_RELAYD_ROOT ${REPO_ROOT}/relayd)
+set(GMTP_RELAYD_DAEMON ON)
+add_subdirectory(${GMTP_RELAYD_ROOT} ${CMAKE_CURRENT_BINARY_DIR}/relayd)
+add_executable(test_relayd unit/test_relayd.c)
+target_include_directories(test_relayd PRIVATE
+  harness
+  ${GMTP_LIBGMTP_ROOT}/include
+  ${GMTP_RELAYD_ROOT}/include
+  ${REPO_ROOT}/core/include
+  ${REPO_ROOT}/hal/include
+  ${REPO_ROOT}/transport/udp)
+target_link_libraries(test_relayd PRIVATE gmtp_relayd gmtp Threads::Threads)
+add_test(NAME relayd.format COMMAND test_relayd format)
+add_test(NAME relayd.config COMMAND test_relayd config)
+add_test(NAME relayd.gateway COMMAND test_relayd gateway)
+add_test(NAME relayd.topology COMMAND test_relayd topology)
+add_test(NAME relayd.control COMMAND test_relayd control)
+add_test(NAME relayd.inject COMMAND test_relayd inject)
+set_tests_properties(
+  relayd.format relayd.config relayd.gateway
+  relayd.topology relayd.control relayd.inject
+  PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
