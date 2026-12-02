@@ -1,13 +1,16 @@
-# Exported Linux symbols referenced directly by the GMTP sources
-# (gmtp/common + gmtp/host at 1b37d38fa). Lower bound: symbols reached
-# only through static inline helpers or macros are not listed.
-# Method: docs/platforms/android-gki.md, section 3.
+# Kernel symbols referenced by live (non-comment) code in the GMTP sources
+# (gmtp/common + gmtp/host at 1b37d38fa; symlinks in gmtp/host/net followed once).
+# One symbol per line; '#' starts a comment. Lower bound: symbols reached only
+# through static inline helpers or macros are not listed.
+# Includes functions that net-next 7.3.0-rc5 does not export (GMTP is built in
+# today); the checker classifies them per target kernel. Method:
+# docs/platforms/android-gki.md, section 3.
+__inet_inherit_port
 __kfree_skb
 __sk_dst_check
 __sk_receive_skb
 consume_skb
 crypto_alloc_shash
-crypto_shash_init
 crypto_shash_tfm_digest
 current_time
 dev_get_by_index_rcu
@@ -20,30 +23,53 @@ icmp_err_convert
 inet_accept
 inet_add_protocol
 inet_bind
+inet_csk_clear_xmit_timers
+inet_csk_clone_lock
+inet_csk_complete_hashdance
+inet_csk_destroy_sock
 inet_csk_get_port
+inet_csk_init_xmit_timers
+inet_csk_listen_start
+inet_csk_listen_stop
+inet_csk_prepare_forced_close
+inet_csk_reqsk_queue_drop
+inet_csk_reqsk_queue_drop_and_put
+inet_csk_reqsk_queue_hash_add
+inet_csk_route_child_sock
+inet_csk_route_req
 inet_ctl_sock_create
 inet_del_protocol
+inet_ehash_locks_alloc
+inet_ehash_nolisten
 inet_getname
+inet_hash_connect
 inet_ioctl
+inet_put_port
 inet_register_protosw
 inet_release
+inet_reqsk_alloc
 inet_sendmsg
 inet_shutdown
 inet_stream_connect
 inet_twsk_put
 inet_unregister_protosw
 init_net
+ip_build_and_send_pkt
 ip_getsockopt
 ip_mc_join_group
 ip_queue_xmit
 ip_route_output_flow
 ip_send_check
 ip_setsockopt
+jiffies
 jiffies_to_msecs
 jiffies_to_timespec64
 kfree
 kmem_cache_destroy
 kmem_cache_free
+memcmp
+memcpy
+memset
 mod_timer
 nf_register_net_hook
 nf_unregister_net_hook
@@ -58,11 +84,11 @@ rtnl_unlock
 schedule_timeout
 security_inet_conn_request
 security_skb_classify_flow
-sg_init_one
 sk_error_report
 sk_reset_timer
 sk_setup_caps
 sk_stop_timer
+sk_stream_wait_close
 sk_stream_wait_connect
 sk_wait_data
 skb_checksum
@@ -83,6 +109,7 @@ sock_no_mmap
 sock_no_socketpair
 sock_release
 sock_wmalloc
+sprintf
 timer_delete
 timer_delete_sync
 timespec64_to_jiffies
