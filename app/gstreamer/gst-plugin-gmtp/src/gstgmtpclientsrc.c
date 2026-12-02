@@ -13,7 +13,8 @@
 /**
  * SECTION:element-gmtpclientsrc
  *
- * Connects to a GMTP server (gmtpserversink) and pushes what it receives.
+ * Connects to a GMTP server (gmtpserversink) over the Linux kernel socket
+ * or portable libgmtp (GMTP-over-UDP) and pushes what it receives.
  *
  * |[
  * gst-launch-1.0 gmtpclientsrc host=10.10.1.2 port=5001 ! tsdemux ! ...
@@ -86,11 +87,12 @@ gst_gmtp_client_src_start (GstBaseSrc * bsrc)
 
   g_atomic_int_set (&src->unlock, 0);
   src->bytes_received = src->packets_received = 0;
-  src->sock_fd = gst_gmtp_connect (GST_ELEMENT (src), src->host, src->port,
+  src->conn = gst_gmtp_conn_connect (GST_ELEMENT (src), src->host, src->port,
       src->connect_retries, &src->unlock, &src->opts);
-  if (src->sock_fd < 0)
+  if (!src->conn)
     return FALSE;
-  g_signal_emit (src, signals[SIGNAL_CONNECTED], 0, src->sock_fd);
+  g_signal_emit (src, signals[SIGNAL_CONNECTED], 0,
+      gst_gmtp_conn_native_fd (src->conn));
   return TRUE;
 }
 
@@ -103,7 +105,7 @@ gst_gmtp_client_src_stop (GstBaseSrc * bsrc)
       G_GUINT64_FORMAT " bytes received", src->packets_received,
       src->bytes_received);
   if (src->closed)
-    gst_gmtp_socket_close (GST_ELEMENT (src), &src->sock_fd);
+    gst_gmtp_conn_close (GST_ELEMENT (src), &src->conn);
   return TRUE;
 }
 
@@ -127,7 +129,7 @@ gst_gmtp_client_src_create (GstPushSrc * psrc, GstBuffer ** outbuf)
   GstGMTPClientSrc *src = GST_GMTP_CLIENT_SRC (psrc);
   GstFlowReturn ret;
 
-  ret = gst_gmtp_read_buffer (GST_ELEMENT (src), src->sock_fd,
+  ret = gst_gmtp_conn_read_buffer (GST_ELEMENT (src), src->conn,
       src->idle_timeout, src->packets_received > 0, &src->unlock, outbuf);
   if (ret == GST_FLOW_OK) {
     src->packets_received++;
@@ -240,7 +242,7 @@ gst_gmtp_client_src_init (GstGMTPClientSrc * src)
   src->closed = GMTP_DEFAULT_CLOSED;
   src->idle_timeout = GMTP_DEFAULT_IDLE_TIMEOUT;
   src->host = g_strdup (GMTP_DEFAULT_HOST);
-  src->sock_fd = -1;
+  src->conn = NULL;
   src->connect_retries = GMTP_DEFAULT_CONNECT_RETRIES;
   gst_gmtp_sockopts_init (&src->opts);
   gst_base_src_set_live (GST_BASE_SRC (src), TRUE);
@@ -300,7 +302,7 @@ gst_gmtp_client_src_class_init (GstGMTPClientSrcClass * klass)
 
   gst_element_class_add_static_pad_template (element_class, &srctemplate);
   gst_element_class_set_static_metadata (element_class, "GMTP client source",
-      "Source/Network", "Receive data as a client over GMTP",
+      "Source/Network", "Receive data as a client over GMTP (kernel or GMTP-over-UDP)",
       "Leandro Melo de Sales <leandroal@gmail.com>");
 
   bs->get_caps = gst_gmtp_client_src_getcaps;

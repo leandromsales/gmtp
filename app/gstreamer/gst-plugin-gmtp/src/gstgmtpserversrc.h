@@ -25,8 +25,8 @@ struct _GstGMTPServerSrc
   guint idle_timeout;
 
   /* state */
-  int sock_fd;                  /* listening socket */
-  int client_fd;                /* the one accepted client */
+  GstGMTPConn *conn;             /* listening socket */
+  GstGMTPConn *client;           /* the one accepted client */
   gint unlock;                  /* atomic */
   guint64 bytes_received;
   guint64 packets_received;

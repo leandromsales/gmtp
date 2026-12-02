@@ -15,7 +15,7 @@ G_DECLARE_FINAL_TYPE (GstGMTPServerSink, gst_gmtp_server_sink, GST,
 
 typedef struct
 {
-  int fd;
+  GstGMTPConn *conn;
   guint mss;
   guint64 bytes;
   guint64 packets;
@@ -34,7 +34,7 @@ struct _GstGMTPServerSink
   guint min_clients;
 
   /* state */
-  int sock_fd;
+  GstGMTPConn *conn;
   GMutex lock;
   GCond cond;
   GList *clients;               /* GstGMTPClient*, protected by lock */

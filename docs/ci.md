@@ -30,7 +30,7 @@ account. Changing that needs Leandro's approval in his own words.
 | `fuzz` | ubuntu-24.04 | libFuzzer + ASan/UBSan on the wire parser: 120 s on PRs, 600 s on `main` |
 | `coverage` | ubuntu-24.04 | gcov line coverage of the codec, gate 90% |
 | `kernel` | ubuntu-24.04 | `ci/kernel-build.sh`: x86_64 bzImage with IP protocol 100 and with 254 (`ci/kernel/ipproto-254.fragment`), `net/gmtp` for arm64 and i386 (defconfig); warnings listed in the job summary |
-| `gstreamer-plugin` | ubuntu-24.04 | `app/gstreamer/gst-plugin-gmtp` with `-Werror`, `gst-inspect-1.0 gmtp` |
+| `gstreamer-plugin` | ubuntu-24.04, macos-15, windows-2022, FreeBSD 14 VM | Autotools kernel-only plugin with `-Werror` on Linux; Meson plugin (libgmtp, and the kernel backend on Linux) plus `gst-inspect-1.0 gmtp` and the GMTP-over-UDP loopback test on every desktop OS |
 | `interop` | ubuntu-24.04 | `ci/interop.sh`: the QEMU GStreamer demo (TCG) on the protocol-100 bzImage, direct (gating) and relay with 2 clients (reported, not gating, until the relay loss follow-ups of PR #57 are fixed); Markdown table in the job summary and as a PR comment on same-repository PRs |
 
 Guards for files that are not on `main` yet are explicit: `ci/guards.sh`
@@ -67,7 +67,7 @@ bash ci/interop.sh --kernel out/k/arch/x86/boot/bzImage --netem access
 
 Approximate job minutes per PR run: guards 1, tests-linux 6 x 2,
 cross 5, Windows 2 x 6, macOS 4, FreeBSD 8, Android/embedded 4, hal 1,
-fuzz 4, coverage 2, kernel 4 x 25-50, gstreamer 3, interop 2 x 15.
+fuzz 4, coverage 2, kernel 4 x 25-50, gstreamer 3 (Linux) + ~8 (macOS) + ~10 (Windows) + ~8 (FreeBSD), interop 2 x 15.
 About 3-4 runner-hours per PR, all on free hosted runners. The nightly
 adds about 4 hours. `usage-report.yml` shows the real numbers each month.
 

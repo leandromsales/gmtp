@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+option('kernel', type: 'feature', value: 'auto',
+  description: 'Linux kernel SOCK_GMTP backend (ignored on non-Linux hosts)')
+option('libgmtp', type: 'feature', value: 'enabled',
+  description: 'Portable libgmtp (GMTP-over-UDP) backend')

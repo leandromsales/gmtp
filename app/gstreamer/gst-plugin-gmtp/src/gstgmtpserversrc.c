@@ -85,18 +85,19 @@ gst_gmtp_server_src_start (GstBaseSrc * bsrc)
 
   g_atomic_int_set (&src->unlock, 0);
   src->bytes_received = src->packets_received = 0;
-  src->sock_fd = gst_gmtp_listen (GST_ELEMENT (src), src->port, &src->opts);
-  if (src->sock_fd < 0)
+  src->conn = gst_gmtp_conn_listen (GST_ELEMENT (src), src->port, &src->opts);
+  if (!src->conn)
     return FALSE;
-  src->client_fd = -1;
-  while (src->client_fd < 0) {
+  src->client = NULL;
+  while (!src->client) {
     if (g_atomic_int_get (&src->unlock)) {
-      gst_gmtp_socket_close (GST_ELEMENT (src), &src->sock_fd);
+      gst_gmtp_conn_close (GST_ELEMENT (src), &src->conn);
       return FALSE;
     }
-    src->client_fd = gst_gmtp_accept (GST_ELEMENT (src), src->sock_fd, 200);
+    src->client = gst_gmtp_conn_accept (GST_ELEMENT (src), src->conn, 200);
   }
-  g_signal_emit (src, signals[SIGNAL_CONNECTED], 0, src->client_fd);
+  g_signal_emit (src, signals[SIGNAL_CONNECTED], 0,
+      gst_gmtp_conn_native_fd (src->client));
   return TRUE;
 }
 
@@ -109,8 +110,8 @@ gst_gmtp_server_src_stop (GstBaseSrc * bsrc)
       G_GUINT64_FORMAT " bytes received", src->packets_received,
       src->bytes_received);
   if (src->closed)
-    gst_gmtp_socket_close (GST_ELEMENT (src), &src->client_fd);
-  gst_gmtp_socket_close (GST_ELEMENT (src), &src->sock_fd);
+    gst_gmtp_conn_close (GST_ELEMENT (src), &src->client);
+  gst_gmtp_conn_close (GST_ELEMENT (src), &src->conn);
   return TRUE;
 }
 
@@ -134,7 +135,7 @@ gst_gmtp_server_src_create (GstPushSrc * psrc, GstBuffer ** outbuf)
   GstGMTPServerSrc *src = GST_GMTP_SERVER_SRC (psrc);
   GstFlowReturn ret;
 
-  ret = gst_gmtp_read_buffer (GST_ELEMENT (src), src->client_fd,
+  ret = gst_gmtp_conn_read_buffer (GST_ELEMENT (src), src->client,
       src->idle_timeout, src->packets_received > 0, &src->unlock, outbuf);
   if (ret == GST_FLOW_OK) {
     src->packets_received++;
@@ -230,8 +231,9 @@ gst_gmtp_server_src_init (GstGMTPServerSrc * src)
   src->port = GMTP_DEFAULT_PORT;
   src->closed = GMTP_DEFAULT_CLOSED;
   src->idle_timeout = GMTP_DEFAULT_IDLE_TIMEOUT;
-  src->sock_fd = -1;
-  src->client_fd = -1;
+  src->conn = NULL;
+  src->client = NULL;
+  src->client = NULL;
   gst_gmtp_sockopts_init (&src->opts);
   gst_base_src_set_live (GST_BASE_SRC (src), TRUE);
   gst_base_src_set_format (GST_BASE_SRC (src), GST_FORMAT_TIME);

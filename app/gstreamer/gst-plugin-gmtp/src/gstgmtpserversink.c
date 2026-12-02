@@ -13,10 +13,11 @@
 /**
  * SECTION:element-gmtpserversink
  *
- * Listens on a GMTP socket (SOCK_GMTP, IPPROTO_GMTP 100) and sends every
- * buffer to each accepted client, split into datagrams of at most
- * chunk-size bytes (default 1316 = 7 MPEG-TS packets; never above 1400 or
- * the socket MSS). Sends happen on the streaming thread with the buffer
+ * Listens on a GMTP socket (Linux kernel SOCK_GMTP or portable libgmtp
+ * over UDP, selected by the transport property) and sends every buffer
+ * to each accepted client, split into datagrams of at most chunk-size
+ * bytes (default 1316 = 7 MPEG-TS packets; never above 1400 or the
+ * socket MSS). Sends happen on the streaming thread with the buffer
  * mapped for the duration of the call, so no buffer outlives render().
  * A client whose send fails is closed and dropped; the stream goes on.
  *
@@ -63,25 +64,26 @@ G_DEFINE_TYPE (GstGMTPServerSink, gst_gmtp_server_sink, GST_TYPE_BASE_SINK);
 static void
 client_free (GstGMTPClient * c)
 {
-  if (c->fd >= 0)
-    close (c->fd);
+  gst_gmtp_conn_close (NULL, &c->conn);
   g_free (c);
 }
 
 static void
-add_client (GstGMTPServerSink * sink, int fd)
+add_client (GstGMTPServerSink * sink, GstGMTPConn * conn)
 {
   GstGMTPClient *c = g_new0 (GstGMTPClient, 1);
   guint n;
+  int fd;
 
-  c->fd = fd;
-  c->mss = gst_gmtp_get_mss (GST_ELEMENT (sink), fd);
+  c->conn = conn;
+  c->mss = gst_gmtp_conn_mss (GST_ELEMENT (sink), conn);
+  fd = gst_gmtp_conn_native_fd (conn);
   g_mutex_lock (&sink->lock);
   sink->clients = g_list_append (sink->clients, c);
   n = g_list_length (sink->clients);
   g_cond_broadcast (&sink->cond);
   g_mutex_unlock (&sink->lock);
-  GST_INFO_OBJECT (sink, "client fd %d joined (MSS %u), %u client(s)", fd,
+  GST_INFO_OBJECT (sink, "client joined (fd %d, MSS %u), %u client(s)", fd,
       c->mss, n);
   g_signal_emit (sink, signals[SIGNAL_CONNECTED], 0, fd);
 }
@@ -92,9 +94,9 @@ accept_loop (gpointer data)
   GstGMTPServerSink *sink = data;
 
   while (!g_atomic_int_get (&sink->stopping)) {
-    int fd = gst_gmtp_accept (GST_ELEMENT (sink), sink->sock_fd, 200);
-    if (fd >= 0)
-      add_client (sink, fd);
+    GstGMTPConn *c = gst_gmtp_conn_accept (GST_ELEMENT (sink), sink->conn, 200);
+    if (c)
+      add_client (sink, c);
   }
   return NULL;
 }
@@ -107,19 +109,22 @@ gst_gmtp_server_sink_start (GstBaseSink * bsink)
   sink->bytes_sent = sink->packets_sent = sink->buffers = 0;
   g_atomic_int_set (&sink->stopping, 0);
   g_atomic_int_set (&sink->unlock, 0);
-  sink->sock_fd = gst_gmtp_listen (GST_ELEMENT (sink), sink->port,
+  sink->conn = gst_gmtp_conn_listen (GST_ELEMENT (sink), sink->port,
       &sink->opts);
-  if (sink->sock_fd < 0)
+  if (!sink->conn)
     return FALSE;
 
   /* A live source must not lose its first frames before anyone listens:
    * accept min-clients receivers before the pipeline starts streaming. */
   while (g_list_length (sink->clients) < sink->min_clients) {
-    int fd = gst_gmtp_accept (GST_ELEMENT (sink), sink->sock_fd, 200);
-    if (g_atomic_int_get (&sink->unlock))
+    GstGMTPConn *c = gst_gmtp_conn_accept (GST_ELEMENT (sink), sink->conn, 200);
+    if (g_atomic_int_get (&sink->unlock)) {
+      if (c)
+        gst_gmtp_conn_close (GST_ELEMENT (sink), &c);
       break;
-    if (fd >= 0)
-      add_client (sink, fd);
+    }
+    if (c)
+      add_client (sink, c);
   }
 
   if (sink->wait_connections)
@@ -146,7 +151,7 @@ gst_gmtp_server_sink_stop (GstBaseSink * bsink)
     sink->clients = NULL;
   }
   g_mutex_unlock (&sink->lock);
-  gst_gmtp_socket_close (GST_ELEMENT (sink), &sink->sock_fd);
+  gst_gmtp_conn_close (GST_ELEMENT (sink), &sink->conn);
   return TRUE;
 }
 
@@ -184,14 +189,14 @@ gst_gmtp_server_sink_render (GstBaseSink * bsink, GstBuffer * buf)
     gssize pkts;
 
     next = l->next;
-    pkts = gst_gmtp_send_chunks (GST_ELEMENT (sink), c->fd, map.data,
+    pkts = gst_gmtp_conn_send_chunks (GST_ELEMENT (sink), c->conn, map.data,
         map.size, MIN (sink->chunk_size, c->mss), &bytes);
     c->bytes += bytes;
     sink->bytes_sent += bytes;
     if (pkts < 0) {
-      GST_WARNING_OBJECT (sink, "send to client fd %d failed (%s), dropping "
-          "it after %" G_GUINT64_FORMAT " bytes", c->fd, g_strerror (errno),
-          c->bytes);
+      GST_WARNING_OBJECT (sink, "send to a client failed (%s), dropping "
+          "it after %" G_GUINT64_FORMAT " bytes",
+          gst_gmtp_conn_errstr (c->conn), c->bytes);
       sink->clients = g_list_delete_link (sink->clients, l);
       client_free (c);
       continue;
@@ -294,7 +299,7 @@ static void
 gst_gmtp_server_sink_init (GstGMTPServerSink * sink)
 {
   sink->port = GMTP_DEFAULT_PORT;
-  sink->sock_fd = -1;
+  sink->conn = NULL;
   sink->closed = GMTP_DEFAULT_CLOSED;
   sink->wait_connections = GMTP_DEFAULT_WAIT_CONNECTIONS;
   sink->chunk_size = GMTP_DEFAULT_CHUNK_SIZE;
@@ -305,6 +310,9 @@ gst_gmtp_server_sink_init (GstGMTPServerSink * sink)
   /* Live network sink: do not drop late buffers, do not wait on the clock
    * beyond what upstream (e.g. a live source) already paces. */
   gst_base_sink_set_sync (GST_BASE_SINK (sink), FALSE);
+  /* A live network sink must not wait for a preroll buffer, or a live
+   * upstream (videotestsrc, appsrc is-live, etc.) deadlocks in PAUSED. */
+  gst_base_sink_set_async_enabled (GST_BASE_SINK (sink), FALSE);
 }
 
 static void
@@ -359,7 +367,7 @@ gst_gmtp_server_sink_class_init (GstGMTPServerSinkClass * klass)
 
   gst_element_class_add_static_pad_template (element_class, &sinktemplate);
   gst_element_class_set_static_metadata (element_class, "GMTP server sink",
-      "Sink/Network", "Send data as a GMTP server to many clients",
+      "Sink/Network", "Send data as a GMTP server to many clients (kernel or GMTP-over-UDP)",
       "Leandro Melo de Sales <leandroal@gmail.com>");
 
   bs->start = gst_gmtp_server_sink_start;

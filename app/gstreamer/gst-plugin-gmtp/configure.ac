@@ -1,6 +1,6 @@
 dnl SPDX-License-Identifier: AGPL-3.0-only
 AC_PREREQ([2.69])
-AC_INIT([gst-plugin-gmtp],[0.4.0],[https://github.com/leandromsales/gmtp/issues])
+AC_INIT([gst-plugin-gmtp],[0.5.0],[https://github.com/leandromsales/gmtp/issues])
 
 GST_REQUIRED=1.20.0
 
@@ -26,6 +26,7 @@ On Debian/Ubuntu: apt install libgstreamer1.0-dev libgstreamer-plugins-base1.0-d
 ])
 
 GST_CFLAGS="$GST_CFLAGS -Wall -Wextra -Wno-unused-parameter"
+AC_DEFINE([HAVE_GMTP_KERNEL],[1],[Linux kernel SOCK_GMTP backend])
 AC_SUBST(GST_CFLAGS)
 AC_SUBST(GST_LIBS)
 

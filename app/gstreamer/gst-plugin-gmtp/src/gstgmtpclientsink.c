@@ -57,12 +57,13 @@ gst_gmtp_client_sink_start (GstBaseSink * bsink)
 
   g_atomic_int_set (&sink->unlock, 0);
   sink->bytes_sent = sink->packets_sent = 0;
-  sink->sock_fd = gst_gmtp_connect (GST_ELEMENT (sink), sink->host,
+  sink->conn = gst_gmtp_conn_connect (GST_ELEMENT (sink), sink->host,
       sink->port, sink->connect_retries, &sink->unlock, &sink->opts);
-  if (sink->sock_fd < 0)
+  if (!sink->conn)
     return FALSE;
-  sink->mss = gst_gmtp_get_mss (GST_ELEMENT (sink), sink->sock_fd);
-  g_signal_emit (sink, signals[SIGNAL_CONNECTED], 0, sink->sock_fd);
+  sink->mss = gst_gmtp_conn_mss (GST_ELEMENT (sink), sink->conn);
+  g_signal_emit (sink, signals[SIGNAL_CONNECTED], 0,
+      gst_gmtp_conn_native_fd (sink->conn));
   return TRUE;
 }
 
@@ -74,7 +75,7 @@ gst_gmtp_client_sink_stop (GstBaseSink * bsink)
   GST_INFO_OBJECT (sink, "stopping: %" G_GUINT64_FORMAT " datagrams, %"
       G_GUINT64_FORMAT " bytes sent", sink->packets_sent, sink->bytes_sent);
   if (sink->closed)
-    gst_gmtp_socket_close (GST_ELEMENT (sink), &sink->sock_fd);
+    gst_gmtp_conn_close (GST_ELEMENT (sink), &sink->conn);
   return TRUE;
 }
 
@@ -103,12 +104,12 @@ gst_gmtp_client_sink_render (GstBaseSink * bsink, GstBuffer * buf)
     GST_ELEMENT_ERROR (sink, RESOURCE, READ, (NULL), ("Could not map buffer"));
     return GST_FLOW_ERROR;
   }
-  pkts = gst_gmtp_send_chunks (GST_ELEMENT (sink), sink->sock_fd, map.data,
+  pkts = gst_gmtp_conn_send_chunks (GST_ELEMENT (sink), sink->conn, map.data,
       map.size, MIN (sink->chunk_size, sink->mss), &sink->bytes_sent);
   gst_buffer_unmap (buf, &map);
   if (pkts < 0) {
     GST_ELEMENT_ERROR (sink, RESOURCE, WRITE, (NULL),
-        ("GMTP send failed: %s", g_strerror (errno)));
+        ("GMTP send failed: %s", gst_gmtp_conn_errstr (sink->conn)));
     return GST_FLOW_ERROR;
   }
   sink->packets_sent += pkts;
@@ -197,13 +198,14 @@ gst_gmtp_client_sink_init (GstGMTPClientSink * sink)
 {
   sink->port = GMTP_DEFAULT_PORT;
   sink->host = g_strdup (GMTP_DEFAULT_HOST);
-  sink->sock_fd = -1;
+  sink->conn = NULL;
   sink->closed = GMTP_DEFAULT_CLOSED;
   sink->chunk_size = GMTP_DEFAULT_CHUNK_SIZE;
   sink->connect_retries = GMTP_DEFAULT_CONNECT_RETRIES;
   sink->mss = GMTP_MAX_CHUNK_SIZE;
   gst_gmtp_sockopts_init (&sink->opts);
   gst_base_sink_set_sync (GST_BASE_SINK (sink), FALSE);
+  gst_base_sink_set_async_enabled (GST_BASE_SINK (sink), FALSE);
 }
 
 static void

@@ -27,7 +27,7 @@ struct _GstGMTPClientSrc
   guint connect_retries;
 
   /* state */
-  int sock_fd;
+  GstGMTPConn *conn;
   gint unlock;                  /* atomic */
   guint64 bytes_received;
   guint64 packets_received;
