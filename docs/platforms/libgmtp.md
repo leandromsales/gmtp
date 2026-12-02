@@ -7,7 +7,7 @@ shared core (`core/`, `transport/udp/`). Issue
 licence: ADR-0001 (`docs/architecture/multi-os.md`).
 
 This page is the API reference generated from
-[`lib/libgmtp/include/gmtp/libgmtp.h`](../../lib/libgmtp/include/gmtp/libgmtp.h).
+`lib/libgmtp/include/gmtp/libgmtp.h`.
 The implementation lives in `lib/libgmtp/`.
 
 ## Status

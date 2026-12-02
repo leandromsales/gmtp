@@ -227,7 +227,7 @@ int gmtp_os_udp_bind(gmtp_os_udp *u, const struct gmtp_hal_addr *addr,
 	struct gmtp_hal_addr any;
 	const struct gmtp_hal_addr *use = addr;
 	int rc;
-	static const uint8_t z16[16];
+	static const uint8_t z16[16] = {0};
 
 	if (!u)
 		return GMTP_EINVAL;
@@ -413,7 +413,7 @@ int gmtp_os_resolve(const char *host, uint16_t port, uint8_t family_pref,
 	struct addrinfo hints, *res, *rp;
 	char portstr[8];
 	int err, af = AF_UNSPEC;
-	static const uint8_t z16[16];
+	static const uint8_t z16[16] = {0};
 
 	if (!addr)
 		return GMTP_EINVAL;
