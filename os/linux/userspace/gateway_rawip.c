@@ -2,7 +2,7 @@
 /*
  * Linux raw-IP backend for the relayd kernel-to-UDP gateway (#65).
  * Compiled only on Linux (CMake). Opens SOCK_RAW sockets for IP
- * protocol 100 and, when configured, 254.
+ * protocol 100 and, when configured, GMTP_IPPROTO_EXPERIMENTAL.
  */
 #ifndef _DEFAULT_SOURCE
 #define _DEFAULT_SOURCE

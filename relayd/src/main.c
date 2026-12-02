@@ -3,7 +3,7 @@
  * gmtp-relayd - portable GMTP relay / kernel-to-UDP gateway (#65).
  *
  *   gmtp-relayd [-c file] [--listen host:port] [--metrics host:port]
- *               [--gateway 100[,254]] [--log-level info]
+ *               [--gateway 100[,experimental]] [--log-level info]
  */
 #include "gmtp/relayd.h"
 #include "gmtp_hal.h"
@@ -48,7 +48,7 @@ static void usage(FILE *out)
 	fprintf(out,
 		"usage: gmtp-relayd [-c file] [--listen host:port] "
 		"[--metrics host:port]\n"
-		"                   [--gateway 100[,254]] [--log-level LEVEL]\n"
+		"                   [--gateway 100[,experimental]] [--log-level LEVEL]\n"
 		"                   [--version] [--help]\n");
 }
 
@@ -120,12 +120,11 @@ int main(int argc, char **argv)
 				return 2;
 			}
 		} else if (strcmp(argv[i], "--gateway") == 0 && i + 1 < argc) {
-			const char *v = argv[++i];
-
-			if (strstr(v, "254"))
-				cfg.gateway_experimental = 1;
-			if (strstr(v, "100") || strcmp(v, "on") == 0)
-				cfg.gateway_iana = 1;
+			if (relayd_config_parse_gateway(&cfg, argv[++i]) !=
+			    GMTP_OK) {
+				usage(stderr);
+				return 2;
+			}
 		} else if (strcmp(argv[i], "--log-level") == 0 &&
 			   i + 1 < argc) {
 			const char *v = argv[++i];
@@ -171,12 +170,8 @@ int main(int argc, char **argv)
 					       &cfg.metrics_port);
 			} else if (strcmp(argv[i], "--gateway") == 0 &&
 				   i + 1 < argc) {
-				const char *v = argv[++i];
-
-				if (strstr(v, "254"))
-					cfg.gateway_experimental = 1;
-				if (strstr(v, "100") || strcmp(v, "on") == 0)
-					cfg.gateway_iana = 1;
+				(void)relayd_config_parse_gateway(&cfg,
+								  argv[++i]);
 			} else if (strcmp(argv[i], "--log-level") == 0 &&
 				   i + 1 < argc) {
 				i++;

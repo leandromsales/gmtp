@@ -51,4 +51,44 @@ void relayd_mutex_lock(relayd_mutex *m);
 void relayd_mutex_unlock(relayd_mutex *m);
 void relayd_mutex_destroy(relayd_mutex *m);
 
+/*
+ * Stop / event flags. MSVC (and clang-cl targeting it) do not enable
+ * <stdatomic.h> unless /experimental:c11atomics is passed, so Windows
+ * uses Interlocked* while POSIX uses C11 atomics.
+ */
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+typedef volatile long relayd_flag;
+static inline void relayd_flag_init(relayd_flag *f)
+{
+	*f = 0;
+}
+static inline void relayd_flag_set(relayd_flag *f, int v)
+{
+	InterlockedExchange(f, (long)v);
+}
+static inline int relayd_flag_get(relayd_flag *f)
+{
+	return (int)InterlockedCompareExchange(f, 0, 0);
+}
+#else
+#include <stdatomic.h>
+typedef atomic_int relayd_flag;
+static inline void relayd_flag_init(relayd_flag *f)
+{
+	atomic_init(f, 0);
+}
+static inline void relayd_flag_set(relayd_flag *f, int v)
+{
+	atomic_store(f, v);
+}
+static inline int relayd_flag_get(const relayd_flag *f)
+{
+	return atomic_load(f);
+}
+#endif
+
 #endif

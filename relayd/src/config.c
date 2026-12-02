@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #include "gmtp/relayd.h"
+#include "gmtp/proto.h"
 #include "gmtp_hal.h"
 
 #include <ctype.h>
@@ -20,6 +21,49 @@ void relayd_config_default(struct relayd_config *c)
 	c->max_flows = 256;
 	c->max_clients = 1024;
 	c->log_level = RELAYD_LOG_INFO;
+}
+
+int relayd_config_parse_gateway(struct relayd_config *c, const char *val)
+{
+	char buf[64];
+	char exp[8];
+	char *p, *tok;
+	int saw = 0;
+
+	if (!c || !val)
+		return GMTP_EINVAL;
+	snprintf(exp, sizeof(exp), "%u", (unsigned)GMTP_IPPROTO_EXPERIMENTAL);
+	snprintf(buf, sizeof(buf), "%s", val);
+	if (strcmp(buf, "off") == 0 || strcmp(buf, "0") == 0) {
+		c->gateway_iana = 0;
+		c->gateway_experimental = 0;
+		return GMTP_OK;
+	}
+	c->gateway_iana = 0;
+	c->gateway_experimental = 0;
+	p = buf;
+	while (*p) {
+		while (*p == ',' || *p == ' ' || *p == '\t')
+			p++;
+		if (!*p)
+			break;
+		tok = p;
+		while (*p && *p != ',' && *p != ' ' && *p != '\t')
+			p++;
+		if (*p)
+			*p++ = 0;
+		if (strcmp(tok, "on") == 0 || strcmp(tok, "100") == 0) {
+			c->gateway_iana = 1;
+			saw = 1;
+		} else if (strcmp(tok, "experimental") == 0 ||
+			   strcmp(tok, exp) == 0) {
+			c->gateway_experimental = 1;
+			saw = 1;
+		} else {
+			return GMTP_EINVAL;
+		}
+	}
+	return saw ? GMTP_OK : GMTP_EINVAL;
 }
 
 static void trim(char *s)
@@ -151,15 +195,7 @@ int relayd_config_load(struct relayd_config *c, const char *path)
 				return GMTP_EINVAL;
 			}
 		} else if (strcmp(key, "gateway") == 0) {
-			if (strcmp(val, "off") == 0 || strcmp(val, "0") == 0) {
-				c->gateway_iana = 0;
-				c->gateway_experimental = 0;
-			} else if (strstr(val, "254")) {
-				c->gateway_experimental = 1;
-				c->gateway_iana = (strstr(val, "100") != 0);
-			} else if (strstr(val, "100") || strcmp(val, "on") == 0) {
-				c->gateway_iana = 1;
-			} else {
+			if (relayd_config_parse_gateway(c, val) != GMTP_OK) {
 				fclose(f);
 				return GMTP_EINVAL;
 			}

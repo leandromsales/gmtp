@@ -8,9 +8,10 @@ listen 0.0.0.0:61230
 # Bind to loopback by default.
 metrics 127.0.0.1:9100
 
-# Kernel-to-UDP gateway. "off" is the default. "100" enables native IP
-# protocol 100 on Linux (requires CAP_NET_RAW). Protocol 254 is experimental
-# and must be requested explicitly ("100,254").
+# Kernel-to-UDP gateway. "off" is the default. "100" enables native IANA
+# GMTP on Linux (requires CAP_NET_RAW). The experimental RFC 3692 protocol
+# (GMTP_IPPROTO_EXPERIMENTAL) is off by default; add ",experimental" to
+# opt in (for example "100,experimental").
 gateway off
 
 # Unicast fan-out is the default. Set unicast off and configure a group

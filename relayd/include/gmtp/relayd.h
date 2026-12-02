@@ -32,7 +32,7 @@ struct relayd_config {
 	char metrics_host[RELAYD_HOST_LEN];
 	uint16_t metrics_port;
 	int gateway_iana;          /* 1 = bridge IP protocol 100 (Linux) */
-	int gateway_experimental;  /* 1 = also bridge protocol 254 (off by default) */
+	int gateway_experimental;  /* 1 = also bridge GMTP_IPPROTO_EXPERIMENTAL (off) */
 	int unicast_fanout;        /* 1 = unicast tree (default) */
 	char mcast_group[64];      /* optional IPv4 multicast egress */
 	uint16_t mcast_port;
@@ -68,6 +68,7 @@ struct relayd_metrics {
 
 void relayd_config_default(struct relayd_config *c);
 int relayd_config_load(struct relayd_config *c, const char *path);
+int relayd_config_parse_gateway(struct relayd_config *c, const char *val);
 
 struct relayd;
 
@@ -88,8 +89,8 @@ int relayd_format_metrics(const struct relayd_metrics *m, char *buf,
 /*
  * Inject a native GMTP inner packet (IP payload, no IP header) as if it
  * had arrived on the kernel-to-UDP gateway. Used by the Linux raw-IP
- * backend and by tests. ipproto is GMTP_IPPROTO_IANA (100) or
- * GMTP_IPPROTO_EXPERIMENTAL (254).
+ * backend and by tests. ipproto is GMTP_IPPROTO_IANA or
+ * GMTP_IPPROTO_EXPERIMENTAL.
  */
 int relayd_inject_native(struct relayd *r, uint8_t family,
 			 const uint8_t *addr, uint8_t ipproto,

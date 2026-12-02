@@ -5,7 +5,8 @@
  * Unicast fan-out is the default. A client REQUEST is answered with
  * REQUESTNOTIFY; the first DATA (or a REGISTER) for a flow becomes the
  * trunk and is copied to every other joined receiver. CLOSE tears the
- * flow down. Linux builds may also bridge native IP protocol 100/254.
+ * flow down. Linux builds may also bridge native IANA GMTP and, if
+ * requested, the experimental RFC 3692 protocol number.
  */
 #include "gmtp/relayd.h"
 
@@ -18,7 +19,6 @@
 #include "gmtp_udp.h"
 #include "gmtp_hal.h"
 
-#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -65,7 +65,7 @@ struct relayd {
 	struct relayd_gateway gw;
 	struct relayd_metrics m;
 	relayd_mutex *mu;
-	atomic_int stop;
+	relayd_flag stop;
 	int started;
 	uint16_t relay_gmtp_port;
 };
@@ -1004,7 +1004,7 @@ struct relayd *relayd_new(const struct relayd_config *c)
 	if (r->cfg.max_clients == 0)
 		r->cfg.max_clients = 1024;
 	r->relay_gmtp_port = RELAYD_GMTP_PORT;
-	atomic_init(&r->stop, 0);
+	relayd_flag_init(&r->stop);
 	extra = (size_t)r->cfg.max_flows * sizeof(*r->fx) +
 		(size_t)r->cfg.max_clients * sizeof(struct relayd_peerx);
 	r->fx = (struct relayd_flowx *)calloc(1, extra);
@@ -1190,7 +1190,7 @@ int relayd_run(struct relayd *r)
 		if (rc != GMTP_OK)
 			return rc;
 	}
-	while (!atomic_load(&r->stop)) {
+	while (!relayd_flag_get(&r->stop)) {
 		rc = relayd_step(r, 100);
 		if (rc != GMTP_OK && rc != GMTP_EAGAIN)
 			break;
@@ -1202,7 +1202,7 @@ int relayd_run(struct relayd *r)
 void relayd_request_stop(struct relayd *r)
 {
 	if (r)
-		atomic_store(&r->stop, 1);
+		relayd_flag_set(&r->stop, 1);
 }
 
 void relayd_free(struct relayd *r)
