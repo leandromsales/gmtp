@@ -172,7 +172,7 @@ Microsoft Learn and Microsoft GitHub (opened 2026-12-02):
 12. [R12] NDIS protocol drivers: <https://learn.microsoft.com/en-us/windows-hardware/drivers/network/ndis-protocol-drivers2>
 13. [R13] NDIS filter drivers: <https://learn.microsoft.com/en-us/windows-hardware/drivers/network/ndis-filter-drivers>
 14. [R14] Sending data from a filter driver: <https://learn.microsoft.com/en-us/windows-hardware/drivers/network/sending-data-from-a-filter-driver>
-15. [R15] MsQuic, Platforms documentation: <https://github.com/microsoft/msquic/blob/main/docs/Platforms.md>
+15. [R15] MsQuic, Platforms documentation: <https://raw.githubusercontent.com/microsoft/msquic/main/docs/Platforms.md>
 16. [R16] CodeMachine, TDI overview (third party; describes TLNPI as undocumented): <https://codemachine.com/articles/tdi_overview.html>
 17. [R17] NDIS filter driver installation: <https://learn.microsoft.com/en-us/windows-hardware/drivers/network/ndis-filter-driver-installation>
 18. [R18] NDIS connection-less protocol sample (`ndisprot`): <https://github.com/microsoft/Windows-driver-samples/tree/main/network/ndis/ndisprot>
@@ -189,10 +189,10 @@ Microsoft Learn and Microsoft GitHub (opened 2026-12-02):
 Other mechanisms and licences (W10 to W14 in section 3.1; spike licensing in section 5.5), opened 2026-12-02:
 
 28. [R28] Wintun, README and licence section: <https://git.zx2c4.com/wintun/tree/README.md> (mirror: <https://github.com/WireGuard/wintun>; binaries: <https://www.wintun.net/>)
-29. [R29] WinDivert, README, LICENSE and documentation (layer names and Administrator-privileges requirement): <https://github.com/basil00/WinDivert/blob/master/README>, <https://github.com/basil00/WinDivert/blob/master/LICENSE> and <https://github.com/basil00/WinDivert/blob/master/doc/windivert.html>
-30. [R30] XDP for Windows, architecture: <https://github.com/microsoft/xdp-for-windows/blob/main/docs/architecture.md>
-31. [R31] XDP for Windows, FAQ: <https://github.com/microsoft/xdp-for-windows/blob/main/docs/faq.md>
+29. [R29] WinDivert, README, LICENSE and documentation (layer names and Administrator-privileges requirement): <https://raw.githubusercontent.com/basil00/WinDivert/master/README>, <https://raw.githubusercontent.com/basil00/WinDivert/master/LICENSE> and <https://raw.githubusercontent.com/basil00/WinDivert/master/doc/windivert.html>
+30. [R30] XDP for Windows, architecture: <https://raw.githubusercontent.com/microsoft/xdp-for-windows/main/docs/architecture.md>
+31. [R31] XDP for Windows, FAQ: <https://raw.githubusercontent.com/microsoft/xdp-for-windows/main/docs/faq.md>
 32. [R32] eBPF for Windows, README: <https://github.com/microsoft/ebpf-for-windows>
 33. [R33] Network Adapter WDF Class Extension (NetAdapterCx): <https://learn.microsoft.com/en-us/windows-hardware/drivers/netcx/>
 34. [R34] GNU Project, Various licenses and comments about them (Ms-PL): <https://www.gnu.org/licenses/license-list.html>
-35. [R35] Windows-driver-samples, LICENSE (MS-PL): <https://github.com/microsoft/Windows-driver-samples/blob/main/LICENSE>
+35. [R35] Windows-driver-samples, LICENSE (MS-PL): <https://raw.githubusercontent.com/microsoft/Windows-driver-samples/main/LICENSE>

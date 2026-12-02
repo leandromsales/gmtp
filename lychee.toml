@@ -20,4 +20,10 @@ exclude = [
   # Local preview address used in instructions, not a published link.
   '^http://127\.0\.0\.1',
   '^http://localhost',
+  # CI runners are rate-limited or TLS-blocked by these hosts (429, HandshakeFailure,
+  # or connection failed). The URLs were opened and quoted when the citing documents
+  # landed (#92, #123). Prefer raw.githubusercontent.com for GitHub file links.
+  '^https://www\.gnu\.org/',
+  '^https://www\.fsf\.org/',
+  '^https://www\.planalto\.gov\.br/',
 ]
