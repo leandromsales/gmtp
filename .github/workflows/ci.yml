@@ -402,7 +402,7 @@ jobs:
         with:
           release: "14.2"
           usesh: true
-          prepare: pkg install -y meson ninja pkgconf gstreamer1 gstreamer1-plugins-base
+          prepare: pkg install -y meson ninja pkgconf gstreamer1 gstreamer1-plugins
           run: |
             meson setup out/gst-gmtp app/gstreamer/gst-plugin-gmtp
             meson compile -C out/gst-gmtp
