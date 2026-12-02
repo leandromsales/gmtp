@@ -428,8 +428,11 @@ def reporter_bootstrap(st, frm, u):
     return ("replace-entry" if replaced else "create-entry"), 0, None
 
 
-def client_on_elect_response(code):
-    """Spec 8.5 step 3a: only ACCEPT opens the channel; REJECT (or any other code) closes it."""
+def client_on_elect_response(code, given_up=False):
+    """Spec 8.5 step 3a: only ACCEPT before give-up opens the channel; a late
+    ELECT_RESPONSE after give-up is ignored; any other code closes the channel."""
+    if given_up:
+        return "ignore-late-response"
     return "open-channel" if code == 0 else "close-channel-fallback"
 
 
@@ -461,13 +464,12 @@ def check_client(vec, errors):
     name, cs, rst = vec["name"], vec["client_state"], vec["relay_state"]
     pairings = rst["pairings"]
     failed = {"pairing": "failed", "handles_free": True, "handles_reusable_after_ms": rst["cooldown_ms"]}
-    if vec["case"] in ("reject", "accept"):
-        want_code = 1 if vec["case"] == "reject" else 0
+    def check_elect_response(want_code):
         u = bytes.fromhex(vec["udp_payload_hex"])
         v = verdict(u, {"role": "relay", "from": vec["from"], "pairings": pairings})
         if v[0] != "accept":
             errors.append("%s: the relay must accept the reporter's ELECT_RESPONSE: %s" % (name, v))
-            return
+            return None
         to, out = relay_forward(u, pairings, vec["from"])
         if to != vec["forwarded_to"] or out != bytes.fromhex(vec["forwarded_udp_payload_hex"]):
             errors.append("%s: the forwarded ELECT_RESPONSE differs from the spec 8.5 rewrite" % name)
@@ -475,12 +477,12 @@ def check_client(vec, errors):
         if rin[36] != want_code:
             errors.append("%s: the vector must carry elect_code %d" % (name, want_code))
         if verdict(out, {"role": "endpoint", "from": cs["relay_endpoint"]})[0] != "accept":
-            errors.append("%s: the client must accept the forwarded ELECT_RESPONSE as a valid datagram" % name)
+            errors.append("%s: the forwarded ELECT_RESPONSE must be a valid datagram at the client" % name)
         if (rin[20:36].hex() != cs["flowname"] or struct.unpack("!HH", rin[6:10]) != (cs["h_r"], cs["client_gmtp_port"])):
             errors.append("%s: forwarded ELECT_RESPONSE must come from H_r to the client's port with the flow's flowname" % name)
-        action = client_on_elect_response(rin[36])
-        want_relay = failed if rin[36] != 0 else {"pairing": "established", "setup_timer_stopped": True}
-    elif vec["case"] == "no-answer":
+        return rin
+
+    def check_give_up_sends():
         sends = vec["client_sends"]
         times = [i * cs["elect_request_interval_ms"] for i in range(cs["elect_request_retries"] + 1)]
         if [x["t_ms"] for x in sends] != times:
@@ -492,14 +494,43 @@ def check_client(vec, errors):
         first = sends[0]["udp_payload_hex"]
         if any(x["udp_payload_hex"] != first or x["to"] != cs["relay_endpoint"] for x in sends):
             errors.append("%s: retransmissions must be byte-identical (same seq) and go to the relay" % name)
-        u = bytes.fromhex(first)
-        v = verdict(u, {"role": "relay", "from": vec["from"], "pairings": pairings})
-        _, inn = split(u)
-        if v[0] != "accept" or (inn[0] >> 2) & 0x1F != 14 \
+        u0 = bytes.fromhex(first)
+        v0 = verdict(u0, {"role": "relay", "from": pairings[0]["client"], "pairings": pairings})
+        _, inn = split(u0)
+        if v0[0] != "accept" or (inn[0] >> 2) & 0x1F != 14 \
                 or struct.unpack("!HH", inn[6:10]) != (cs["client_gmtp_port"], cs["h_r"]):
             errors.append("%s: transmissions must be the client's ELECT_REQUEST to H_r" % name)
-        action = "close-channel-fallback"      # no ELECT_RESPONSE within the budget
+
+    pending = {"pairing": "pending-confirm", "setup_timer_stopped": True,
+               "confirm_timeout_ms": rst["confirm_timeout_ms"]}
+    if vec["case"] in ("reject", "accept"):
+        rin = check_elect_response(1 if vec["case"] == "reject" else 0)
+        if rin is None:
+            return
+        action = client_on_elect_response(rin[36])
+        if rin[36] != 0:
+            want_relay = failed
+        else:
+            if vec.get("relay_after_accept") != pending:
+                errors.append("%s: after forwarding ACCEPT the pairing is pending-confirm, got %s"
+                              % (name, vec.get("relay_after_accept")))
+            want_relay = {"pairing": "established", "confirm_timer_stopped": True}
+    elif vec["case"] == "no-answer":
+        check_give_up_sends()
+        action = "close-channel-fallback"
         want_relay = dict(failed, failed_by="setup-timeout")
+    elif vec["case"] == "late-accept":
+        check_give_up_sends()
+        if not (vec["give_up_at_ms"] < vec["late_response_at_ms"] < rst["setup_timeout_ms"]):
+            errors.append("%s: the late ACCEPT must arrive after give-up and before the setup timeout" % name)
+        rin = check_elect_response(0)
+        if rin is None:
+            return
+        action = client_on_elect_response(rin[36], given_up=True)
+        if vec.get("relay_after_accept") != pending:
+            errors.append("%s: after forwarding the late ACCEPT the pairing is pending-confirm, got %s"
+                          % (name, vec.get("relay_after_accept")))
+        want_relay = dict(failed, failed_by="fallback-ack")
     else:
         errors.append("%s: unknown case" % name)
         return
@@ -751,7 +782,7 @@ def main():
         errors.append("no negative vector with a computed checksum of 0x0000 sent as 0x0000")
 
     selftest = selftest_check_reply(data["vectors"], errors)
-    for need in ("CLIENT-REJECT", "CLIENT-NO-ANSWER", "BOOT-reject-capacity1-full", "BOOT-expired-idle-75000"):
+    for need in ("CLIENT-REJECT", "CLIENT-NO-ANSWER", "CLIENT-ACCEPT", "CLIENT-ACCEPT-AFTER-GIVE-UP", "BOOT-reject-capacity1-full", "BOOT-expired-idle-75000"):
         if need not in names:
             errors.append("missing scenario vector %s" % need)
 

@@ -1570,7 +1570,7 @@ static void scn_boot(const char *name, const char *desc, const char *rule, int m
 	"\"h_r\": 49300, \"flowname\": \"%s\", \"elect_request_interval_ms\": 1000, "                \
 	"\"elect_request_retries\": 3}"
 #define RELAY_SETUP_JSON                                                                          \
-	"{\"pairings\": [" PAIR_JSON("49200") "], \"setup_timeout_ms\": 10000, \"cooldown_ms\": 60000}"
+	"{\"pairings\": [" PAIR_JSON("49200") "], \"setup_timeout_ms\": 10000, \"confirm_timeout_ms\": 10000, \"cooldown_ms\": 60000}"
 
 static void scn_client_common(const char *name, const char *desc, const char *kcase)
 {
@@ -1629,7 +1629,8 @@ static void scn_client(void)
 		hex(rpl_cli, a2);
 		if (acc)
 			printf(",\n     \"client_action\": \"open-channel\","
-			       "\n     \"relay_after\": {\"pairing\": \"established\", \"setup_timer_stopped\": true},");
+			       "\n     \"relay_after_accept\": {\"pairing\": \"pending-confirm\", \"setup_timer_stopped\": true, \"confirm_timeout_ms\": 10000},"
+			       "\n     \"relay_after\": {\"pairing\": \"established\", \"confirm_timer_stopped\": true},");
 		else
 			printf(",\n     \"client_action\": \"close-channel-fallback\","
 			       "\n     \"relay_after\": {\"pairing\": \"failed\", \"handles_free\": true, \"handles_reusable_after_ms\": 60000},");
@@ -1654,6 +1655,36 @@ static void scn_client(void)
 	}
 	printf("],\n     \"give_up_at_ms\": 4000,\n     \"client_action\": \"close-channel-fallback\","
 	       "\n     \"relay_after\": {\"pairing\": \"failed\", \"handles_free\": true, \"handles_reusable_after_ms\": 60000, \"failed_by\": \"setup-timeout\"},"
+	       "\n     \"client_next_ack_to\": \"" RELAY_EP "\",\n     \"client_next_ack_udp_payload_hex\": ");
+	hex(ackd, al);
+	printf("}");
+
+	/* late ACCEPT after the client has given up (8.5 step 3a): client ignores it, fallback ACK fails the pairing */
+	memset(&rs, 0, sizeof(rs)); rs.elect_code = GMTP_ELECT_ACCEPT;
+	pk_seq = 1 + GMTP_PKT_ELECT_REQUEST;
+	n = o_channel(o, 52113); n += o_pad_to4(o + n, n);
+	a1 = pk(rpl_rep, GMTP_PKT_ELECT_RESPONSE, 61234, 52113, &rs, sizeof(rs), NULL, 0, o, n);
+	n = o_channel(o2, 49300); n += o_pad_to4(o2 + n, n);
+	a2 = pk(rpl_cli, GMTP_PKT_ELECT_RESPONSE, 49300, 49200, &rs, sizeof(rs), NULL, 0, o2, n);
+	pk_seq = 0;
+	scn_client_common("CLIENT-ACCEPT-AFTER-GIVE-UP",
+			  "the client has already given up at 4000 ms; a late ACCEPT is forwarded at 5000 ms (still inside the relay's 10000 ms setup timer). "
+			  "The client MUST ignore it and MUST NOT reopen the reporter socket; its next ACK is a fallback (dport 2000, no CHANNEL). "
+			  "The relay had placed the pairing in pending-confirm when it forwarded ACCEPT, then fails the pairing on the fallback ACK and frees the handles for 60 s",
+			  "late-accept");
+	printf(",\n     \"from\": \"" REPORTER_EP "\",\n     \"client_sends\": [");
+	for (i = 0; i < 4; i++) {
+		printf("%s{\"t_ms\": %d, \"to\": \"" RELAY_EP "\", \"udp_payload_hex\": ", i ? ",\n       " : "\n       ", i * 1000);
+		hex(req, rl);
+		printf("}");
+	}
+	printf("],\n     \"give_up_at_ms\": 4000,\n     \"late_response_at_ms\": 5000,\n     \"udp_payload_hex\": ");
+	hex(rpl_rep, a1);
+	printf(",\n     \"forwarded_to\": \"" CLIENT_EP "\",\n     \"forwarded_udp_payload_hex\": ");
+	hex(rpl_cli, a2);
+	printf(",\n     \"client_action\": \"ignore-late-response\","
+	       "\n     \"relay_after_accept\": {\"pairing\": \"pending-confirm\", \"setup_timer_stopped\": true, \"confirm_timeout_ms\": 10000},"
+	       "\n     \"relay_after\": {\"pairing\": \"failed\", \"handles_free\": true, \"handles_reusable_after_ms\": 60000, \"failed_by\": \"fallback-ack\"},"
 	       "\n     \"client_next_ack_to\": \"" RELAY_EP "\",\n     \"client_next_ack_udp_payload_hex\": ");
 	hex(ackd, al);
 	printf("}");
