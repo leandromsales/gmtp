@@ -281,7 +281,7 @@ jobs:
           retention-days: 7
 
   gstreamer-plugin:
-    name: GStreamer plugin build + gst-inspect
+    name: GStreamer plugin Linux (autotools + meson)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -289,13 +289,97 @@ jobs:
       - name: Install GStreamer development packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential autoconf automake libtool pkg-config \
+          sudo apt-get install -y --no-install-recommends build-essential autoconf automake libtool pkg-config meson ninja-build \
             libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-tools
-      - name: Build (warnings are errors)
+      - name: Autotools build (warnings are errors)
         working-directory: app/gstreamer/gst-plugin-gmtp
         run: ./autogen.sh && make CFLAGS="-O2 -g -Werror"
-      - name: gst-inspect-1.0 gmtp
+      - name: gst-inspect-1.0 gmtp (Autotools)
         run: GST_PLUGIN_PATH="$PWD/app/gstreamer/gst-plugin-gmtp/src/.libs" gst-inspect-1.0 gmtp
+      - name: Meson build, gst-inspect and UDP loopback test
+        run: |
+          meson setup out/gst-gmtp app/gstreamer/gst-plugin-gmtp
+          meson compile -C out/gst-gmtp
+          meson test -C out/gst-gmtp --print-errorlogs
+
+  gstreamer-plugin-macos:
+    name: GStreamer plugin macOS (meson/libgmtp)
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install GStreamer and Meson
+        run: brew install meson ninja pkg-config gstreamer
+      - name: Meson build and tests
+        run: |
+          meson setup out/gst-gmtp app/gstreamer/gst-plugin-gmtp
+          meson compile -C out/gst-gmtp
+          meson test -C out/gst-gmtp --print-errorlogs
+
+  gstreamer-plugin-windows:
+    name: GStreamer plugin Windows (meson/libgmtp)
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      # The full tree contains files with reserved Windows names, so check
+      # out only what the plugin and libgmtp need (same pattern as tests-windows).
+      - uses: actions/checkout@v4
+        env:
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: core.protectNTFS
+          GIT_CONFIG_VALUE_0: "false"
+        with:
+          sparse-checkout: |
+            app/gstreamer
+            app/include
+            lib
+            core
+            transport
+            hal
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Install Meson and Ninja
+        run: pip install meson ninja
+      - name: Install GStreamer MSVC 1.26.2
+        shell: pwsh
+        run: |
+          $ver = "1.26.2"
+          $base = "https://gstreamer.freedesktop.org/data/pkg/windows/$ver/msvc"
+          $root = "C:\gstreamer\1.0\msvc_x86_64"
+          foreach ($pkg in @(
+              "gstreamer-1.0-msvc-x86_64-$ver.msi",
+              "gstreamer-1.0-devel-msvc-x86_64-$ver.msi")) {
+            Write-Host "Downloading $pkg"
+            Invoke-WebRequest -Uri "$base/$pkg" -OutFile $pkg
+            Start-Process msiexec.exe -ArgumentList @("/i", $pkg, "/qn", "ADDLOCAL=ALL") -Wait
+          }
+          if (-not (Test-Path "$root\bin\gst-inspect-1.0.exe")) {
+            throw "GStreamer install did not produce $root\bin\gst-inspect-1.0.exe"
+          }
+          Add-Content $env:GITHUB_ENV "GSTREAMER_1_0_ROOT_MSVC_X86_64=$root"
+          Add-Content $env:GITHUB_ENV "PKG_CONFIG_PATH=$root\lib\pkgconfig"
+          Add-Content $env:GITHUB_PATH "$root\bin"
+      - name: Meson build and tests
+        shell: pwsh
+        run: |
+          meson setup out/gst-gmtp app/gstreamer/gst-plugin-gmtp
+          meson compile -C out/gst-gmtp
+          meson test -C out/gst-gmtp --print-errorlogs
+
+  gstreamer-plugin-freebsd:
+    name: GStreamer plugin FreeBSD 14 (meson/libgmtp)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          release: "14.2"
+          usesh: true
+          prepare: pkg install -y meson ninja pkgconf gstreamer1 gstreamer1-plugins-base
+          run: |
+            meson setup out/gst-gmtp app/gstreamer/gst-plugin-gmtp
+            meson compile -C out/gst-gmtp
+            meson test -C out/gst-gmtp --print-errorlogs
 
   interop:
     name: QEMU interop relay=${{ matrix.relay }} clients=${{ matrix.clients }}

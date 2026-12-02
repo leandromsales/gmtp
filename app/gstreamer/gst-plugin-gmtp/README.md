@@ -1,13 +1,23 @@
 # gst-plugin-gmtp
 
 GStreamer 1.x elements that carry media over GMTP, the Global Media
-Transmission Protocol (`socket(AF_INET, SOCK_GMTP=7, IPPROTO_GMTP=100)`,
-socket options at `SOL_GMTP=300`, numbers from `app/include/gmtp.h`).
+Transmission Protocol. Version 0.5.0 supports two transports, selected
+by the `transport` property (`auto`, `kernel`, or `udp`):
 
-GMTP is a Linux kernel protocol. The elements build anywhere GStreamer
-builds, but they only open sockets on a Linux kernel built with
-`CONFIG_GMTP` (see `linux/AGENTS.md`). A working end-to-end setup, with a
-relay, is in [`../demo/`](../demo/README.md).
+* Linux kernel sockets (`socket(AF_INET, SOCK_GMTP=7, IPPROTO_GMTP=100)`,
+  socket options at `SOL_GMTP=300`, numbers from `app/include/gmtp.h`),
+  on a kernel built with `CONFIG_GMTP`.
+* Portable [`libgmtp`](../../../docs/platforms/libgmtp.md) (GMTP-over-UDP
+  Profile 1), which builds on Linux, macOS, Windows and FreeBSD without
+  Linux kernel headers.
+
+`transport=auto` (the default) uses the kernel backend when it is
+compiled in and a `SOCK_GMTP` socket can be created, and otherwise
+libgmtp. Setting `relay` also forces the libgmtp path.
+
+A working end-to-end kernel setup, with a relay, is in
+[`../demo/`](../demo/README.md). Element reference:
+[`docs/platforms/gstreamer.md`](../../../docs/platforms/gstreamer.md).
 
 License: AGPL-3.0-only (see `COPYING.AGPL-3.0` at the repository root).
 
@@ -29,10 +39,12 @@ Common to all four elements:
 
 | Property | Default | Meaning |
 | --- | --- | --- |
-| `flowname` | `1234567812345678` | `GMTP_SOCKOPT_FLOWNAME`, up to 16 bytes, zero padded. Server and clients of one stream must agree. |
-| `max-tx-rate` | `0` | `GMTP_SOCKOPT_MAX_TX_RATE` in bytes/s. `0` keeps the kernel default (unlimited). |
-| `media-rate` | `0` | `GMTP_SOCKOPT_MEDIA_RATE` in wire bytes/s. `0` keeps the kernel default. |
-| `port` | `5001` | Server port. |
+| `transport` | `auto` | `auto`, `kernel` (Linux `SOCK_GMTP`) or `udp` (`libgmtp`). |
+| `relay` | empty | GMTP-over-UDP relay as `host:port` or `[IPv6]:port`. When set, clients connect through this relay and `auto` selects libgmtp. |
+| `flowname` | `1234567812345678` | Flow name, up to 16 bytes, zero padded. Server and clients of one stream must agree. |
+| `max-tx-rate` | `0` | Maximum transmit rate in bytes/s. `0` keeps the backend default (unlimited). |
+| `media-rate` | `0` | Media rate in wire bytes/s. `0` keeps the backend default. |
+| `port` | `5001` | Server port (kernel GMTP port or UDP port). |
 | `close-socket` | `true` | Close sockets when the element stops. |
 
 Sinks (`gmtpserversink`, `gmtpclientsink`):
@@ -110,6 +122,16 @@ Replay an MPEG-TS file in real time (paced by its PCR):
 ```sh
 gst-launch-1.0 -e filesrc location=clip.ts ! tsparse set-timestamps=true alignment=7 \
   ! gmtpserversink port=5001 sync=true
+```
+
+GMTP-over-UDP (no kernel module):
+
+```sh
+gst-launch-1.0 -e videotestsrc is-live=true num-buffers=60 !   video/x-raw,width=320,height=240 ! x264enc tune=zerolatency !   mpegtsmux alignment=7 !   gmtpserversink transport=udp port=61230 wait-connections=true
+```
+
+```sh
+gst-launch-1.0 gmtpclientsrc transport=udp host=127.0.0.1 port=61230   caps="video/mpegts,systemstream=true,packetsize=188"   ! tsdemux ! h264parse ! avdec_h264 ! autovideosink
 ```
 
 ## Limits

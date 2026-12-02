@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 /*
- * gst-plugin-gmtp: shared socket helpers for the GMTP elements.
+ * gst-plugin-gmtp: shared helpers and transport dispatch (kernel or
+ * libgmtp) for the GMTP elements.
  *
  * Copyright (C) 2007-2026 Leandro Melo de Sales <leandroal@gmail.com>
  *
@@ -14,282 +15,259 @@
 #include "config.h"
 #endif
 
-#include "gstgmtp.h"
+#include "gstgmtp_backend.h"
 
 #include <errno.h>
-#include <poll.h>
-#include <sys/socket.h>
-#include <sys/time.h>
+#include <string.h>
 
 #define GST_CAT_DEFAULT gmtp_debug
 
-gchar *
-gst_gmtp_host_to_ip (GstElement * element, const gchar * host)
+static const GEnumValue transport_values[] = {
+  {GST_GMTP_TRANSPORT_AUTO, "Automatic (kernel on Linux when available, else UDP)",
+        "auto"},
+  {GST_GMTP_TRANSPORT_KERNEL, "Linux kernel SOCK_GMTP sockets", "kernel"},
+  {GST_GMTP_TRANSPORT_UDP, "Portable libgmtp (GMTP-over-UDP)", "udp"},
+  {0, NULL, NULL}
+};
+
+GType
+gst_gmtp_transport_get_type (void)
 {
-  struct addrinfo hints, *res = NULL;
-  struct in_addr addr;
-  char buf[INET_ADDRSTRLEN];
-  gchar *ip;
+  static gsize type = 0;
 
-  if (inet_aton (host, &addr))
-    return g_strdup (host);
-
-  memset (&hints, 0, sizeof (hints));
-  hints.ai_family = AF_INET;
-  if (getaddrinfo (host, NULL, &hints, &res) != 0 || res == NULL) {
-    GST_ELEMENT_ERROR (element, RESOURCE, NOT_FOUND, (NULL),
-        ("Could not find IP address for host \"%s\".", host));
-    return NULL;
+  if (g_once_init_enter (&type)) {
+    GType t = g_enum_register_static ("GstGMTPTransport", transport_values);
+    g_once_init_leave (&type, t);
   }
-  inet_ntop (AF_INET, &((struct sockaddr_in *) res->ai_addr)->sin_addr, buf,
-      sizeof (buf));
-  ip = g_strdup (buf);
-  freeaddrinfo (res);
-  return ip;
+  return type;
 }
 
-static void
-gst_gmtp_apply_sockopts (GstElement * element, int fd,
+GstGMTPConn *
+gst_gmtp_conn_alloc (GstGMTPTransport kind)
+{
+  GstGMTPConn *c = g_new0 (GstGMTPConn, 1);
+
+  c->kind = kind;
+#ifdef HAVE_GMTP_KERNEL
+  c->fd = -1;
+#endif
+  return c;
+}
+
+static GstGMTPTransport
+resolve_transport (GstElement * element, const GstGMTPSockOpts * o)
+{
+  GstGMTPTransport want = o ? o->transport : GST_GMTP_TRANSPORT_AUTO;
+
+  if (want == GST_GMTP_TRANSPORT_KERNEL) {
+#ifndef HAVE_GMTP_KERNEL
+    GST_ELEMENT_ERROR (element, RESOURCE, OPEN_READ_WRITE, (NULL),
+        ("transport=kernel was requested, but this build of gst-plugin-gmtp "
+            "does not include the Linux kernel backend."));
+    return (GstGMTPTransport) - 1;
+#else
+    return GST_GMTP_TRANSPORT_KERNEL;
+#endif
+  }
+  if (want == GST_GMTP_TRANSPORT_UDP) {
+#ifndef HAVE_LIBGMTP
+    GST_ELEMENT_ERROR (element, RESOURCE, OPEN_READ_WRITE, (NULL),
+        ("transport=udp was requested, but this build of gst-plugin-gmtp "
+            "does not include the libgmtp backend."));
+    return (GstGMTPTransport) - 1;
+#else
+    return GST_GMTP_TRANSPORT_UDP;
+#endif
+  }
+
+  /* auto: a configured relay is a libgmtp concept, so prefer UDP. */
+  if (o && o->relay && o->relay[0] != '\0') {
+#ifdef HAVE_LIBGMTP
+    return GST_GMTP_TRANSPORT_UDP;
+#else
+    GST_ELEMENT_ERROR (element, RESOURCE, OPEN_READ_WRITE, (NULL),
+        ("the relay property is set, but this build has no libgmtp backend."));
+    return (GstGMTPTransport) - 1;
+#endif
+  }
+#ifdef HAVE_GMTP_KERNEL
+  if (gst_gmtp_kernel_probe ())
+    return GST_GMTP_TRANSPORT_KERNEL;
+#endif
+#ifdef HAVE_LIBGMTP
+  return GST_GMTP_TRANSPORT_UDP;
+#endif
+  GST_ELEMENT_ERROR (element, RESOURCE, OPEN_READ_WRITE, (NULL),
+      ("no GMTP transport is available in this build of gst-plugin-gmtp."));
+  return (GstGMTPTransport) - 1;
+}
+
+GstGMTPConn *
+gst_gmtp_conn_listen (GstElement * element, int port,
     const GstGMTPSockOpts * o)
 {
-  char flow[GMTP_FLOWNAME_LEN];
-  int v;
+  GstGMTPTransport t = resolve_transport (element, o);
 
-  memset (flow, 0, sizeof (flow));
-  if (o->flowname)
-    memcpy (flow, o->flowname, MIN (strlen (o->flowname), sizeof (flow)));
-  if (setsockopt (fd, SOL_GMTP, GMTP_SOCKOPT_FLOWNAME, flow, sizeof (flow)) < 0)
-    GST_WARNING_OBJECT (element, "setsockopt FLOWNAME failed: %s",
-        g_strerror (errno));
-
-  if (o->max_tx_rate > 0) {
-    v = (int) MIN (o->max_tx_rate, (guint) G_MAXINT);
-    if (setsockopt (fd, SOL_GMTP, GMTP_SOCKOPT_MAX_TX_RATE, &v, sizeof (v)) < 0)
-      GST_WARNING_OBJECT (element, "setsockopt MAX_TX_RATE failed: %s",
-          g_strerror (errno));
-  }
-  if (o->media_rate > 0) {
-    v = (int) MIN (o->media_rate, (guint) G_MAXINT);
-    if (setsockopt (fd, SOL_GMTP, GMTP_SOCKOPT_MEDIA_RATE, &v, sizeof (v)) < 0)
-      GST_WARNING_OBJECT (element, "setsockopt MEDIA_RATE failed: %s",
-          g_strerror (errno));
-  }
+  if ((int) t < 0)
+    return NULL;
+#ifdef HAVE_GMTP_KERNEL
+  if (t == GST_GMTP_TRANSPORT_KERNEL)
+    return gst_gmtp_kernel_listen (element, port, o);
+#endif
+#ifdef HAVE_LIBGMTP
+  if (t == GST_GMTP_TRANSPORT_UDP)
+    return gst_gmtp_udp_listen (element, port, o);
+#endif
+  return NULL;
 }
 
-gint
-gst_gmtp_create_socket (GstElement * element, const GstGMTPSockOpts * o)
+GstGMTPConn *
+gst_gmtp_conn_accept (GstElement * element, GstGMTPConn * listen,
+    gint timeout_ms)
 {
-  int proto = gmtp_ipproto ();
-  int fd = socket (AF_INET, SOCK_GMTP, proto);
-
-  if (fd < 0) {
-    GST_ELEMENT_ERROR (element, RESOURCE, OPEN_READ_WRITE, (NULL),
-        ("socket(AF_INET, SOCK_GMTP=%d, IPPROTO_GMTP=%d) failed: %s. "
-            "Is this a kernel with CONFIG_GMTP on the same IP protocol "
-            "(100 by default, 254 with GMTP_IPPROTO=254)?", SOCK_GMTP, proto,
-            g_strerror (errno)));
-    return -1;
-  }
-  gst_gmtp_apply_sockopts (element, fd, o);
-  return fd;
+  if (!listen)
+    return NULL;
+#ifdef HAVE_GMTP_KERNEL
+  if (listen->kind == GST_GMTP_TRANSPORT_KERNEL)
+    return gst_gmtp_kernel_accept (element, listen, timeout_ms);
+#endif
+#ifdef HAVE_LIBGMTP
+  if (listen->kind == GST_GMTP_TRANSPORT_UDP)
+    return gst_gmtp_udp_accept (element, listen, timeout_ms);
+#endif
+  return NULL;
 }
 
-gint
-gst_gmtp_connect (GstElement * element, const gchar * host, int port,
+GstGMTPConn *
+gst_gmtp_conn_connect (GstElement * element, const gchar * host, int port,
     guint retries, volatile gint * unlock, const GstGMTPSockOpts * o)
 {
-  struct sockaddr_in sin;
-  gchar *ip;
-  guint t;
+  GstGMTPTransport t = resolve_transport (element, o);
 
-  ip = gst_gmtp_host_to_ip (element, host);
-  if (!ip)
-    return -1;
-  memset (&sin, 0, sizeof (sin));
-  sin.sin_family = AF_INET;
-  sin.sin_port = htons (port);
-  inet_pton (AF_INET, ip, &sin.sin_addr);
-
-  for (t = 0; t <= retries; t++) {
-    int fd = gst_gmtp_create_socket (element, o);
-
-    if (fd < 0)
-      break;
-    if (connect (fd, (struct sockaddr *) &sin, sizeof (sin)) == 0) {
-      GST_INFO_OBJECT (element, "connected to %s:%d on try %u", ip, port,
-          t + 1);
-      g_free (ip);
-      return fd;
-    }
-    GST_DEBUG_OBJECT (element, "connect to %s:%d failed (%s), try %u", ip,
-        port, g_strerror (errno), t + 1);
-    close (fd);
-    if (unlock && g_atomic_int_get (unlock))
-      break;
-    if (t < retries)
-      g_usleep (G_USEC_PER_SEC);
-  }
-  GST_ELEMENT_ERROR (element, RESOURCE, OPEN_READ, (NULL),
-      ("Could not connect to GMTP server %s:%d", ip, port));
-  g_free (ip);
-  return -1;
-}
-
-gint
-gst_gmtp_listen (GstElement * element, int port, const GstGMTPSockOpts * o)
-{
-  struct sockaddr_in sin;
-  int one = 1;
-  int fd = gst_gmtp_create_socket (element, o);
-
-  if (fd < 0)
-    return -1;
-  setsockopt (fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof (one));
-  memset (&sin, 0, sizeof (sin));
-  sin.sin_family = AF_INET;
-  sin.sin_port = htons (port);
-  sin.sin_addr.s_addr = htonl (INADDR_ANY);
-  if (bind (fd, (struct sockaddr *) &sin, sizeof (sin)) < 0) {
-    GST_ELEMENT_ERROR (element, RESOURCE, OPEN_READ_WRITE, (NULL),
-        ("bind to port %d failed: %s", port, g_strerror (errno)));
-    close (fd);
-    return -1;
-  }
-  if (listen (fd, GMTP_BACKLOG) < 0) {
-    GST_ELEMENT_ERROR (element, RESOURCE, OPEN_READ_WRITE, (NULL),
-        ("listen failed: %s", g_strerror (errno)));
-    close (fd);
-    return -1;
-  }
-  GST_INFO_OBJECT (element, "GMTP server listening on port %d", port);
-  return fd;
-}
-
-gint
-gst_gmtp_accept (GstElement * element, int listen_fd, gint timeout_ms)
-{
-  struct pollfd p = { listen_fd, POLLIN, 0 };
-  struct sockaddr_in cli;
-  socklen_t len = sizeof (cli);
-  int r, fd;
-
-  r = poll (&p, 1, timeout_ms);
-  if (r <= 0)
-    return -1;
-  fd = accept (listen_fd, (struct sockaddr *) &cli, &len);
-  if (fd < 0) {
-    GST_DEBUG_OBJECT (element, "accept failed: %s", g_strerror (errno));
-    return -1;
-  }
-  GST_INFO_OBJECT (element, "accepted GMTP client fd %d from %s:%d", fd,
-      inet_ntoa (cli.sin_addr), ntohs (cli.sin_port));
-  return fd;
-}
-
-guint
-gst_gmtp_get_mss (GstElement * element, int fd)
-{
-  int mss = 0;
-  socklen_t len = sizeof (mss);
-
-  if (getsockopt (fd, SOL_GMTP, GMTP_SOCKOPT_GET_CUR_MSS, &mss, &len) < 0
-      || mss <= 0 || mss > 65535) {
-    GST_DEBUG_OBJECT (element, "no usable MSS from the socket, assume 1400");
-    return GMTP_MAX_CHUNK_SIZE;
-  }
-  return (guint) mss;
-}
-
-GstFlowReturn
-gst_gmtp_read_buffer (GstElement * element, int fd, guint idle_timeout_s,
-    gboolean have_data, volatile gint * unlock, GstBuffer ** buf)
-{
-  guint8 tmp[GMTP_RECV_BUF_SIZE];
-  gint64 idle_since = g_get_monotonic_time ();
-  ssize_t n;
-
-  *buf = NULL;
-  for (;;) {
-    struct pollfd p = { fd, POLLIN, 0 };
-    int r;
-
-    if (unlock && g_atomic_int_get (unlock))
-      return GST_FLOW_FLUSHING;
-    r = poll (&p, 1, GMTP_POLL_MS);
-    if (r < 0) {
-      if (errno == EINTR)
-        continue;
-      GST_ELEMENT_ERROR (element, RESOURCE, READ, (NULL),
-          ("poll failed: %s", g_strerror (errno)));
-      return GST_FLOW_ERROR;
-    }
-    if (r == 0) {
-      if (idle_timeout_s > 0 && have_data &&
-          g_get_monotonic_time () - idle_since >
-          (gint64) idle_timeout_s * G_USEC_PER_SEC) {
-        GST_INFO_OBJECT (element, "no data for %u s, sending EOS",
-            idle_timeout_s);
-        return GST_FLOW_EOS;
-      }
-      continue;
-    }
-    n = recv (fd, tmp, sizeof (tmp), 0);
-    if (n < 0) {
-      if (errno == EINTR || errno == EAGAIN)
-        continue;
-      GST_ELEMENT_ERROR (element, RESOURCE, READ, (NULL),
-          ("recv failed: %s", g_strerror (errno)));
-      return GST_FLOW_ERROR;
-    }
-    if (n == 0) {
-      GST_INFO_OBJECT (element, "GMTP connection closed by peer, EOS");
-      return GST_FLOW_EOS;
-    }
-    *buf = gst_buffer_new_memdup (tmp, n);
-    return GST_FLOW_OK;
-  }
-}
-
-gssize
-gst_gmtp_send_chunks (GstElement * element, int fd, const guint8 * data,
-    gsize size, guint chunk, guint64 * bytes_out)
-{
-  gssize pkts = 0;
-  gsize off = 0;
-
-  if (chunk == 0 || chunk > GMTP_MAX_CHUNK_SIZE)
-    chunk = GMTP_MAX_CHUNK_SIZE;
-  while (off < size) {
-    gsize len = MIN (chunk, size - off);
-    ssize_t n = send (fd, data + off, len, MSG_NOSIGNAL);
-
-    if (n < 0) {
-      if (errno == EINTR)
-        continue;
-      return -1;
-    }
-    off += n;
-    pkts++;
-    if (bytes_out)
-      *bytes_out += n;
-  }
-  return pkts;
+  if ((int) t < 0)
+    return NULL;
+#ifdef HAVE_GMTP_KERNEL
+  if (t == GST_GMTP_TRANSPORT_KERNEL)
+    return gst_gmtp_kernel_connect (element, host, port, retries, unlock, o);
+#endif
+#ifdef HAVE_LIBGMTP
+  if (t == GST_GMTP_TRANSPORT_UDP)
+    return gst_gmtp_udp_connect (element, host, port, retries, unlock, o);
+#endif
+  return NULL;
 }
 
 void
-gst_gmtp_socket_close (GstElement * element, int *fd)
+gst_gmtp_conn_close (GstElement * element, GstGMTPConn ** conn)
 {
-  if (*fd >= 0) {
-    GST_DEBUG_OBJECT (element, "closing socket %d", *fd);
-    close (*fd);
-    *fd = -1;
+  GstGMTPConn *c;
+
+  if (!conn || !*conn)
+    return;
+  c = *conn;
+#ifdef HAVE_GMTP_KERNEL
+  if (c->kind == GST_GMTP_TRANSPORT_KERNEL)
+    gst_gmtp_kernel_close (element, c);
+#endif
+#ifdef HAVE_LIBGMTP
+  if (c->kind == GST_GMTP_TRANSPORT_UDP)
+    gst_gmtp_udp_close (element, c);
+#endif
+  g_free (c);
+  *conn = NULL;
+}
+
+guint
+gst_gmtp_conn_mss (GstElement * element, GstGMTPConn * conn)
+{
+  if (!conn)
+    return GMTP_MAX_CHUNK_SIZE;
+#ifdef HAVE_GMTP_KERNEL
+  if (conn->kind == GST_GMTP_TRANSPORT_KERNEL)
+    return gst_gmtp_kernel_mss (element, conn);
+#endif
+#ifdef HAVE_LIBGMTP
+  if (conn->kind == GST_GMTP_TRANSPORT_UDP)
+    return gst_gmtp_udp_mss (element, conn);
+#endif
+  return GMTP_MAX_CHUNK_SIZE;
+}
+
+int
+gst_gmtp_conn_native_fd (const GstGMTPConn * conn)
+{
+#ifdef HAVE_GMTP_KERNEL
+  if (conn && conn->kind == GST_GMTP_TRANSPORT_KERNEL)
+    return conn->fd;
+#endif
+  (void) conn;
+  return -1;
+}
+
+GstGMTPTransport
+gst_gmtp_conn_transport (const GstGMTPConn * conn)
+{
+  return conn ? conn->kind : GST_GMTP_TRANSPORT_AUTO;
+}
+
+const gchar *
+gst_gmtp_conn_errstr (const GstGMTPConn * conn)
+{
+#ifdef HAVE_LIBGMTP
+  if (conn && conn->kind == GST_GMTP_TRANSPORT_UDP)
+    return gmtp_lib_strerror (conn->last_err);
+#endif
+  (void) conn;
+  return g_strerror (errno);
+}
+
+GstFlowReturn
+gst_gmtp_conn_read_buffer (GstElement * element, GstGMTPConn * conn,
+    guint idle_timeout_s, gboolean have_data, volatile gint * unlock,
+    GstBuffer ** buf)
+{
+  if (!conn) {
+    GST_ELEMENT_ERROR (element, RESOURCE, READ, (NULL),
+        ("GMTP connection is not open"));
+    return GST_FLOW_ERROR;
   }
+#ifdef HAVE_GMTP_KERNEL
+  if (conn->kind == GST_GMTP_TRANSPORT_KERNEL)
+    return gst_gmtp_kernel_read_buffer (element, conn, idle_timeout_s,
+        have_data, unlock, buf);
+#endif
+#ifdef HAVE_LIBGMTP
+  if (conn->kind == GST_GMTP_TRANSPORT_UDP)
+    return gst_gmtp_udp_read_buffer (element, conn, idle_timeout_s, have_data,
+        unlock, buf);
+#endif
+  return GST_FLOW_ERROR;
+}
+
+gssize
+gst_gmtp_conn_send_chunks (GstElement * element, GstGMTPConn * conn,
+    const guint8 * data, gsize size, guint chunk, guint64 * bytes_out)
+{
+  if (!conn)
+    return -1;
+#ifdef HAVE_GMTP_KERNEL
+  if (conn->kind == GST_GMTP_TRANSPORT_KERNEL)
+    return gst_gmtp_kernel_send_chunks (element, conn, data, size, chunk,
+        bytes_out);
+#endif
+#ifdef HAVE_LIBGMTP
+  if (conn->kind == GST_GMTP_TRANSPORT_UDP)
+    return gst_gmtp_udp_send_chunks (element, conn, data, size, chunk,
+        bytes_out);
+#endif
+  return -1;
 }
 
 void
 gst_gmtp_sockopts_clear (GstGMTPSockOpts * o)
 {
   g_clear_pointer (&o->flowname, g_free);
+  g_clear_pointer (&o->relay, g_free);
 }
 
 void
@@ -298,6 +276,8 @@ gst_gmtp_sockopts_init (GstGMTPSockOpts * o)
   o->flowname = g_strdup (GMTP_DEFAULT_FLOWNAME);
   o->max_tx_rate = GMTP_DEFAULT_MAX_TX_RATE;
   o->media_rate = GMTP_DEFAULT_MEDIA_RATE;
+  o->transport = GST_GMTP_TRANSPORT_AUTO;
+  o->relay = g_strdup ("");
 }
 
 void
@@ -310,13 +290,24 @@ gst_gmtp_install_sockopt_properties (GObjectClass * klass)
           G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
   g_object_class_install_property (klass, GMTP_PROP_MAX_TX_RATE,
       g_param_spec_uint ("max-tx-rate", "Max TX rate",
-          "GMTP_SOCKOPT_MAX_TX_RATE in bytes/s (0 = kernel default, "
-          "unlimited)", 0, G_MAXINT, GMTP_DEFAULT_MAX_TX_RATE,
+          "Maximum transmit rate in bytes/s (0 = backend default, unlimited)",
+          0, G_MAXINT, GMTP_DEFAULT_MAX_TX_RATE,
           G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
   g_object_class_install_property (klass, GMTP_PROP_MEDIA_RATE,
       g_param_spec_uint ("media-rate", "Media rate",
-          "GMTP_SOCKOPT_MEDIA_RATE in bytes/s on the wire (0 = kernel "
-          "default)", 0, G_MAXINT, GMTP_DEFAULT_MEDIA_RATE,
+          "Media rate in bytes/s on the wire (0 = backend default)",
+          0, G_MAXINT, GMTP_DEFAULT_MEDIA_RATE,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
+  g_object_class_install_property (klass, GMTP_PROP_TRANSPORT,
+      g_param_spec_enum ("transport", "Transport",
+          "Socket backend: auto (kernel on Linux when available, else "
+          "GMTP-over-UDP), kernel, or udp", GST_TYPE_GMTP_TRANSPORT,
+          GST_GMTP_TRANSPORT_AUTO, G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
+  g_object_class_install_property (klass, GMTP_PROP_RELAY,
+      g_param_spec_string ("relay", "Relay",
+          "GMTP-over-UDP relay endpoint as host:port or [IPv6]:port. When "
+          "set, clients connect through this relay and transport=auto "
+          "selects the libgmtp backend. Empty disables it", "",
           G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
 }
 
@@ -339,6 +330,15 @@ gst_gmtp_sockopts_set_property (GstGMTPSockOpts * o, guint prop_id,
     case GMTP_PROP_MEDIA_RATE:
       o->media_rate = g_value_get_uint (value);
       return TRUE;
+    case GMTP_PROP_TRANSPORT:
+      o->transport = g_value_get_enum (value);
+      return TRUE;
+    case GMTP_PROP_RELAY:{
+      const gchar *s = g_value_get_string (value);
+      g_free (o->relay);
+      o->relay = g_strdup (s ? s : "");
+      return TRUE;
+    }
     default:
       return FALSE;
   }
@@ -357,6 +357,12 @@ gst_gmtp_sockopts_get_property (const GstGMTPSockOpts * o, guint prop_id,
       return TRUE;
     case GMTP_PROP_MEDIA_RATE:
       g_value_set_uint (value, o->media_rate);
+      return TRUE;
+    case GMTP_PROP_TRANSPORT:
+      g_value_set_enum (value, o->transport);
+      return TRUE;
+    case GMTP_PROP_RELAY:
+      g_value_set_string (value, o->relay ? o->relay : "");
       return TRUE;
     default:
       return FALSE;

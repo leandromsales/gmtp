@@ -3,6 +3,7 @@ plugin_LTLIBRARIES = libgstgmtp.la
 
 libgstgmtp_la_SOURCES = gstgmtpplugin.c \
 	gstgmtp.c \
+	gstgmtp_kernel.c \
 	gstgmtpserversink.c \
 	gstgmtpserversrc.c \
 	gstgmtpclientsink.c \
@@ -14,6 +15,7 @@ libgstgmtp_la_LDFLAGS = $(GST_PLUGIN_LDFLAGS)
 libgstgmtp_la_LIBTOOLFLAGS = --tag=disable-static
 
 noinst_HEADERS = gstgmtp.h \
+	gstgmtp_backend.h \
 	gstgmtp_common.h \
 	gstgmtpserversink.h \
 	gstgmtpserversrc.h \

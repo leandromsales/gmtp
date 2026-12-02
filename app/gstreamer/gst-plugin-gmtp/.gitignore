@@ -20,3 +20,4 @@ stamp-*
 build-aux/
 *.o
 src/*.so
+/build/
