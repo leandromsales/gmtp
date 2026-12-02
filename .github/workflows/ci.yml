@@ -91,7 +91,14 @@ jobs:
       matrix:
         toolset: [msvc, clangcl]
     steps:
+      # The full tree contains files with reserved Windows names (for example
+      # aux.c in the vendored kernel history), so check out only what is needed.
       - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            tests
+            hal
+            linux/patches/host-linux-net-next-latest/include
       - name: Configure and build (/W4 /WX)
         shell: pwsh
         run: |
