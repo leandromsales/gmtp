@@ -26,4 +26,8 @@ exclude = [
   '^https://www\.gnu\.org/',
   '^https://www\.fsf\.org/',
   '^https://www\.planalto\.gov\.br/',
+  # Gitiles HTML pages often return HTTP 503 to CI runners; the ACK URLs in the
+  # Android GKI study were opened on 2026-12-02 and are also fetched as TEXT/JSON
+  # by os/android/gki/check_kmi_symbols.py.
+  '^https://android\.googlesource\.com/',
 ]
