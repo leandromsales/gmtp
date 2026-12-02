@@ -1,6 +1,10 @@
 # In-tree GMTP. Objects are linked into the kernel image or into liblinux.so.
 # Shared portable core and the Linux HAL adapter (#71) are compiled here.
 ccflags-y += -std=gnu11 -DGMTP_HAL_ENV_LINUX_KERNEL
+# PREEMPT_RT + PROVE_LOCKING + DEBUG_SPINLOCK maps spinlock_t to an
+# rt_mutex plus lockdep maps, so gmtp_linux_lock no longer fits in the
+# default 128-byte gmtp_hal_lock_t (ADR-0001 allows a -D override).
+ccflags-y += -DGMTP_HAL_LOCK_STORAGE_WORDS=32
 ccflags-y += -I$(src)/core/include -I$(src)/hal -I$(src)/os-linux
 
 obj-$(CONFIG_GMTP) += gmtp.o gmtp_ipv4.o

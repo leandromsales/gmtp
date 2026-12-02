@@ -13,7 +13,10 @@ Issue #71: the in-tree `net/gmtp` module consumes the shared portable
 
 `gmtp/gmtp.sh --apply` also symlinks `core/`, `hal/include/gmtp_hal.h` and
 this directory into `linux/*/.../net/gmtp/` (`core/`, `hal/`, `os-linux/`).
-The Makefile compiles them as part of `gmtp.o`.
+The Makefile compiles them as part of `gmtp.o`, and sets
+`GMTP_HAL_LOCK_STORAGE_WORDS=32` so `spinlock_t` still fits on a
+PREEMPT_RT + lockdep + `DEBUG_SPINLOCK` build (K1), where the default
+128-byte lock storage is too small.
 
 ## NF_REPEAT
 

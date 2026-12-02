@@ -60,6 +60,9 @@ struct gmtp_linux_work {
 
 GMTP_HAL_STATIC_ASSERT(sizeof(struct gmtp_linux_timer) <= sizeof(gmtp_hal_timer_t),
 		       "timer_list does not fit GMTP_HAL_TIMER_STORAGE");
+/* On K1 (PREEMPT_RT + lockdep + DEBUG_SPINLOCK) this exceeds 128 bytes;
+ * the in-tree Makefile sets GMTP_HAL_LOCK_STORAGE_WORDS=32 (256 bytes).
+ */
 GMTP_HAL_STATIC_ASSERT(sizeof(struct gmtp_linux_lock) <= sizeof(gmtp_hal_lock_t),
 		       "spinlock_t does not fit GMTP_HAL_LOCK_STORAGE");
 GMTP_HAL_STATIC_ASSERT(sizeof(struct gmtp_linux_work) <= sizeof(gmtp_hal_work_t),
