@@ -1,0 +1,5 @@
+# Documentation toolchain for mkdocs.yml (pinned; update deliberately).
+# mkdocs-material prints that it reaches end of life on 2027-05-05 and names
+# Zensical as its successor; evaluate the migration before that date.
+mkdocs==1.6.1
+mkdocs-material==9.8.2

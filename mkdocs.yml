@@ -1,0 +1,50 @@
+# GMTP documentation site (issue #69). Build: mkdocs build --strict
+site_name: GMTP documentation
+site_description: Global Media Transmission Protocol - platforms, architecture and decisions
+repo_url: https://github.com/leandromsales/gmtp
+edit_uri: edit/main/docs/
+docs_dir: docs
+# Do not use the default "site" directory: site/ holds the 2014 project page.
+site_dir: site-build
+strict: true
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - content.code.copy
+
+markdown_extensions:
+  - tables
+  - admonition
+  - toc:
+      permalink: true
+
+validation:
+  nav:
+    omitted_files: warn
+    not_found: warn
+  links:
+    not_found: warn
+    anchors: warn
+    absolute_links: warn
+    unrecognized_links: warn
+
+# Legacy material under docs/ (dissertation, drafts, PDFs, agent guides) stays
+# in the repository but is not part of the site.
+exclude_docs: |
+  AGENTS.md
+  bot-communication-protocol.md
+  drafts/
+  master-wendell/
+  related/
+  related-work-ccn/
+  setup-instructions/
+  requirements.txt
+
+nav:
+  - Home: index.md
+  - Platforms:
+      - Support matrix: platforms/README.md
+      - Platform document template: platforms/TEMPLATE.md
+      - Adding a platform: platforms/CONTRIBUTING.md
