@@ -881,6 +881,10 @@ static void p_oct5b7(uint8_t *p, size_t *n) { (void)n; p[5] |= 0x80; }
 static void p_oct0b7(uint8_t *p, size_t *n) { (void)n; p[0] |= 0x80; }
 static void p_oct3(uint8_t *p, size_t *n) { (void)n; p[3] |= 0x08; }
 static void p_hdr36(uint8_t *p, size_t *n) { (void)n; p[2] = 36; p[3] = 0; }
+static void p_hdr35(uint8_t *p, size_t *n) { (void)n; p[2] = 35; p[3] = 0; }
+static void p_hdr39(uint8_t *p, size_t *n) { (void)n; p[2] = 39; p[3] = 0; }
+static void p_hdr57(uint8_t *p, size_t *n) { (void)n; p[2] = 57; p[3] = 0; }
+static void p_type31(uint8_t *p, size_t *n) { (void)n; p[0] = (uint8_t)((31 << 2) | 1); }
 static void p_hdrbig(uint8_t *p, size_t *n) { (void)n; p[2] = 41; p[3] = 0; }
 static void p_nr70(uint8_t *p, size_t *n)
 {
@@ -943,9 +947,11 @@ static void negatives(void)
 	emit_raw("NEG-S10-profile2", C_NEGATIVE, "K=0 with unimplemented Inner Profile 2", "S10", udp, ulen);
 
 	/* O1 */
-	o[0] = OPT_PADN; o[1] = 1; o[2] = OPT_PAD1; o[3] = OPT_PAD1;
+	/* the octets after the bad Length are chosen so that a parser that accepted Length 1
+	 * (advancing one octet) would find a valid PADN of Length 3 and reach the end of the options area */
+	o[0] = OPT_PADN; o[1] = 1; o[2] = 3; o[3] = 0;
 	ulen = mk_req(udp, o, 4);
-	emit_raw("NEG-O1-len1", C_NEGATIVE, "PADN with Length 1", "O1", udp, ulen);
+	emit_raw("NEG-O1-len1", C_NEGATIVE, "PADN with Length 1 (followed by octets that would form a valid option if Length 1 were accepted)", "O1", udp, ulen);
 	o[0] = OPT_PATH_TOKEN; o[1] = 10; memset(o + 2, 0xAA, 6);
 	ulen = mk_req(udp, o, 8);
 	emit_raw("NEG-O1-overrun", C_NEGATIVE, "PATH_TOKEN Length 10 in an 8-octet options area", "O1", udp, ulen);
@@ -953,6 +959,9 @@ static void negatives(void)
 	o[0] = 0x10; o[1] = 4; o[2] = 0; o[3] = 0;
 	ulen = mk_req(udp, o, 4);
 	emit_raw("NEG-O2-unknown", C_NEGATIVE, "unknown option type 0x10 (skip bit clear)", "O2", udp, ulen);
+	o[0] = 0x11; o[1] = 4; o[2] = 0; o[3] = 0;
+	ulen = mk_req(udp, o, 4);
+	emit_raw("NEG-O2-unknown-odd", C_NEGATIVE, "unknown option type 0x11 (skip bit clear, low bit set)", "O2", udp, ulen);
 	/* O3 */
 	n = o_token(o); n += o_token(o + n); n += o_pad_to4(o + n, n);
 	ulen = mk_req(udp, o, n);
@@ -1011,6 +1020,8 @@ static void negatives(void)
 	emit_raw("NEG-P2-version2", C_NEGATIVE, "version 2", "P2", udp, ulen);
 	ulen = mk_inner(udp, GMTP_PKT_REQUEST, 0, NULL, 0, p_type21, NULL, 0);
 	emit_raw("NEG-P3-type21", C_NEGATIVE, "type 21 (GMTP_PKT_INVALID)", "P3", udp, ulen);
+	ulen = mk_inner(udp, GMTP_PKT_REQUEST, 0, NULL, 0, p_type31, NULL, 0);
+	emit_raw("NEG-P3-type31", C_NEGATIVE, "type 31 (largest 5-bit value)", "P3", udp, ulen);
 	ulen = mk_inner(udp, GMTP_PKT_REQUEST, 0, NULL, 0, p_oct0b7, NULL, 0);
 	emit_raw("NEG-P4-octet0-bit7", C_NEGATIVE, "padding bit 7 of octet 0 set", "P4", udp, ulen);
 	ulen = mk_inner(udp, GMTP_PKT_REQUEST, 0, NULL, 0, p_oct1, NULL, 0);
@@ -1025,6 +1036,10 @@ static void negatives(void)
 		struct gmtp_hdr_data d = {.tstamp = 1};
 		ulen = mk_inner(udp, GMTP_PKT_DATA, 0, &d, sizeof(d), p_hdr36, NULL, 0);
 		emit_raw("NEG-P5-hdrlen-min", C_NEGATIVE, "DATA with hdrlen 36 (< 40)", "P5", udp, ulen);
+		ulen = mk_inner(udp, GMTP_PKT_REQUEST, 0, NULL, 0, p_hdr35, NULL, 0);
+		emit_raw("NEG-P5-hdrlen-35", C_NEGATIVE, "REQUEST (no variable part) with hdrlen 35, one below the fixed header", "P5", udp, ulen);
+		ulen = mk_inner(udp, GMTP_PKT_DATA, 0, &d, sizeof(d), p_hdr39, NULL, 0);
+		emit_raw("NEG-P5-hdrlen-39", C_NEGATIVE, "DATA with hdrlen 39, one below the minimum 40", "P5", udp, ulen);
 		ulen = mk_inner(udp, GMTP_PKT_DATA, 0, &d, sizeof(d), p_hdrbig, NULL, 0);
 		emit_raw("NEG-P5-hdrlen-over", C_NEGATIVE, "DATA with hdrlen 41 > inner length 40", "P5", udp, ulen);
 	}
@@ -1044,6 +1059,15 @@ static void negatives(void)
 		ulen = mk_inner(udp, GMTP_PKT_ROUTE_NOTIFY, 0, v2, 22, p_nr2short, NULL, 0);
 	}
 	emit_raw("NEG-P6-hdrlen-short", C_NEGATIVE, "ROUTE_NOTIFY with nrelays 2 but hdrlen 58 (one entry)", "P6", udp, ulen);
+	{
+		struct fields g;
+		uint8_t v2[64];
+		base(&g, GMTP_PKT_ROUTE_NOTIFY, 0);
+		memset(v2, 0, sizeof(v2));
+		relay_list_var(v2, &g, 0, 1, NULL);
+		ulen = mk_inner(udp, GMTP_PKT_ROUTE_NOTIFY, 0, v2, 22, p_hdr57, NULL, 0);
+		emit_raw("NEG-P6-hdrlen-1short", C_NEGATIVE, "ROUTE_NOTIFY with one relay and hdrlen 57, one octet below 38 + 20", "P6", udp, ulen);
+	}
 
 	/* A1: ADDR6 semantic errors */
 	{
@@ -1394,7 +1418,7 @@ static void negatives_more(void)
 	emit_raw("NEG-A1-id2-ipv4-nonzero", C_NEGATIVE, "ADDR6 field id 2 while mcst_addr is not 0.0.0.0", "A1", udp, ulen);
 	{
 		struct fields g;
-		uint8_t pl[20];
+		uint8_t pl[24];
 		struct gmtp_hdr_relay r;
 		base(&g, GMTP_PKT_REGISTER_REPLY, 0);
 		memset(v2, 0, sizeof(v2));
@@ -1407,6 +1431,11 @@ static void negatives_more(void)
 		n = o_addr6(o, 4, 0, "2001:db8::51");
 		ulen = mk_inner(udp, GMTP_PKT_REGISTER_REPLY, 0, v2, 22, NULL, o, n);
 		emit_raw("NEG-A1-id4-ipv4-nonzero", C_NEGATIVE, "ADDR6 field id 4 while that relay_ip is not 0.0.0.0", "A1", udp, ulen);
+		/* the non-zero relay_ip is the first of two entries (more octets follow it) */
+		memset(v2, 0, sizeof(v2));
+		relay_list_var(v2, &g, 0, 2, NULL);
+		ulen = mk_inner(udp, GMTP_PKT_REGISTER_REPLY, 0, v2, 42, NULL, o, n);
+		emit_raw("NEG-A1-id4-ipv4-nonzero-first-of-2", C_NEGATIVE, "ADDR6 field id 4 Index 0 while that relay_ip is not 0.0.0.0 and a second relay entry follows", "A1", udp, ulen);
 
 		/* field id 5 without a relay entry in the payload; with a non-zero one; index 1 */
 		n = o_addr6(o, 5, 0, "2001:db8::51");
@@ -1428,6 +1457,36 @@ static void negatives_more(void)
 			n = o_addr6(o, 5, 1, "2001:db8::51");
 			ulen = encap(udp, SHIM_F_C, PROFILE_V1_LEGACY, o, n, pk2, gl);
 			emit_raw("NEG-A1-id5-index1", C_NEGATIVE, "ADDR6 field id 5 with Index 1", "A1", udp, ulen);
+			/* a non-zero relay_ip with one more octet of payload after the entry */
+			relay_entry(&r, 0x60, ip4("10.0.0.1"));
+			memcpy(pl, &r, 20);
+			pl[20] = 0x55;
+			gl = build(pk2, &h, NULL, 0, pl, 21);
+			n = o_addr6(o, 5, 0, "2001:db8::51");
+			ulen = encap(udp, SHIM_F_C, PROFILE_V1_LEGACY, o, n, pk2, gl);
+			emit_raw("NEG-A1-id5-ipv4-nonzero-trailing", C_NEGATIVE, "ADDR6 field id 5 with a non-zero relay_ip and one more payload octet after the entry", "A1", udp, ulen);
+			relay_entry(&r, 0x60, 0);
+			memcpy(pl, &r, 20);
+			/* the payload holds 19 octets: one short of a relay entry */
+			relay_entry(&r, 0x60, 0);
+			memcpy(pl, &r, 20);
+			gl = build(pk2, &h, NULL, 0, pl, 19);
+			n = o_addr6(o, 5, 0, "2001:db8::51");
+			ulen = encap(udp, SHIM_F_C, PROFILE_V1_LEGACY, o, n, pk2, gl);
+			emit_raw("NEG-A1-id5-payload19", C_NEGATIVE, "ADDR6 field id 5 and a 19-octet payload (one octet short of a relay entry)", "A1", udp, ulen);
+			/* odd hdrlen (one octet of header extension) and relay_ip 0.0.0.1 */
+			memset(pl, 0, 20);
+			pl[19] = 1;
+			h.ext_len = 1;
+			gl = build(pk2, &h, NULL, 0, pl, 20);
+			h.ext_len = 0;
+			ulen = encap(udp, SHIM_F_C, PROFILE_V1_LEGACY, o, n, pk2, gl);
+			emit_raw("NEG-A1-id5-odd-hdrlen", C_NEGATIVE, "ADDR6 field id 5 with hdrlen 37 (odd) and a payload relay_ip of 0.0.0.1", "A1", udp, ulen);
+			/* the same entry with relay_ip 0.0.0.0 and exactly 20 octets of payload is valid */
+			pl[19] = 0;
+			gl = build(pk2, &h, NULL, 0, pl, 20);
+			ulen = encap(udp, SHIM_F_C, PROFILE_V1_LEGACY, o, n, pk2, gl);
+			emit_raw("BOUNDARY-ADDR6-id5-payload20", C_BOUNDARY, "ADDR6 field id 5 with exactly one relay entry (20 octets) as payload, relay_ip 0.0.0.0", NULL, udp, ulen);
 		}
 	}
 
@@ -1481,7 +1540,11 @@ static void scn_forward(const char *name, const char *kind, const char *desc, co
 	printf("}");
 }
 
-static void scn_boot(const char *name, const char *desc, const char *rule, int maxn, int nent, int has_hc,
+/* a reporter entry: <relay, h_c, reporter GMTP port>, the seq of the ELECT_REQUEST that created it, idle time */
+#define ENT(hc, seq, idle) "{\"h_c\": " #hc ", \"seq\": " #seq ", \"idle_ms\": " #idle "}"
+#define IDLE_TIMEOUT_MS 75000 /* 3 x KEEPALIVE_INTERVAL (25 s), spec 7.2 */
+
+static void scn_boot(const char *name, const char *desc, const char *rule, int maxn, const char *entries,
 		     const char *from, const uint8_t *in, size_t inlen, const char *action,
 		     int code, const uint8_t *reply, size_t replylen)
 {
@@ -1489,20 +1552,110 @@ static void scn_boot(const char *name, const char *desc, const char *rule, int m
 	flow_hex(fl);
 	head(name, C_SCENARIO, desc, rule);
 	printf(", \"kind\": \"reporter-bootstrap\",\n     \"reporter_state\": {\"relay_endpoint\": \"" RELAY_EP
-	       "\", \"local_gmtp_port\": 61234, \"flowname\": \"%s\", \"max_nclients\": %d, \"entries\": [",
-	       fl, maxn);
-	{
-		int i;
-		for (i = 0; i < nent; i++)
-			printf("%s{\"h_c\": %d}", i ? ", " : "", (i == 0 && has_hc) ? 52113 : 40001 + i);
-	}
-	printf("]},\n     \"from\": \"%s\",\n     \"udp_payload_hex\": ", from);
+	       "\", \"local_gmtp_port\": 61234, \"flowname\": \"%s\", \"max_nclients\": %d, "
+	       "\"idle_timeout_ms\": %d, \"entries\": [%s]},\n     \"from\": \"%s\",\n     \"udp_payload_hex\": ",
+	       fl, maxn, IDLE_TIMEOUT_MS, entries, from);
 	hex(in, inlen);
 	printf(",\n     \"action\": \"%s\"", action);
 	if (reply) {
 		printf(",\n     \"elect_code\": %d,\n     \"reply_udp_payload_hex\": ", code);
 		hex(reply, replylen);
 	}
+	printf("}");
+}
+
+/* client side of the reporter bootstrap (8.5 step 3a): REJECT and no answer */
+#define CLIENT_JSON                                                                               \
+	"{\"relay_endpoint\": \"" RELAY_EP "\", \"client_gmtp_port\": 49200, \"request_dport\": 2000, " \
+	"\"h_r\": 49300, \"flowname\": \"%s\", \"elect_request_interval_ms\": 1000, "                \
+	"\"elect_request_retries\": 3}"
+#define RELAY_SETUP_JSON                                                                          \
+	"{\"pairings\": [" PAIR_JSON("49200") "], \"setup_timeout_ms\": 10000, \"cooldown_ms\": 60000}"
+
+static void scn_client_common(const char *name, const char *desc, const char *kcase)
+{
+	char fl[40];
+	flow_hex(fl);
+	head(name, C_SCENARIO, desc, NULL);
+	printf(", \"kind\": \"client-bootstrap\", \"case\": \"%s\",\n     \"client_state\": " CLIENT_JSON ",\n"
+	       "     \"relay_state\": " RELAY_SETUP_JSON, kcase, fl);
+}
+
+static void scn_client(void)
+{
+	static uint8_t req[MAXPKT], rpl_rep[MAXPKT], rpl_cli[MAXPKT], ackd[MAXPKT];
+	uint8_t o[64], o2[64];
+	size_t n, rl, a1, a2, al;
+	struct gmtp_hdr_elect_request er;
+	struct gmtp_hdr_elect_response rs;
+	struct gmtp_hdr_ack ack = {.orig_tstamp = 1000u};
+	int i;
+
+	memset(&er, 0, sizeof(er));
+	fill(er.relay_id, 16, 0x30);
+	/* the client's first ELECT_REQUEST (and every retransmission: same bytes, same seq) */
+	n = o_token(o); n += o_channel(o + n, 49300); n += o_pad_to4(o + n, n);
+	pk_seq = 0;
+	rl = pk(req, GMTP_PKT_ELECT_REQUEST, 49200, 49300, &er, sizeof(er), NULL, 0, o, n);
+	/* the fallback ACK to the relay: no CHANNEL, dport = the REQUEST's dport */
+	n = o_token(o); n += o_pad_to4(o + n, n);
+	al = pk(ackd, GMTP_PKT_ACK, 49200, 2000, &ack, sizeof(ack), NULL, 0, o, n);
+
+	/* the reporter's answer, as the relay receives it and as it forwards it: REJECT, then ACCEPT */
+	for (i = 0; i < 2; i++) {
+		int acc = i == 1;
+		static uint8_t chan_ack[MAXPKT];
+		size_t cl;
+
+		memset(&rs, 0, sizeof(rs)); rs.elect_code = acc ? GMTP_ELECT_ACCEPT : GMTP_ELECT_REJECT;
+		pk_seq = 1 + GMTP_PKT_ELECT_REQUEST;
+		n = o_channel(o, 52113); n += o_pad_to4(o + n, n);
+		a1 = pk(rpl_rep, GMTP_PKT_ELECT_RESPONSE, 61234, 52113, &rs, sizeof(rs), NULL, 0, o, n);
+		n = o_channel(o2, 49300); n += o_pad_to4(o2 + n, n);
+		a2 = pk(rpl_cli, GMTP_PKT_ELECT_RESPONSE, 49300, 49200, &rs, sizeof(rs), NULL, 0, o2, n);
+		pk_seq = 0;
+		/* ACCEPT: the next ACK goes through the channel */
+		n = o_token(o); n += o_channel(o + n, 49300); n += o_pad_to4(o + n, n);
+		cl = pk(chan_ack, GMTP_PKT_ACK, 49200, 49300, &ack, sizeof(ack), NULL, 0, o, n);
+		scn_client_common(acc ? "CLIENT-ACCEPT" : "CLIENT-REJECT",
+				  acc ? "the reporter answers ACCEPT: the relay forwards it to the client and stops the setup timer; the client keeps the reporter socket and sends its next ACK "
+					"through the channel (dport H_r, CHANNEL H_r)"
+				      : "the reporter answers REJECT: the relay forwards it to the client (sport H_r, dport the client's port) and marks the pairing failed "
+					"(handles freed, not reused for 60 s); the client closes the reporter socket and its next ACK goes to the relay: dport = the REQUEST's dport 2000, no CHANNEL",
+				  acc ? "accept" : "reject");
+		printf(",\n     \"from\": \"" REPORTER_EP "\",\n     \"udp_payload_hex\": ");
+		hex(rpl_rep, a1);
+		printf(",\n     \"forwarded_to\": \"" CLIENT_EP "\",\n     \"forwarded_udp_payload_hex\": ");
+		hex(rpl_cli, a2);
+		if (acc)
+			printf(",\n     \"client_action\": \"open-channel\","
+			       "\n     \"relay_after\": {\"pairing\": \"established\", \"setup_timer_stopped\": true},");
+		else
+			printf(",\n     \"client_action\": \"close-channel-fallback\","
+			       "\n     \"relay_after\": {\"pairing\": \"failed\", \"handles_free\": true, \"handles_reusable_after_ms\": 60000},");
+		printf("\n     \"client_next_ack_to\": \"" RELAY_EP "\",\n     \"client_next_ack_udp_payload_hex\": ");
+		if (acc)
+			hex(chan_ack, cl);
+		else
+			hex(ackd, al);
+		printf("}");
+	}
+
+	/* no answer: 4 transmissions 1000 ms apart, then give up after one more interval */
+	scn_client_common("CLIENT-NO-ANSWER",
+			  "the client's ELECT_REQUEST is never answered (for example it was discarded by rule B1): it sends the identical datagram at 0, 1000, 2000 and 3000 ms, "
+			  "gives up at 4000 ms, closes the reporter socket and sends its next ACK to the relay; the relay's setup timer (10000 ms) then marks the pairing failed",
+			  "no-answer");
+	printf(",\n     \"from\": \"" CLIENT_EP "\",\n     \"client_sends\": [");
+	for (i = 0; i < 4; i++) {
+		printf("%s{\"t_ms\": %d, \"to\": \"" RELAY_EP "\", \"udp_payload_hex\": ", i ? ",\n       " : "\n       ", i * 1000);
+		hex(req, rl);
+		printf("}");
+	}
+	printf("],\n     \"give_up_at_ms\": 4000,\n     \"client_action\": \"close-channel-fallback\","
+	       "\n     \"relay_after\": {\"pairing\": \"failed\", \"handles_free\": true, \"handles_reusable_after_ms\": 60000, \"failed_by\": \"setup-timeout\"},"
+	       "\n     \"client_next_ack_to\": \"" RELAY_EP "\",\n     \"client_next_ack_udp_payload_hex\": ");
+	hex(ackd, al);
 	printf("}");
 }
 
@@ -1569,7 +1722,8 @@ static void scenarios(void)
 		il = pk(in, GMTP_PKT_DATA, 2001, 48000, &dd, sizeof(dd), pl, 16, o, n);
 		ol = pk(out, GMTP_PKT_DATA, 2000, 49200, &dd, sizeof(dd), pl, 16, NULL, 0);
 		scn_forward("RELAY-TREE-DATA", "tree-forward",
-			    "unicast tree: relay copies DATA from its upstream hop (sport 2001, dport 48000) to the client; sport = the REQUEST's dport 2000, "
+			    "unicast tree: the relay's own upstream REQUEST used dport 2001, so its upstream hop sends DATA with sport 2001 (dport 48000, the relay's socket); "
+			    "the copy to the client gets sport = the client's REQUEST dport 2000, "
 			    "dport = the client's sport 49200; ORIGIN, COOKIE and an unknown skip-bit option are not copied",
 			    "{\"clients\": [{\"peer\": \"" CLIENT_EP "\", \"client_gmtp_port\": 49200, \"request_dport\": 2000}]}",
 			    UPSTREAM_EP, in, il, CLIENT_EP, out, ol);
@@ -1579,7 +1733,7 @@ static void scenarios(void)
 	il = pk(in, GMTP_PKT_CLOSE, 2001, 48000, NULL, 0, NULL, 0, o, n);
 	ol = pk(out, GMTP_PKT_CLOSE, 2000, 49200, NULL, 0, NULL, 0, NULL, 0);
 	scn_forward("RELAY-TREE-CLOSE", "tree-forward",
-		    "unicast tree: the server's CLOSE reaches the client with the client's ports (sport 2000, dport 49200)",
+		    "unicast tree: the upstream hop's CLOSE (sport 2001, the dport of the relay's upstream REQUEST) reaches the client with the client's ports (sport 2000, dport 49200)",
 		    "{\"clients\": [{\"peer\": \"" CLIENT_EP "\", \"client_gmtp_port\": 49200, \"request_dport\": 2000}]}",
 		    UPSTREAM_EP, in, il, CLIENT_EP, out, ol);
 	/* server RESET */
@@ -1590,7 +1744,7 @@ static void scenarios(void)
 		il = pk(in, GMTP_PKT_RESET, 2001, 48000, &r, sizeof(r), NULL, 0, NULL, 0);
 		ol = pk(out, GMTP_PKT_RESET, 2000, 49200, &r, sizeof(r), NULL, 0, NULL, 0);
 		scn_forward("RELAY-TREE-RESET", "tree-forward",
-			    "unicast tree: the server's RESET reaches the client with the client's ports (sport 2000, dport 49200)",
+			    "unicast tree: the upstream hop's RESET (sport 2001, the dport of the relay's upstream REQUEST) reaches the client with the client's ports (sport 2000, dport 49200)",
 			    "{\"clients\": [{\"peer\": \"" CLIENT_EP "\", \"client_gmtp_port\": 49200, \"request_dport\": 2000}]}",
 			    UPSTREAM_EP, in, il, CLIENT_EP, out, ol);
 	}
@@ -1612,45 +1766,76 @@ static void scenarios(void)
 			    CLIENT_EP, in, il, CLIENT_EP, out, ol);
 	}
 
-	/* reporter bootstrap (8.5 step 3, 6.4 stage 3) */
-	pk_seq = 0;
-	n = o_channel(o, 52113); n += o_pad_to4(o + n, n);
-	il = pk(in, GMTP_PKT_ELECT_REQUEST, 52113, 61234, &er, sizeof(er), NULL, 0, o, n);
-	n2 = o_channel(o2, 52113); n2 += o_pad_to4(o2 + n2, n2);
-	memset(&rs, 0, sizeof(rs)); rs.elect_code = GMTP_ELECT_ACCEPT;
-	pk_seq = 1 + GMTP_PKT_ELECT_REQUEST; /* the reply copies the request's seq (output.c:608) */
-	ol = pk(out, GMTP_PKT_ELECT_RESPONSE, 61234, 52113, &rs, sizeof(rs), NULL, 0, o2, n2);
-	pk_seq = 0;
-	scn_boot("BOOT-accept-new",
-		 "reporter with capacity 2 and no entries receives the first forwarded ELECT_REQUEST (sport H_c 52113, CHANNEL 52113) from its relay: "
-		 "creates the entry <relay, 52113, 61234> and answers ACCEPT with CHANNEL 52113",
-		 NULL, 2, 0, 0, RELAY_EP, in, il, "create-entry", GMTP_ELECT_ACCEPT, out, ol);
-	scn_boot("BOOT-accept-retransmit",
-		 "the same ELECT_REQUEST again (retransmission): the entry exists, no second entry is made, ACCEPT is repeated",
-		 NULL, 2, 1, 1, RELAY_EP, in, il, "existing-entry", GMTP_ELECT_ACCEPT, out, ol);
-	rs.elect_code = GMTP_ELECT_REJECT;
-	pk_seq = 1 + GMTP_PKT_ELECT_REQUEST;
-	ol = pk(out, GMTP_PKT_ELECT_RESPONSE, 61234, 52113, &rs, sizeof(rs), NULL, 0, o2, n2);
-	pk_seq = 0;
-	scn_boot("BOOT-reject-full",
-		 "reporter with capacity 2 and 2 entries (neither is 52113): REJECT, no entry is created",
-		 NULL, 2, 2, 0, RELAY_EP, in, il, "reject", GMTP_ELECT_REJECT, out, ol);
-	scn_boot("BOOT-reject-not-reporter",
-		 "client that is not a reporter (max_nclients 0 from its REQUESTNOTIFY, as in native gmtp_v4_reporter_rcv_elect_request): REJECT",
-		 NULL, 0, 0, 0, RELAY_EP, in, il, "reject", GMTP_ELECT_REJECT, out, ol);
+	/* reporter bootstrap (8.5 step 4, 6.4 stage 3). The ELECT_REQUEST has seq 15 (default of its type) */
+	{
+		static uint8_t acc[MAXPKT], rej[MAXPKT];
+		size_t al, rl;
+
+		pk_seq = 0;
+		n = o_channel(o, 52113); n += o_pad_to4(o + n, n);
+		il = pk(in, GMTP_PKT_ELECT_REQUEST, 52113, 61234, &er, sizeof(er), NULL, 0, o, n);
+		n2 = o_channel(o2, 52113); n2 += o_pad_to4(o2 + n2, n2);
+		pk_seq = 1 + GMTP_PKT_ELECT_REQUEST; /* the reply copies the request's seq (output.c:608) */
+		memset(&rs, 0, sizeof(rs)); rs.elect_code = GMTP_ELECT_ACCEPT;
+		al = pk(acc, GMTP_PKT_ELECT_RESPONSE, 61234, 52113, &rs, sizeof(rs), NULL, 0, o2, n2);
+		rs.elect_code = GMTP_ELECT_REJECT;
+		rl = pk(rej, GMTP_PKT_ELECT_RESPONSE, 61234, 52113, &rs, sizeof(rs), NULL, 0, o2, n2);
+		pk_seq = 0;
+		scn_boot("BOOT-accept-new",
+			 "reporter with capacity 2 and no entries receives the first forwarded ELECT_REQUEST (sport H_c 52113, CHANNEL 52113) from its relay: "
+			 "creates the entry <relay, 52113, 61234> and answers ACCEPT with CHANNEL 52113",
+			 NULL, 2, "", RELAY_EP, in, il, "create-entry", GMTP_ELECT_ACCEPT, acc, al);
+		scn_boot("BOOT-accept-retransmit",
+			 "the same ELECT_REQUEST again (same seq) while its entry is live: no second entry is made, ACCEPT is repeated",
+			 NULL, 2, ENT(52113, 15, 1000), RELAY_EP, in, il, "existing-entry", GMTP_ELECT_ACCEPT, acc, al);
+		scn_boot("BOOT-retransmit-idle-74999",
+			 "the entry has been idle 74999 ms, one ms below IDLE_TIMEOUT (75000 ms): still live, the retransmission (same seq) gets ACCEPT again",
+			 NULL, 1, ENT(52113, 15, 74999), RELAY_EP, in, il, "existing-entry", GMTP_ELECT_ACCEPT, acc, al);
+		scn_boot("BOOT-expired-idle-75000",
+			 "the entry with the same H_c and seq has been idle 75000 ms = IDLE_TIMEOUT: it has expired, so this ELECT_REQUEST is a new one (capacity 1 is free again)",
+			 NULL, 1, ENT(52113, 15, 75000), RELAY_EP, in, il, "create-entry", GMTP_ELECT_ACCEPT, acc, al);
+		scn_boot("BOOT-expired-frees-capacity",
+			 "capacity 1 with one entry idle 80000 ms (expired): it no longer counts, a new client is accepted",
+			 NULL, 1, ENT(40001, 15, 80000), RELAY_EP, in, il, "create-entry", GMTP_ELECT_ACCEPT, acc, al);
+		scn_boot("BOOT-replace-different-seq",
+			 "a live entry with the same H_c but another seq (the relay reused the handle for a new client): not a retransmission, the old entry is replaced "
+			 "and ACCEPT is sent; at capacity 1 the replaced entry does not count",
+			 NULL, 1, ENT(52113, 99, 1000), RELAY_EP, in, il, "replace-entry", GMTP_ELECT_ACCEPT, acc, al);
+		scn_boot("BOOT-accept-capacity1",
+			 "reporter with capacity 1 and no entries: ACCEPT, the entry is created",
+			 NULL, 1, "", RELAY_EP, in, il, "create-entry", GMTP_ELECT_ACCEPT, acc, al);
+		scn_boot("BOOT-reject-capacity1-full",
+			 "reporter with capacity 1 and one live entry for another client: REJECT, no entry is created",
+			 NULL, 1, ENT(40001, 15, 1000), RELAY_EP, in, il, "reject", GMTP_ELECT_REJECT, rej, rl);
+		scn_boot("BOOT-reject-full",
+			 "reporter with capacity 2 and 2 live entries (neither is 52113): REJECT, no entry is created",
+			 NULL, 2, ENT(40001, 15, 1000) ", " ENT(40002, 15, 1000), RELAY_EP, in, il, "reject", GMTP_ELECT_REJECT, rej, rl);
+		scn_boot("BOOT-reject-not-reporter",
+			 "client that is not a reporter (max_nclients 0 from its REQUESTNOTIFY, as in native gmtp_v4_reporter_rcv_elect_request): REJECT",
+			 NULL, 0, "", RELAY_EP, in, il, "reject", GMTP_ELECT_REJECT, rej, rl);
+	}
 	scn_boot("BOOT-discard-wrong-source",
 		 "ELECT_REQUEST with CHANNEL from a UDP endpoint that is not the reporter's relay: discarded, no entry",
-		 "B1", 2, 0, 0, "203.0.113.99:61230", in, il, "discard", -1, NULL, 0);
+		 "B1", 2, "", "203.0.113.99:61230", in, il, "discard", -1, NULL, 0);
 	/* without CHANNEL */
 	il = pk(in, GMTP_PKT_ELECT_REQUEST, 52113, 61234, &er, sizeof(er), NULL, 0, NULL, 0);
 	scn_boot("BOOT-discard-no-channel",
 		 "unmatched ELECT_REQUEST without a CHANNEL option from the relay: discarded (only a channel packet creates an entry)",
-		 "B1", 2, 0, 0, RELAY_EP, in, il, "discard", -1, NULL, 0);
+		 "B1", 2, "", RELAY_EP, in, il, "discard", -1, NULL, 0);
+	{
+		struct gmtp_hdr_elect_response er2;
+		memset(&er2, 0, sizeof(er2));
+		n = o_channel(o, 52113); n += o_pad_to4(o + n, n);
+		il = pk(in, GMTP_PKT_ELECT_RESPONSE, 52113, 61234, &er2, sizeof(er2), NULL, 0, o, n);
+	}
+	scn_boot("BOOT-discard-not-elect-request",
+		 "an unmatched ELECT_RESPONSE (type 15) with CHANNEL from the relay: only an ELECT_REQUEST (type 14) starts a bootstrap, so it is discarded",
+		 "B1", 2, "", RELAY_EP, in, il, "discard", -1, NULL, 0);
 	n = o_channel(o, 52113); n += o_pad_to4(o + n, n);
 	il = pk(in, GMTP_PKT_ELECT_REQUEST, 52113, 61240, &er, sizeof(er), NULL, 0, o, n);
 	scn_boot("BOOT-discard-wrong-port",
 		 "ELECT_REQUEST for GMTP port 61240, which is not a reporter socket of this endpoint: discarded",
-		 "B1", 2, 0, 0, RELAY_EP, in, il, "discard", -1, NULL, 0);
+		 "B1", 2, "", RELAY_EP, in, il, "discard", -1, NULL, 0);
 	{
 		struct fields g;
 		uint8_t pkt2[MAXPKT];
@@ -1662,7 +1847,8 @@ static void scenarios(void)
 	}
 	scn_boot("BOOT-discard-flowname",
 		 "ELECT_REQUEST whose flowname is not the reporter's flow: discarded",
-		 "B1", 2, 0, 0, RELAY_EP, in, il, "discard", -1, NULL, 0);
+		 "B1", 2, "", RELAY_EP, in, il, "discard", -1, NULL, 0);
+	scn_client();
 }
 
 int main(void)

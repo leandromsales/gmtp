@@ -1,0 +1,17 @@
+# Survivors of mutate_checker.py: mutants of check_vectors.py that no vector kills.
+# Each line is KEY  # why the mutant is equivalent. Regenerate with --write-baseline, then write the reasons.
+parse_options | if n < 2 or val[0] not in (4, 6) or n != (8 if val[0] == 4 else 20) \ | cmp#0 Lt->LtE | #0  # n is len(value) >= 0 (O1); every n < 3 is also rejected by the exact-length test that follows, and the guard only protects val[0] from an IndexError
+parse_options | if n < 2 or val[0] not in (4, 6) or n != (8 if val[0] == 4 else 20) \ | int +1 | #0  # n is len(value) >= 0 (O1); every n < 3 is also rejected by the exact-length test that follows, and the guard only protects val[0] from an IndexError
+parse_options | if n < 2 or val[0] not in (4, 6) or n != (8 if val[0] == 4 else 20) \ | int -1 | #0  # n is len(value) >= 0 (O1); every n < 3 is also rejected by the exact-length test that follows, and the guard only protects val[0] from an IndexError
+parse_options | if n != 8 or val[0] > 2 or val[1] != 0 or (val[0] == 0 and val[6:8] != b"\0\0"): | int +1 | #8  # val has exactly 8 octets (n != 8 was tested first), so val[6:9] equals val[6:8]
+parse_options | if n < 2 or val[0] not in (4, 6) or n != (6 if val[0] == 4 else 18) \ | cmp#0 Lt->LtE | #0  # n is len(value) >= 0 (O1); every n < 3 is also rejected by the exact-length test that follows, and the guard only protects val[0] from an IndexError
+parse_options | if n < 2 or val[0] not in (4, 6) or n != (6 if val[0] == 4 else 18) \ | int +1 | #0  # n is len(value) >= 0 (O1); every n < 3 is also rejected by the exact-length test that follows, and the guard only protects val[0] from an IndexError
+parse_options | if n < 2 or val[0] not in (4, 6) or n != (6 if val[0] == 4 else 18) \ | int -1 | #0  # n is len(value) >= 0 (O1); every n < 3 is also rejected by the exact-length test that follows, and the guard only protects val[0] from an IndexError
+check_inner | nrelays = 0 | int +1 | #0  # initial value, overwritten for types 4 and 5; ADDR6 field id 4 (the only user of nrelays) is allowed only in those types
+check_inner | nrelays = 0 | int -1 | #0  # initial value, overwritten for types 4 and 5; ADDR6 field id 4 (the only user of nrelays) is allowed only in those types
+check_inner | ver, t = inner[0] & 0x3, (inner[0] >> 2) & 0x1F | int -1 | #0  # mask 2 instead of 3: only versions 0 and 1 are accepted, and v & 2 == 0 exactly when v is 0 or 1
+receive | if shim_len < 8 or shim_len > len(u): | int -1 | #0  # shim_len is a multiple of 4, so shim_len < 7 and shim_len < 8 are the same
+receive | k, c, profile = bool(flags & 0x08), bool(flags & 0x04), u[4] | int +1 | #1  # flag bit 0 is a reserved flag that S4 has already discarded, so a mask that also covers it changes nothing
+receive | k, c, profile = bool(flags & 0x08), bool(flags & 0x04), u[4] | int +1 | #2  # flag bit 0 is a reserved flag that S4 has already discarded, so a mask that also covers it changes nothing
+receive | kind, size = kav[0], struct.unpack("!H", kav[6:8])[0] | int +1 | #2  # the KEEPALIVE value has exactly 8 octets (O4), so kav[6:9] equals kav[6:8]
+check_reply | if [t for t, _ in ropts if t > 1] != [0x07] or [struct.unpack("!H", v)[0] for t, v in ropts if t == 7] != [hc]: | int +1 | #1  # option type 2 (KEEPALIVE) in a K=0 reply is discarded by rule O5 before check_reply runs
