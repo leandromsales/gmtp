@@ -1,0 +1,6 @@
+# GMTP RESET captured from the Linux kernel GMTP
+# source: runD/segA-server.pcap frame 2021
+# ip_proto: 254 gmtp_len_on_wire: 40 kept: 40
+# expect: version=1 type=17 hdrlen=40 server_rtt=153 pull=0 relay=1 sport=57944 dport=5001 seq=952826070 transm_r=4294967295 flowname=31323334353637383132333435363738 reset_code=1
+ip: 4500003c0000000040fe63ae0a0a01010a0a0102
+gmtp: 450028009920e25813890000d6f8ca38ffffffff3132333435363738313233343536373801000000
