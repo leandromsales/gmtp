@@ -50,6 +50,7 @@ endif()
 set(GMTP_CORE_SOURCES
   ${REPO_ROOT}/core/wire/wire.c
   ${REPO_ROOT}/core/util/hash.c
+  ${REPO_ROOT}/core/util/addr.c
   ${REPO_ROOT}/core/fsm/fsm.c
   ${REPO_ROOT}/core/cc/mcc/mcc_equation.c
   ${REPO_ROOT}/core/cc/mcc/mcc.c
@@ -145,6 +146,11 @@ add_executable(test_relay unit/test_relay.c)
 target_include_directories(test_relay PRIVATE harness)
 target_link_libraries(test_relay PRIVATE gmtp_core gmtp_hal_mock)
 add_test(NAME core.relay COMMAND test_relay)
+
+add_executable(test_addr unit/test_addr.c)
+target_include_directories(test_addr PRIVATE harness)
+target_link_libraries(test_addr PRIVATE gmtp_core gmtp_hal_mock)
+add_test(NAME core.addr COMMAND test_addr)
 
 add_executable(test_core unit/test_core.c)
 target_include_directories(test_core PRIVATE harness)

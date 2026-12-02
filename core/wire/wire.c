@@ -350,3 +350,11 @@ int gmtp_wire_ipv4_set_proto(uint8_t *iph, size_t len, uint8_t proto)
 	st16be(iph + 10, gmtp_wire_inet_csum(iph, ihl));
 	return 0;
 }
+
+int gmtp_wire_ipv6_set_nexthdr(uint8_t *ip6, size_t len, uint8_t nexthdr)
+{
+	if (!ip6 || len < 40 || (ip6[0] >> 4) != 6)
+		return -1;
+	ip6[6] = nexthdr;
+	return 0;
+}

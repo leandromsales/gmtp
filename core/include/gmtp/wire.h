@@ -144,6 +144,13 @@ int gmtp_wire_fixed_padding_ok(const uint8_t *buf, size_t len);
  */
 int gmtp_wire_ipv4_set_proto(uint8_t *iph, size_t len, uint8_t proto);
 
+/*
+ * Set the Next Header of a bare 40-octet IPv6 header (no extension
+ * headers are walked). IPv6 has no header checksum. Returns 0, or -1
+ * when the buffer is not a bare IPv6 header.
+ */
+int gmtp_wire_ipv6_set_nexthdr(uint8_t *ip6, size_t len, uint8_t nexthdr);
+
 #ifdef __cplusplus
 }
 #endif

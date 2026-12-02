@@ -14,6 +14,7 @@
 #include "gmtp/cc.h"
 #include "gmtp/relay.h"
 #include "gmtp/hash.h"
+#include "gmtp/addr.h"
 
 #ifdef __cplusplus
 extern "C" {

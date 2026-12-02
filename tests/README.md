@@ -15,7 +15,8 @@ on every OS and compiler of the multi-OS program (#58), and in CI (#68).
 | `fuzz/fuzz_udp.c` | libFuzzer/AFL++ target for `gmtp_udp_receive()` |
 | `unit/test_fsm.c` | Client, server and relay state-machine transitions |
 | `unit/test_cc.c` | GMTP-MCC equation and GMTP-UCC rate update |
-| `unit/test_relay.c`, `unit/test_core.c` | Flow/client tables, election, and `gmtp_core_create` (HAL mock) |
+| `unit/test_relay.c`, `unit/test_core.c` | Flow/client tables (IPv4 and IPv6 keys), election, and `gmtp_core_create` (HAL mock) |
+| `unit/test_addr.c` | Dual-stack addresses, v4-mapped unmapping, org-local multicast, IPv4/IPv6 UDP checksums, ADDR6/TARGET/ORIGIN, channel tables (#63) |
 | `unit/test_udp.c`, `tools/check-udp-core.py` | GMTP-over-UDP Profile 1 receive procedure against all 200 golden vectors |
 | `vectors/` | Golden vectors and their provenance, plus the wire-format notes |
 | `cmake/*.cmake` | Cross toolchains for i686, aarch64 and big-endian s390x under qemu-user |

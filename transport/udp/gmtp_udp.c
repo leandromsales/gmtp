@@ -6,6 +6,8 @@
  */
 #include "gmtp_udp.h"
 #include "gmtp/proto.h"
+#include "gmtp/hash.h"
+#include "gmtp/addr.h"
 
 static uint16_t ld16be(const uint8_t *b)
 {
@@ -320,14 +322,10 @@ static enum gmtp_udp_rule check_a1(const struct gmtp_udp_pkt *pkt,
 				   const uint8_t *inner)
 {
 	unsigned int i, j;
-	uint8_t seen_fid[8];
-	uint8_t seen_idx[8];
-	unsigned int nseen = 0;
+	unsigned int naddr6 = 0;
 
 	if (!pkt->has_inner)
 		return GMTP_UDP_OK;
-	gmtp_hal_memset(seen_fid, 0, sizeof(seen_fid));
-	gmtp_hal_memset(seen_idx, 0, sizeof(seen_idx));
 	for (i = 0; i < pkt->shim.nopts; i++) {
 		const struct gmtp_udp_opt *o = &pkt->shim.opts[i];
 		uint8_t fid, idx, typ;
@@ -336,6 +334,9 @@ static enum gmtp_udp_rule check_a1(const struct gmtp_udp_pkt *pkt,
 		if (o->type != GMTP_UDP_OPT_ADDR6)
 			continue;
 		if (o->val_len < 18)
+			return GMTP_UDP_A1;
+		naddr6++;
+		if (naddr6 > GMTP_UDP_MAX_ADDR6)
 			return GMTP_UDP_A1;
 		fid = o->val[0];
 		idx = o->val[1];
@@ -372,13 +373,12 @@ static enum gmtp_udp_rule check_a1(const struct gmtp_udp_pkt *pkt,
 		}
 		if (field && !ipv4_is_zero(field))
 			return GMTP_UDP_A1;
-		for (j = 0; j < nseen; j++)
-			if (seen_fid[j] == fid && seen_idx[j] == idx)
+		for (j = 0; j < i; j++) {
+			const struct gmtp_udp_opt *prev = &pkt->shim.opts[j];
+
+			if (prev->type == GMTP_UDP_OPT_ADDR6 && prev->val_len >= 18 &&
+			    prev->val[0] == fid && prev->val[1] == idx)
 				return GMTP_UDP_A1;
-		if (nseen < 8) {
-			seen_fid[nseen] = fid;
-			seen_idx[nseen] = idx;
-			nseen++;
 		}
 	}
 	return GMTP_UDP_OK;
@@ -593,4 +593,429 @@ enum gmtp_udp_rule gmtp_udp_receive(const uint8_t *payload, size_t len,
 	if (r != GMTP_UDP_OK)
 		return r;
 	return GMTP_UDP_OK;
+}
+
+size_t gmtp_udp_opt_pad(uint8_t *opts, size_t len, size_t cap)
+{
+	size_t need = (4u - (len & 3u)) & 3u;
+	size_t i;
+
+	if (need == 0)
+		return len;
+	if (!opts || len + need > cap)
+		return 0;
+	if (need == 1) {
+		opts[len] = GMTP_UDP_OPT_PAD1;
+	} else {
+		opts[len] = GMTP_UDP_OPT_PADN;
+		opts[len + 1] = (uint8_t)need;
+		for (i = 2; i < need; i++)
+			opts[len + i] = 0;
+	}
+	return len + need;
+}
+
+static size_t opt_room(uint8_t *opts, size_t len, size_t cap, size_t need)
+{
+	if (!opts || need == 0 || len + need > cap)
+		return 0;
+	return 1;
+}
+
+size_t gmtp_udp_opt_append_addr6(uint8_t *opts, size_t len, size_t cap,
+				 uint8_t field_id, uint8_t index,
+				 const uint8_t ip[16])
+{
+	if (!ip || field_id == 0 || field_id == 3 || field_id > 5)
+		return 0;
+	if (!opt_room(opts, len, cap, 20))
+		return 0;
+	opts[len] = GMTP_UDP_OPT_ADDR6;
+	opts[len + 1] = 20;
+	opts[len + 2] = field_id;
+	opts[len + 3] = index;
+	gmtp_hal_memcpy(opts + len + 4, ip, 16);
+	return len + 20;
+}
+
+static size_t append_family_addr(uint8_t *opts, size_t len, size_t cap,
+				 uint8_t typ, const struct gmtp_hal_addr *addr,
+				 uint8_t extra0, uint8_t extra1, int have_port,
+				 uint16_t port)
+{
+	struct gmtp_hal_addr c;
+	size_t alen, need;
+
+	if (!addr)
+		return 0;
+	gmtp_addr_canonical(&c, addr);
+	if (c.family == GMTP_HAL_AF_INET4)
+		alen = 4;
+	else if (c.family == GMTP_HAL_AF_INET6)
+		alen = 16;
+	else
+		return 0;
+	need = 2u + 2u + alen; /* Type+Length + family + extra + address */
+	if (have_port)
+		need += 2u; /* UDP port */
+	if (have_port && port == 0)
+		return 0;
+	if (!opt_room(opts, len, cap, need))
+		return 0;
+	opts[len] = typ;
+	opts[len + 1] = (uint8_t)need;
+	opts[len + 2] = c.family;
+	if (have_port) {
+		opts[len + 3] = extra0; /* reserved, must be 0 */
+		st16be(opts + len + 4, port);
+		gmtp_hal_memcpy(opts + len + 6, c.bytes, alen);
+	} else {
+		opts[len + 3] = extra1; /* ORIGIN IP protocol */
+		gmtp_hal_memcpy(opts + len + 4, c.bytes, alen);
+	}
+	return len + need;
+}
+
+size_t gmtp_udp_opt_append_target(uint8_t *opts, size_t len, size_t cap,
+				  const struct gmtp_hal_addr *addr, uint16_t udp_port)
+{
+	return append_family_addr(opts, len, cap, GMTP_UDP_OPT_TARGET, addr,
+				  0, 0, 1, udp_port);
+}
+
+size_t gmtp_udp_opt_append_origin(uint8_t *opts, size_t len, size_t cap,
+				  const struct gmtp_hal_addr *addr, uint8_t ipproto)
+{
+	if (!(ipproto == GMTP_IPPROTO_IANA ||
+	      ipproto == GMTP_IPPROTO_EXPERIMENTAL ||
+	      ipproto == GMTP_IPPROTO_UDP))
+		return 0;
+	return append_family_addr(opts, len, cap, GMTP_UDP_OPT_ORIGIN, addr,
+				  ipproto, ipproto, 0, 0);
+}
+
+static int ipv4_nonzero(const uint8_t *ip)
+{
+	return !ipv4_is_zero(ip);
+}
+
+static void set_from_v4(struct gmtp_hal_addr *a, const uint8_t ip[4], uint8_t *has)
+{
+	if (ipv4_nonzero(ip)) {
+		gmtp_addr_set_ipv4(a, ip);
+		*has = 1;
+	}
+}
+
+int gmtp_udp_collect_addrs(const struct gmtp_udp_pkt *pkt,
+			   const uint8_t *inner_raw, size_t inner_raw_len,
+			   struct gmtp_udp_addrs *out)
+{
+	unsigned int i;
+	uint8_t typ;
+
+	if (!pkt || !out)
+		return GMTP_EINVAL;
+	gmtp_hal_memset(out, 0, sizeof(*out));
+	if (!pkt->has_inner)
+		goto options;
+	typ = pkt->inner.hdr.type;
+	if (typ == GMTP_WIRE_DELEGATE || typ == GMTP_WIRE_DELEGATE_REPLY)
+		set_from_v4(&out->delegate, pkt->inner.v.delegate.relay.ip,
+			    &out->has_delegate);
+	if (typ == GMTP_WIRE_REQUESTNOTIFY)
+		set_from_v4(&out->mcst, pkt->inner.v.reqnotify.mcst_addr,
+			    &out->has_mcst);
+	if (typ == GMTP_WIRE_REGISTER_REPLY || typ == GMTP_WIRE_ROUTE_NOTIFY) {
+		uint8_t has;
+
+		out->nrelays = pkt->inner.v.route.nrelays;
+		for (i = 0; i < out->nrelays && i < GMTP_WIRE_MAX_RELAYS; i++) {
+			has = 0;
+			set_from_v4(&out->relays[i], pkt->inner.relays[i].ip, &has);
+		}
+	}
+	if (typ == GMTP_WIRE_RELAYQUERY_REPLY && inner_raw &&
+	    pkt->inner.payload_len >= GMTP_WIRE_RELAY_LEN &&
+	    pkt->inner.payload_off + GMTP_WIRE_RELAY_LEN <= inner_raw_len)
+		set_from_v4(&out->query_relay,
+			    inner_raw + pkt->inner.payload_off + GMTP_WIRE_RELAY_ID_LEN,
+			    &out->has_query_relay);
+
+options:
+	for (i = 0; i < pkt->shim.nopts; i++) {
+		const struct gmtp_udp_opt *o = &pkt->shim.opts[i];
+		uint8_t fid, idx, fam;
+
+		if (o->type == GMTP_UDP_OPT_TARGET && o->val_len >= 4) {
+			fam = o->val[0];
+			out->target_udp_port = ld16be(o->val + 2);
+			if (fam == 4 && o->val_len >= 6)
+				gmtp_addr_set_ipv4(&out->target, o->val + 4);
+			else if (fam == 6 && o->val_len >= 18)
+				gmtp_addr_set_ipv6(&out->target, o->val + 4, 0);
+			else
+				continue;
+			gmtp_addr_unmap_v4mapped(&out->target);
+			out->has_target = 1;
+		} else if (o->type == GMTP_UDP_OPT_ORIGIN && o->val_len >= 2) {
+			fam = o->val[0];
+			out->origin_proto = o->val[1];
+			if (fam == 4 && o->val_len >= 6)
+				gmtp_addr_set_ipv4(&out->origin, o->val + 2);
+			else if (fam == 6 && o->val_len >= 18)
+				gmtp_addr_set_ipv6(&out->origin, o->val + 2, 0);
+			else
+				continue;
+			gmtp_addr_unmap_v4mapped(&out->origin);
+			out->has_origin = 1;
+		} else if (o->type == GMTP_UDP_OPT_ADDR6 && o->val_len >= 18) {
+			fid = o->val[0];
+			idx = o->val[1];
+			if (fid == GMTP_UDP_ADDR6_FID_DELEGATE) {
+				gmtp_addr_set_ipv6(&out->delegate, o->val + 2, 0);
+				out->has_delegate = 1;
+			} else if (fid == GMTP_UDP_ADDR6_FID_MCST) {
+				gmtp_addr_set_ipv6(&out->mcst, o->val + 2, 0);
+				out->has_mcst = 1;
+			} else if (fid == GMTP_UDP_ADDR6_FID_RELAY &&
+				   idx < GMTP_WIRE_MAX_RELAYS) {
+				gmtp_addr_set_ipv6(&out->relays[idx], o->val + 2, 0);
+				if (idx + 1u > out->nrelays)
+					out->nrelays = (uint8_t)(idx + 1u);
+			} else if (fid == GMTP_UDP_ADDR6_FID_QUERY) {
+				gmtp_addr_set_ipv6(&out->query_relay, o->val + 2, 0);
+				out->has_query_relay = 1;
+			}
+		}
+	}
+	return GMTP_OK;
+}
+
+void gmtp_udp_flow_key_init(struct gmtp_udp_flow_key *k,
+			    const struct gmtp_hal_addr *remote, uint16_t remote_udp,
+			    uint16_t remote_gmtp,
+			    const struct gmtp_hal_addr *local, uint16_t local_udp,
+			    uint16_t local_gmtp)
+{
+	if (!k)
+		return;
+	gmtp_hal_memset(k, 0, sizeof(*k));
+	if (remote)
+		gmtp_addr_canonical(&k->remote, remote);
+	if (local)
+		gmtp_addr_canonical(&k->local, local);
+	k->remote_udp = remote_udp;
+	k->local_udp = local_udp;
+	k->remote_gmtp = remote_gmtp;
+	k->local_gmtp = local_gmtp;
+}
+
+int gmtp_udp_flow_key_eq(const struct gmtp_udp_flow_key *a,
+			 const struct gmtp_udp_flow_key *b)
+{
+	if (!a || !b)
+		return 0;
+	return a->remote_udp == b->remote_udp && a->local_udp == b->local_udp &&
+	       a->remote_gmtp == b->remote_gmtp && a->local_gmtp == b->local_gmtp &&
+	       gmtp_addr_eq(&a->remote, &b->remote) &&
+	       gmtp_addr_eq(&a->local, &b->local);
+}
+
+uint32_t gmtp_udp_flow_key_hash(const struct gmtp_udp_flow_key *k)
+{
+	uint32_t h;
+	uint8_t ports[8];
+
+	if (!k)
+		return 0;
+	ports[0] = (uint8_t)(k->remote_udp >> 8);
+	ports[1] = (uint8_t)k->remote_udp;
+	ports[2] = (uint8_t)(k->local_udp >> 8);
+	ports[3] = (uint8_t)k->local_udp;
+	ports[4] = (uint8_t)(k->remote_gmtp >> 8);
+	ports[5] = (uint8_t)k->remote_gmtp;
+	ports[6] = (uint8_t)(k->local_gmtp >> 8);
+	ports[7] = (uint8_t)k->local_gmtp;
+	h = gmtp_addr_hash(&k->remote);
+	h ^= gmtp_addr_hash(&k->local);
+	h ^= gmtp_hash_bytes(ports, sizeof(ports));
+	return h;
+}
+
+void gmtp_udp_mcast_key_init(struct gmtp_udp_mcast_key *k,
+			     const uint8_t flowname[GMTP_WIRE_FLOWNAME_LEN],
+			     const struct gmtp_hal_addr *group, uint16_t udp_port)
+{
+	if (!k)
+		return;
+	gmtp_hal_memset(k, 0, sizeof(*k));
+	if (flowname)
+		gmtp_flowname_copy(k->flowname, flowname);
+	if (group)
+		gmtp_addr_canonical(&k->group, group);
+	k->udp_port = udp_port;
+}
+
+int gmtp_udp_mcast_key_eq(const struct gmtp_udp_mcast_key *a,
+			  const struct gmtp_udp_mcast_key *b)
+{
+	if (!a || !b)
+		return 0;
+	return a->udp_port == b->udp_port &&
+	       gmtp_flowname_eq(a->flowname, b->flowname) &&
+	       gmtp_addr_eq(&a->group, &b->group);
+}
+
+uint32_t gmtp_udp_mcast_key_hash(const struct gmtp_udp_mcast_key *k)
+{
+	uint32_t h;
+	uint8_t p[2];
+
+	if (!k)
+		return 0;
+	p[0] = (uint8_t)(k->udp_port >> 8);
+	p[1] = (uint8_t)k->udp_port;
+	h = gmtp_hash_flowname(k->flowname);
+	h ^= gmtp_addr_hash(&k->group);
+	h ^= gmtp_hash_bytes(p, 2);
+	return h;
+}
+
+void gmtp_udp_handle_set(struct gmtp_udp_handle *h, uint16_t handle,
+			 uint16_t gmtp_port, uint16_t udp_port,
+			 const struct gmtp_hal_addr *addr, uint8_t from_client)
+{
+	struct gmtp_hal_addr c;
+
+	if (!h)
+		return;
+	gmtp_hal_memset(h, 0, sizeof(*h));
+	h->handle = handle;
+	h->gmtp_port = gmtp_port;
+	h->udp_port = udp_port;
+	h->from_client = from_client ? 1 : 0;
+	if (!addr)
+		return;
+	gmtp_addr_canonical(&c, addr);
+	h->family = c.family;
+	if (c.family == GMTP_HAL_AF_INET6)
+		gmtp_hal_memcpy(h->udp_addr, c.bytes, 16);
+	else if (c.family == GMTP_HAL_AF_INET4)
+		gmtp_hal_memcpy(h->udp_addr, c.bytes, 4);
+}
+
+static int handle_endpoint_eq(const struct gmtp_udp_handle *h,
+			      const struct gmtp_hal_addr *src,
+			      uint16_t src_udp, uint16_t src_gmtp)
+{
+	struct gmtp_hal_addr ha;
+
+	if (h->gmtp_port != src_gmtp)
+		return 0;
+	if (h->udp_port != 0 && src_udp != 0 && h->udp_port != src_udp)
+		return 0;
+	if (!src || h->family == 0)
+		return 1;
+	gmtp_addr_clear(&ha);
+	if (h->family == GMTP_HAL_AF_INET6)
+		gmtp_addr_set_ipv6(&ha, h->udp_addr, 0);
+	else
+		gmtp_addr_set_ipv4(&ha, h->udp_addr);
+	return gmtp_addr_eq(&ha, src);
+}
+
+const struct gmtp_udp_handle *gmtp_udp_handle_lookup(const struct gmtp_udp_handle *handles,
+						     size_t nhandles, uint16_t handle,
+						     const struct gmtp_hal_addr *src,
+						     uint16_t src_udp, uint16_t src_gmtp)
+{
+	size_t i;
+
+	if (!handles || handle == 0)
+		return 0;
+	for (i = 0; i < nhandles; i++) {
+		if (handles[i].handle == handle &&
+		    handle_endpoint_eq(&handles[i], src, src_udp, src_gmtp))
+			return &handles[i];
+	}
+	return 0;
+}
+
+int gmtp_udp_channel_table_init(struct gmtp_udp_channel_table *t,
+				struct gmtp_udp_handle *storage, uint32_t cap)
+{
+	if (!t || !storage || cap == 0)
+		return GMTP_EINVAL;
+	gmtp_hal_memset(t, 0, sizeof(*t));
+	gmtp_hal_memset(storage, 0, (size_t)cap * sizeof(*storage));
+	t->handles = storage;
+	t->cap = cap;
+	return GMTP_OK;
+}
+
+void gmtp_udp_channel_table_destroy(struct gmtp_udp_channel_table *t)
+{
+	if (!t)
+		return;
+	if (t->handles && t->cap)
+		gmtp_hal_memset(t->handles, 0, (size_t)t->cap * sizeof(*t->handles));
+	t->handles = 0;
+	t->cap = 0;
+	t->n = 0;
+}
+
+struct gmtp_udp_handle *gmtp_udp_channel_add(struct gmtp_udp_channel_table *t,
+					     uint16_t handle, uint16_t gmtp_port,
+					     uint16_t udp_port,
+					     const struct gmtp_hal_addr *addr,
+					     uint8_t from_client)
+{
+	uint32_t i;
+	struct gmtp_udp_handle *slot = 0;
+	const struct gmtp_udp_handle *ex;
+
+	if (!t || !t->handles || handle == 0)
+		return 0;
+	ex = gmtp_udp_handle_lookup(t->handles, t->cap, handle, addr, udp_port, gmtp_port);
+	if (ex)
+		return (struct gmtp_udp_handle *)ex;
+	for (i = 0; i < t->cap; i++) {
+		if (t->handles[i].handle == 0) {
+			slot = &t->handles[i];
+			break;
+		}
+	}
+	if (!slot)
+		return 0;
+	gmtp_udp_handle_set(slot, handle, gmtp_port, udp_port, addr, from_client);
+	t->n++;
+	return slot;
+}
+
+const struct gmtp_udp_handle *gmtp_udp_channel_lookup(const struct gmtp_udp_channel_table *t,
+						      uint16_t handle,
+						      const struct gmtp_hal_addr *src,
+						      uint16_t src_udp, uint16_t src_gmtp)
+{
+	if (!t || !t->handles)
+		return 0;
+	return gmtp_udp_handle_lookup(t->handles, t->cap, handle, src, src_udp, src_gmtp);
+}
+
+int gmtp_udp_channel_remove(struct gmtp_udp_channel_table *t, uint16_t handle,
+			    const struct gmtp_hal_addr *src, uint16_t src_udp,
+			    uint16_t src_gmtp)
+{
+	const struct gmtp_udp_handle *h;
+	struct gmtp_udp_handle *slot;
+
+	h = gmtp_udp_channel_lookup(t, handle, src, src_udp, src_gmtp);
+	if (!h)
+		return GMTP_ENOENT;
+	slot = (struct gmtp_udp_handle *)h;
+	gmtp_hal_memset(slot, 0, sizeof(*slot));
+	if (t->n)
+		t->n--;
+	return GMTP_OK;
 }
