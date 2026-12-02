@@ -344,17 +344,44 @@ jobs:
         run: |
           $ver = "1.26.11"
           $base = "https://gstreamer.freedesktop.org/data/pkg/windows/$ver/msvc"
+          $installDir = "C:\gstreamer"
           $root = "C:\gstreamer\1.0\msvc_x86_64"
+          New-Item -ItemType Directory -Force -Path $installDir | Out-Null
           foreach ($pkg in @(
               "gstreamer-1.0-msvc-x86_64-$ver.msi",
               "gstreamer-1.0-devel-msvc-x86_64-$ver.msi")) {
             Write-Host "Downloading $pkg"
             Invoke-WebRequest -Uri "$base/$pkg" -OutFile $pkg
-            Start-Process msiexec.exe -ArgumentList @("/i", $pkg, "/qn", "ADDLOCAL=ALL") -Wait
+            $msi = (Resolve-Path $pkg).Path
+            $log = "$pwd\$pkg.log"
+            $proc = Start-Process msiexec.exe -ArgumentList @(
+                "/i", $msi, "/qn", "/norestart",
+                "INSTALLDIR=$installDir", "INSTALLLEVEL=1000",
+                "/L*v", $log
+              ) -Wait -PassThru
+            Write-Host "$pkg msiexec exit $($proc.ExitCode)"
+            if ($proc.ExitCode -ne 0) {
+              if (Test-Path $log) { Get-Content $log -Tail 80 }
+              throw "msiexec failed for $pkg with exit $($proc.ExitCode)"
+            }
           }
-          if (-not (Test-Path "$root\bin\gst-inspect-1.0.exe")) {
-            throw "GStreamer install did not produce $root\bin\gst-inspect-1.0.exe"
+          $inspect = $null
+          foreach ($cand in @(
+              "$root\bin\gst-inspect-1.0.exe",
+              "C:\Program Files\gstreamer\1.0\msvc_x86_64\bin\gst-inspect-1.0.exe")) {
+            if (Test-Path $cand) { $inspect = $cand; break }
           }
+          if (-not $inspect) {
+            $hit = Get-ChildItem -Path @("C:\gstreamer", "C:\Program Files\gstreamer") -Recurse -Filter gst-inspect-1.0.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($hit) { $inspect = $hit.FullName }
+          }
+          if (-not $inspect) {
+            Write-Host "Install tree under ${installDir}:"
+            if (Test-Path $installDir) { Get-ChildItem -Path $installDir -Recurse -Depth 3 | ForEach-Object { $_.FullName } }
+            throw "GStreamer install did not produce gst-inspect-1.0.exe"
+          }
+          $root = (Split-Path (Split-Path $inspect -Parent) -Parent)
+          Write-Host "GStreamer root: $root (inspect=$inspect)"
           Add-Content $env:GITHUB_ENV "GSTREAMER_1_0_ROOT_MSVC_X86_64=$root"
           Add-Content $env:GITHUB_ENV "PKG_CONFIG_PATH=$root\lib\pkgconfig"
           Add-Content $env:GITHUB_PATH "$root\bin"

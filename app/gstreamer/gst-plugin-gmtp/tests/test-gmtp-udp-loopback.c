@@ -3,6 +3,10 @@
  * Loopback test: appsrc ! gmtpserversink (transport=udp) and
  * gmtpclientsrc (transport=udp) ! appsink, on 127.0.0.1.
  *
+ * Built with gst_element_factory_make() rather than gst_parse_launch() so
+ * we hold direct element pointers (no name lookup) and fail with a clear
+ * error if the plugin did not load.
+ *
  * Copyright (C) 2026 Leandro Melo de Sales <leandroal@gmail.com>
  */
 
@@ -61,53 +65,105 @@ pick_port (void)
   return port;
 }
 
-static GstPipeline *
-make_server (int port)
+static GstElement *
+make_element (const char *factory, const char *name)
 {
-  gchar *desc;
-  GstElement *pipe;
-  GError *err = NULL;
+  GstElement *e = gst_element_factory_make (factory, name);
 
-  desc = g_strdup_printf (
-      "appsrc name=src is-live=true format=time block=true "
-      "caps=application/octet-stream ! "
-      "gmtpserversink name=snk transport=udp port=%d "
-      "min-clients=0 wait-connections=true flowname=%s chunk-size=400",
-      port, FLOW);
-  pipe = gst_parse_launch (desc, &err);
-  g_free (desc);
-  if (!pipe) {
-    g_printerr ("server pipeline: %s\n", err ? err->message : "unknown");
-    g_clear_error (&err);
+  if (!e)
+    g_printerr ("gst_element_factory_make(%s) failed "
+        "(is GST_PLUGIN_PATH pointing at libgstgmtp?)\n", factory);
+  return e;
+}
+
+static GstPipeline *
+make_server (int port, GstElement ** snk_out)
+{
+  GstElement *pipe, *src, *snk;
+  GstCaps *caps;
+
+  pipe = gst_pipeline_new ("server");
+  src = make_element ("appsrc", "src");
+  snk = make_element ("gmtpserversink", "snk");
+  if (!pipe || !src || !snk) {
+    if (pipe)
+      gst_object_unref (pipe);
+    if (src)
+      gst_object_unref (src);
+    if (snk)
+      gst_object_unref (snk);
     return NULL;
   }
+
+  caps = gst_caps_from_string ("application/octet-stream");
+  g_object_set (src,
+      "is-live", TRUE,
+      "format", GST_FORMAT_TIME,
+      "block", TRUE,
+      "caps", caps, NULL);
+  gst_caps_unref (caps);
+
+  gst_util_set_object_arg (G_OBJECT (snk), "transport", "udp");
+  g_object_set (snk,
+      "port", port,
+      "min-clients", (guint) 0,
+      "wait-connections", TRUE,
+      "flowname", FLOW,
+      "chunk-size", (guint) 400, NULL);
+  gst_base_sink_set_async_enabled (GST_BASE_SINK (snk), FALSE);
+
+  gst_bin_add_many (GST_BIN (pipe), src, snk, NULL);
+  if (!gst_element_link (src, snk)) {
+    g_printerr ("server: failed to link appsrc to gmtpserversink\n");
+    gst_object_unref (pipe);
+    return NULL;
+  }
+
+  *snk_out = GST_ELEMENT (gst_object_ref (snk));
   return GST_PIPELINE (pipe);
 }
 
 static GstPipeline *
 make_client (int port)
 {
-  gchar *desc;
-  GstElement *pipe, *appsink;
-  GError *err = NULL;
+  GstElement *pipe, *src, *appsink;
+  GstCaps *caps;
 
-  desc = g_strdup_printf (
-      "gmtpclientsrc name=src transport=udp host=127.0.0.1 port=%d "
-      "flowname=%s connect-retries=30 idle-timeout=3 "
-      "caps=application/octet-stream ! "
-      "appsink name=sink sync=false max-buffers=32 drop=false",
-      port, FLOW);
-  pipe = gst_parse_launch (desc, &err);
-  g_free (desc);
-  if (!pipe) {
-    g_printerr ("client pipeline: %s\n", err ? err->message : "unknown");
-    g_clear_error (&err);
+  pipe = gst_pipeline_new ("client");
+  src = make_element ("gmtpclientsrc", "src");
+  appsink = make_element ("appsink", "sink");
+  if (!pipe || !src || !appsink) {
+    if (pipe)
+      gst_object_unref (pipe);
+    if (src)
+      gst_object_unref (src);
+    if (appsink)
+      gst_object_unref (appsink);
     return NULL;
   }
+
+  caps = gst_caps_from_string ("application/octet-stream");
+  gst_util_set_object_arg (G_OBJECT (src), "transport", "udp");
+  g_object_set (src,
+      "host", "127.0.0.1",
+      "port", port,
+      "flowname", FLOW,
+      "connect-retries", (guint) 30,
+      "idle-timeout", (guint) 3,
+      "caps", caps, NULL);
+  gst_caps_unref (caps);
+
+  g_object_set (appsink, "sync", FALSE, "max-buffers", (guint) 32,
+      "drop", FALSE, NULL);
   /* Live sources do not preroll; appsink must not wait for a buffer. */
-  appsink = gst_bin_get_by_name (GST_BIN (pipe), "sink");
   gst_base_sink_set_async_enabled (GST_BASE_SINK (appsink), FALSE);
-  gst_object_unref (appsink);
+
+  gst_bin_add_many (GST_BIN (pipe), src, appsink, NULL);
+  if (!gst_element_link (src, appsink)) {
+    g_printerr ("client: failed to link gmtpclientsrc to appsink\n");
+    gst_object_unref (pipe);
+    return NULL;
+  }
   return GST_PIPELINE (pipe);
 }
 
@@ -132,6 +188,10 @@ wait_clients (GstElement * snk, int timeout_ms)
   gint64 deadline = g_get_monotonic_time () + (gint64) timeout_ms * 1000;
   guint n = 0;
 
+  if (!G_IS_OBJECT (snk)) {
+    g_printerr ("wait_clients: sink is not a GObject\n");
+    return -1;
+  }
   while (g_get_monotonic_time () < deadline) {
     g_object_get (snk, "num-clients", &n, NULL);
     if (n >= 1)
@@ -144,8 +204,8 @@ wait_clients (GstElement * snk, int timeout_ms)
 int
 main (int argc, char **argv)
 {
-  GstPipeline *server, *client;
-  GstElement *appsrc, *appsink, *snk;
+  GstPipeline *server = NULL, *client = NULL;
+  GstElement *appsrc, *appsink, *snk = NULL;
   int port, i, rc = 1;
   guint64 got = 0;
 
@@ -157,10 +217,10 @@ main (int argc, char **argv)
     return 1;
   }
 
-  server = make_server (port);
+  server = make_server (port, &snk);
   client = make_client (port);
-  if (!server || !client)
-    return 1;
+  if (!server || !client || !snk)
+    goto out;
 
   if (gst_element_set_state (GST_ELEMENT (server), GST_STATE_PLAYING) ==
       GST_STATE_CHANGE_FAILURE) {
@@ -176,16 +236,17 @@ main (int argc, char **argv)
       wait_playing (GST_ELEMENT (client), "client") != 0)
     goto out;
 
-  snk = gst_bin_get_by_name (GST_BIN (server), "snk");
   if (wait_clients (snk, 8000) != 0) {
     g_printerr ("timed out waiting for the client to connect on port %d\n",
         port);
-    gst_object_unref (snk);
     goto out;
   }
-  gst_object_unref (snk);
 
   appsrc = gst_bin_get_by_name (GST_BIN (server), "src");
+  if (!appsrc) {
+    g_printerr ("server appsrc disappeared from the pipeline\n");
+    goto out;
+  }
   for (i = 0; i < NBUFS; i++) {
     GstBuffer *buf = gst_buffer_new_allocate (NULL, PAYLOAD, NULL);
     GstMapInfo map;
@@ -206,6 +267,10 @@ main (int argc, char **argv)
   gst_object_unref (appsrc);
 
   appsink = gst_bin_get_by_name (GST_BIN (client), "sink");
+  if (!appsink) {
+    g_printerr ("client appsink disappeared from the pipeline\n");
+    goto out;
+  }
   for (i = 0; i < NBUFS; i++) {
     GstSample *sample;
     GstBuffer *buf;
@@ -256,6 +321,8 @@ main (int argc, char **argv)
   rc = 0;
 
 out:
+  if (snk)
+    gst_object_unref (snk);
   if (server) {
     gst_element_set_state (GST_ELEMENT (server), GST_STATE_NULL);
     gst_object_unref (server);
