@@ -78,3 +78,33 @@ Findings for the multi-OS work (#60, #62):
    numbers (DATA 1, REGISTER_REPLY 7, ROUTE_NOTIFY 8, INVALID 16) that do
    not match the kernel enum (DATA 8, REGISTER_REPLY 4, ROUTE_NOTIFY 5,
    INVALID 21). The new tests take the numbers from the kernel header.
+
+## Alignment with GMTP-over-UDP Profile 1 (PR #125, #62)
+
+`docs/spec/gmtp-over-udp.md` Section 5.2 defines "Profile 1": the 36-octet
+fixed header as the kernel emits it (version/type in octet 0, padding in
+octets 1 and 10-11, `hdrlen`, `server_rtt`, `seq` and `transm_r`
+little-endian, ports big-endian). That is exactly the layout of the captures
+above and of `tests/support/gmtp_wire.c`.
+
+`wire.udp_profile1_vectors` (`tests/tools/check-udp-vectors.py`) feeds the
+inner packet of every vector in `tests/vectors/gmtp-over-udp/vectors.json`
+to `test_vectors` with a synthetic IPv4 header on protocol 100: every field
+must decode to the value in the JSON and the packet must rebuild byte for
+byte. On the PR #125 tree all 42 inner packets (21 types, 2 variants each)
+pass; the 5 shim-only control messages have no inner packet and are
+skipped. The test is skipped (exit 77) while `vectors.json` is not on the
+branch.
+
+Differences to keep in mind:
+
+- Profile 1 says `version` MUST be 1, but the kernel sends 0 in
+  REGISTER_REPLY and ELECT_RESPONSE (finding 2 above: `output.c` builds
+  those headers without setting `gh->version`). The captured vectors keep
+  the real value. A GMTP-UDP gateway that enforces Section 5.4 would drop
+  these two packet types from a native kernel until the kernel is fixed.
+- Profile 1 requires receivers to drop packets with non-zero padding. The
+  kernel and `gmtp_wire.c` do not check padding today.
+- `app/web/src/gmtp-wire.mjs` (PR #122) encodes a 32-octet network-order
+  header and does not match Profile 1 or these vectors; it should be
+  switched to Profile 1 and tested against `vectors.json`.

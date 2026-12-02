@@ -60,6 +60,20 @@ target_include_directories(test_vectors PRIVATE harness)
 target_link_libraries(test_vectors PRIVATE gmtp_wire)
 add_test(NAME wire.golden_vectors COMMAND test_vectors ${GMTP_VECTORS})
 
+# GMTP-over-UDP Profile 1 vectors (docs/spec/gmtp-over-udp.md, PR #125 / #62):
+# every inner packet must parse and rebuild byte for byte with this codec.
+# Skipped (77) until tests/vectors/gmtp-over-udp/vectors.json is on the branch.
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+  add_test(NAME wire.udp_profile1_vectors
+           COMMAND ${Python3_EXECUTABLE}
+                   ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-udp-vectors.py
+                   ${CMAKE_CURRENT_SOURCE_DIR}/vectors/gmtp-over-udp/vectors.json
+                   ${CMAKE_CURRENT_BINARY_DIR}/udp-profile1-vectors
+                   ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:test_vectors>)
+  set_tests_properties(wire.udp_profile1_vectors PROPERTIES SKIP_RETURN_CODE 77)
+endif()
+
 # The kernel uapi header needs GNU C (bit fields on __be16, inline).
 add_executable(test_kernel_layout unit/test_kernel_layout.c)
 set_target_properties(test_kernel_layout PROPERTIES C_EXTENSIONS ON)
