@@ -7,6 +7,21 @@
 #include <linux/types.h>
 #include <uapi/linux/gmtp.h>
 
+/*
+ * GMTP_IPPROTO: the IP protocol number this kernel registers GMTP on.
+ * Kernel code must use it instead of IPPROTO_GMTP so that the
+ * CONFIG_GMTP_IPPROTO_EXPERIMENTAL build option (254) is honoured.
+ */
+#ifdef CONFIG_GMTP_IPPROTO
+#define GMTP_IPPROTO	CONFIG_GMTP_IPPROTO
+#else
+#define GMTP_IPPROTO	GMTP_IPPROTO_IANA
+#endif
+
+#if GMTP_IPPROTO != GMTP_IPPROTO_IANA && GMTP_IPPROTO != GMTP_IPPROTO_EXPERIMENTAL
+#error "GMTP_IPPROTO must be 100 (IANA) or 254 (experimental compatibility)"
+#endif
+
 enum gmtp_state {
 	GMTP_OPEN	     = TCP_ESTABLISHED,
 	GMTP_REQUESTING	     = TCP_SYN_SENT,

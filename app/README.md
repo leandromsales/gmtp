@@ -19,7 +19,7 @@ Load the GMTP kernel modules before running the socket or GStreamer programs. Se
 cd app/python
 ```
 
-`gmtp.py` is the shared helper. It sets `SOCK_GMTP = 7`, `IPPROTO_GMTP = 254`, `SOL_GMTP = 300`, and the sockopt numbers for flow name, maximum TX rate, UCC TX rate, MSS, server RTT, time-wait, pull, relay role, and relay enabled.
+`gmtp.py` is the shared helper. It sets `SOCK_GMTP = 7`, `IPPROTO_GMTP = 100` (IANA; `GMTP_IPPROTO=254` selects the experimental compatibility value), `SOL_GMTP = 300`, and the sockopt numbers for flow name, maximum TX rate, UCC TX rate, MSS, server RTT, time-wait, pull, relay role, and relay enabled.
 
 ### server.py
 

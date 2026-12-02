@@ -113,7 +113,7 @@ int gmtp_v4_connect(struct sock *sk, struct sockaddr_unsized *uaddr, int addr_le
 
     rt = ip_route_connect(fl4, nexthop, inet->inet_saddr,
             sk->sk_bound_dev_if,
-            IPPROTO_GMTP, orig_sport, orig_dport, sk);
+            GMTP_IPPROTO, orig_sport, orig_dport, sk);
     if(IS_ERR(rt))
         return PTR_ERR(rt);
 
@@ -1344,7 +1344,7 @@ static const struct proto_ops inet_gmtp_ops = {
  */
 static struct inet_protosw gmtp_protosw = {
         .type = SOCK_GMTP,
-        .protocol = IPPROTO_GMTP,
+        .protocol = GMTP_IPPROTO,
         .prot = &gmtp_v4_prot,
         .ops = &inet_gmtp_ops,
         .flags = INET_PROTOSW_ICSK,
@@ -1358,7 +1358,7 @@ static int __net_init gmtp_v4_init_net(struct net *net)
         return -ESOCKTNOSUPPORT;
 
     return inet_ctl_sock_create(&net->gmtp.v4_ctl_sk, PF_INET, SOCK_GMTP,
-			IPPROTO_GMTP, net);
+			GMTP_IPPROTO, net);
 }
 
 static void __net_exit gmtp_v4_exit_net(struct net *net)
@@ -1418,7 +1418,7 @@ static unsigned int hook_func_gmtp_out(void *priv,
 {
     struct iphdr *iph = ip_hdr(skb);
 
-    if(iph->protocol == IPPROTO_GMTP) {
+    if(iph->protocol == GMTP_IPPROTO) {
 
         struct gmtp_hdr *gh = gmtp_hdr(skb);
         int new_ttl = 1;
@@ -1451,11 +1451,14 @@ static int __init gmtp_v4_init(void)
     if(err != 0)
         goto out;
 
-    err = inet_add_protocol(&gmtp_protocol, IPPROTO_GMTP);
+    err = inet_add_protocol(&gmtp_protocol, GMTP_IPPROTO);
     if(err != 0)
         goto out_proto_unregister;
 
     inet_register_protosw(&gmtp_protosw);
+    pr_info("GMTP: registered on IP protocol %d (%s)\n", GMTP_IPPROTO,
+            GMTP_IPPROTO == GMTP_IPPROTO_IANA ? "IANA" :
+            "experimental RFC 3692 compatibility");
 
     err = register_pernet_subsys(&gmtp_v4_ops);
     if(err)
@@ -1471,7 +1474,7 @@ static int __init gmtp_v4_init(void)
 
 out_destroy_ctl_sock:
     inet_unregister_protosw(&gmtp_protosw);
-    inet_del_protocol(&gmtp_protocol, IPPROTO_GMTP);
+    inet_del_protocol(&gmtp_protocol, GMTP_IPPROTO);
     return err;
 
 out_proto_unregister:
@@ -1488,14 +1491,14 @@ static void __exit gmtp_v4_exit(void)
     nf_unregister_net_hook(&init_net, &nfho_gmtp_out);
     unregister_pernet_subsys(&gmtp_v4_ops);
     inet_unregister_protosw(&gmtp_protosw);
-    inet_del_protocol(&gmtp_protocol, IPPROTO_GMTP);
+    inet_del_protocol(&gmtp_protocol, GMTP_IPPROTO);
     proto_unregister(&gmtp_v4_prot);
 }
 
 module_init(gmtp_v4_init);
 module_exit(gmtp_v4_exit);
 
-MODULE_ALIAS_NET_PF_PROTO_TYPE(PF_INET, IPPROTO_GMTP, SOCK_GMTP);
+MODULE_ALIAS_NET_PF_PROTO_TYPE(PF_INET, GMTP_IPPROTO, SOCK_GMTP);
 MODULE_ALIAS_NET_PF_PROTO_TYPE(PF_INET, 0, SOCK_GMTP);
 
 MODULE_LICENSE("GPL");

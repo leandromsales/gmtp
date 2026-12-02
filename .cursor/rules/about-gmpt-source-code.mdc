@@ -36,7 +36,7 @@ you edit. Recreate the gitignored kernel clones with
 - Registration headers that patch shared kernel files live in each
   checkout and are reproduced from `linux/patches/`. Do not invent a
   third `SOL_GMTP` value; the canonical ABI is `SOCK_GMTP` 7,
-  `IPPROTO_GMTP` 254, `SOL_GMTP` 300.
+  `IPPROTO_GMTP` 100 (IANA; 254 only with `CONFIG_GMTP_IPPROTO_EXPERIMENTAL`), `SOL_GMTP` 300. Kernel code uses `GMTP_IPPROTO`, never a literal.
 - Reference only: `linux/ns3/old/linux-net-nuse-tazaki-latest`. Archive:
   `linux/host/old/linux-5.4.21`, `linux/host/old/linux-4.9.50`, and
   `linux/ns3/old/linux-net-next-nuse-4.1.0-rc4` (former `net-next-sim`).

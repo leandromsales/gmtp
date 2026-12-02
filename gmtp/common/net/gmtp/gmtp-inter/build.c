@@ -418,7 +418,7 @@ struct sk_buff *gmtp_inter_build_pkt_len(struct sk_buff *skb_src, __be32 saddr,
 	iph->tos      = 0;
 	iph->frag_off = 0;
 	iph->ttl      = 64;
-	iph->protocol = IPPROTO_GMTP;
+	iph->protocol = GMTP_IPPROTO;
 	put_unaligned(saddr, &(iph->saddr));
 	put_unaligned(daddr, &(iph->daddr));
 	put_unaligned(htons(skb->len), &(iph->tot_len));
@@ -585,7 +585,7 @@ struct sk_buff *gmtp_inter_build_register(struct gmtp_inter_entry *entry)
 	iph->tos = 0;
 	iph->frag_off = 0;
 	iph->ttl = 64;
-	iph->protocol = IPPROTO_GMTP;
+	iph->protocol = GMTP_IPPROTO;
 
 	put_unaligned(entry->my_addr, &(iph->saddr));
 	put_unaligned(entry->server_addr, &(iph->daddr));
@@ -652,7 +652,7 @@ struct sk_buff *gmtp_inter_build_ack(struct gmtp_inter_entry *entry)
 	iph->tos = 0;
 	iph->frag_off = 0;
 	iph->ttl = 64;
-	iph->protocol = IPPROTO_GMTP;
+	iph->protocol = GMTP_IPPROTO;
 
 	put_unaligned(entry->my_addr, &(iph->saddr));
 	put_unaligned(entry->server_addr, &(iph->daddr));

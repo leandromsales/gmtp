@@ -25,6 +25,15 @@
 #include <unistd.h>
 #include <sys/time.h>
 
+/* IP protocol of GMTP in the simulated kernels: IANA 100, or 254 when the
+ * scenario and liblinux are built for the thesis (GMTP_IPPROTO_COMPAT_254,
+ * CONFIG_GMTP_IPPROTO_EXPERIMENTAL=y). */
+#ifdef GMTP_IPPROTO_COMPAT_254
+#define DCE_GMTP_IPPROTO 254
+#else
+#define DCE_GMTP_IPPROTO 100
+#endif
+
 #include "ns3/core-module.h"
 #include "ns3/network-module.h"
 #include "ns3/internet-module.h"
@@ -151,7 +160,7 @@ static inline void Media(const Cfg &c, Ptr<Node> server,
  * overhead analysis). Every frame seen by a traced device is classified
  * from its IPv4 header, outside the simulated kernels (the protocol stack
  * is not touched):
- *   GMTP (IP protocol 254): by packet type (DATA vs each control type);
+ *   GMTP (IP protocol DCE_GMTP_IPPROTO, 100 or 254): by packet type (DATA vs each control type);
  *   media TCP (port 2000):   syn, fin/rst, pure ACK, data, retransmission
  *                            (data whose end does not pass the highest end
  *                            seen for that direction at that observer);
@@ -218,7 +227,7 @@ static inline void OvCount(OvStat &o, OvSeq &hi, Ptr<const Packet> pkt)
 	uint32_t ihl = (h[0] & 0x0f) * 4, tot = (uint32_t)h[2] << 8 | h[3];
 	int c = OV_OTHER;
 	const uint8_t *l4 = h + ihl;
-	if (h[9] == 254 && n >= ip + ihl + 1) {
+	if (h[9] == DCE_GMTP_IPPROTO && n >= ip + ihl + 1) {
 		uint32_t t = (l4[0] >> 2) & 0x1f;
 		c = t < OV_GMTP_TYPES ? (int)t : OV_GMTP_OTHER;
 	} else if (h[9] == 6 && n >= ip + ihl + 14) {
