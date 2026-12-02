@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Monthly Actions usage report (#68 cost policy, docs/ci.md). Read-only:
+# sums the run time of the last month's workflow runs and writes it to the
+# job summary. GitHub-hosted runners are free for public repositories, so
+# this is a budget check (runner minutes and artifact storage), not a bill.
+name: usage-report
+
+on:
+  schedule:
+    - cron: "0 12 1 * *"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  report:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Summarize last month's runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          since=$(date -u -d "$(date -u +%Y-%m-01) -1 month" +%Y-%m-%d)
+          until=$(date -u +%Y-%m-01)
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs?created=$since..$until&per_page=100" \
+            --jq '.workflow_runs[] | [.name, .run_started_at, .updated_at, .conclusion] | @tsv' > runs.tsv
+          python3 - "$since" "$until" >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import collections, datetime, sys
+          t = collections.defaultdict(lambda: [0, 0.0])
+          for line in open("runs.tsv"):
+              name, start, end, _ = line.rstrip("\n").split("\t")
+              f = lambda s: datetime.datetime.fromisoformat(s.replace("Z", "+00:00"))
+              t[name][0] += 1
+              t[name][1] += max(0.0, (f(end) - f(start)).total_seconds() / 60)
+          print("### Actions usage %s to %s (wall-clock minutes per workflow run)" % (sys.argv[1], sys.argv[2]))
+          print()
+          print("| Workflow | Runs | Minutes |")
+          print("| --- | ---: | ---: |")
+          for name, (n, m) in sorted(t.items()):
+              print("| %s | %d | %.0f |" % (name, n, m))
+          print()
+          print("Job minutes are higher than wall-clock (parallel jobs). Public repository: standard GitHub-hosted runners cost US$0.")
+          PY
+          gh api "repos/$GITHUB_REPOSITORY/actions/cache/usage" --jq '"Cache: \(.active_caches_size_in_bytes / 1048576 | floor) MiB in \(.active_caches_count) entries"' >> "$GITHUB_STEP_SUMMARY" || true
