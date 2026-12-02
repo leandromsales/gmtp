@@ -30,7 +30,7 @@ Rules of thumb:
 1. Issue opened with milestone, owner, scope and acceptance criteria, linked from the epic.
 2. Code under `os/<os>/<strategy>/`, building in CI ([#68](https://github.com/leandromsales/gmtp/issues/68)) with no paid runners unless Leandro approved the cost.
 3. Platform document `docs/platforms/<os>.md` created from [`TEMPLATE.md`](TEMPLATE.md), with every section filled or marked "Not applicable".
-4. Row added or updated in [`README.md`](README.md) in the same PR.
+4. Row added or updated in [`README.md`](README.md) in the same PR, and the new document added to `nav` in `mkdocs.yml` (a CI step fails on documents under `docs/platforms`, `docs/decisions`, `docs/architecture` and `docs/spec` that are missing from the nav).
 5. GStreamer demo and interoperability test against at least one other GMTP implementation, or a stated reason why not yet.
 6. `mkdocs build --strict` and the link check pass locally and in CI (see below).
 7. No secrets, keys or certificates in Git; `gitleaks detect --no-banner --redact` is clean before every push.
@@ -40,13 +40,16 @@ Rules of thumb:
 ```sh
 python3 -m venv .venv-docs
 . .venv-docs/bin/activate
-pip install -r docs/requirements.txt
+pip install -r docs/requirements.txt -c docs/constraints.txt
 mkdocs build --strict          # output in ./site-build (gitignored)
 mkdocs serve                   # preview on http://127.0.0.1:8000
-lychee --config lychee.toml docs/platforms docs/decisions docs/architecture docs/index.md
+lychee --config lychee.toml 'docs/**/*.md'   # same command as CI
+python3 .github/scripts/check-docs-nav.py     # fails on documents missing from the nav
 ```
 
-The same two checks run in `.github/workflows/docs.yml` on every pull request that touches documentation.
+The same checks run in `.github/workflows/docs.yml` on every pull request that touches documentation.
+
+Markdown style is not enforced by a linter; the mechanical gates are the strict build, the link check and the nav check. A non-blocking linter may be added later.
 
 ## 5. Writing rules
 

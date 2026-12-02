@@ -3,3 +3,5 @@
 # Zensical as its successor; evaluate the migration before that date.
 mkdocs==1.6.1
 mkdocs-material==9.8.2
+# Transitive dependencies are pinned in docs/constraints.txt (pip install -r docs/requirements.txt -c docs/constraints.txt).
+# Accepted drift: none for the packages listed there; the Python version of CI (3.12) differs from the one that produced the file, which only matters for packages with Python-specific wheels.

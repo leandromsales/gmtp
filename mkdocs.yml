@@ -22,7 +22,7 @@ markdown_extensions:
 
 validation:
   nav:
-    omitted_files: info  # new docs must not break the build before they are added to nav
+    omitted_files: info  # parallel PRs must not break the build; orphans under docs/platforms, decisions, architecture and spec are caught by .github/scripts/check-docs-nav.py
     not_found: warn
   links:
     not_found: warn
@@ -48,3 +48,4 @@ nav:
       - Support matrix: platforms/README.md
       - Platform document template: platforms/TEMPLATE.md
       - Adding a platform: platforms/CONTRIBUTING.md
+      - Browser GMTP: web-browser-gmtp.md

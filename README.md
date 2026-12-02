@@ -3,6 +3,8 @@ Global Media Transmission Protocol (GMTP)
 
 Repository for the Global Media Transmission Protocol (GMTP).
 
+Documentation and platform support: see [docs/index.md](docs/index.md) and the [platform support matrix](docs/platforms/README.md).
+
 Contents
 ========
 - Introduction
