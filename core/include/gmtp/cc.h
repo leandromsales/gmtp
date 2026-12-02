@@ -398,6 +398,22 @@ uint64_t gmtp_ccid2_w_max_q10(const struct gmtp_cc_ctx *c);
 uint64_t gmtp_ccid2_w_est_q10(const struct gmtp_cc_ctx *c);
 uint64_t gmtp_ccid2_k_tu_state(const struct gmtp_cc_ctx *c);
 
+/* CCID-3 (bbr) state machine identifiers (Section 5.4.2). */
+#define GMTP_CCID3_ST_STARTUP         1u
+#define GMTP_CCID3_ST_DRAIN           2u
+#define GMTP_CCID3_ST_PROBEBW_DOWN    3u
+#define GMTP_CCID3_ST_PROBEBW_CRUISE  4u
+#define GMTP_CCID3_ST_PROBEBW_REFILL  5u
+#define GMTP_CCID3_ST_PROBEBW_UP      6u
+#define GMTP_CCID3_ST_PROBERTT        7u
+
+extern const struct gmtp_cc_ops gmtp_ccid3_ops;
+uint8_t  gmtp_ccid3_state(const struct gmtp_cc_ctx *c);
+uint64_t gmtp_ccid3_max_bw(const struct gmtp_cc_ctx *c);
+uint32_t gmtp_ccid3_min_rtt_us(const struct gmtp_cc_ctx *c);
+uint32_t gmtp_ccid3_pacing_gain_q16(const struct gmtp_cc_ctx *c);
+uint64_t gmtp_ccid3_bound_rate(const struct gmtp_cc_ctx *c);
+
 /* ---- per-leg state (Section 6.5, 8, 9) ---- */
 struct gmtp_cc_reporter_slot {
 	struct gmtp_hal_addr addr;

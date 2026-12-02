@@ -52,6 +52,7 @@ set(GMTP_LIBGMTP_CORE_SOURCES
   ${GMTP_REPO_ROOT}/core/cc/ccid0/ccid0.c
   ${GMTP_REPO_ROOT}/core/cc/ccid1/ccid1.c
   ${GMTP_REPO_ROOT}/core/cc/ccid2/ccid2.c
+  ${GMTP_REPO_ROOT}/core/cc/ccid3/ccid3.c
   ${GMTP_REPO_ROOT}/hal/userspace/gmtp_hal_libc.c
 )
 set(GMTP_LIBGMTP_LIB_SOURCES
