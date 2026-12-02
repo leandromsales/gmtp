@@ -183,7 +183,10 @@ void print_gmtp_data(struct sk_buff *skb, char* label)
     __u32 data_len = gmtp_data_len(skb);
     char *lb = (label != NULL) ? label : "Data";
     if(data_len > 0) {
-        unsigned char *data_str = kmalloc(data_len+1, GFP_KERNEL);
+        /* Called from netfilter hooks (softirq): must not sleep. */
+        unsigned char *data_str = kmalloc(data_len+1, GFP_ATOMIC);
+        if (!data_str)
+            return;
         memcpy(data_str, data, data_len);
         data_str[data_len] = '\0';
         pr_info("%s: %s\n", lb, data_str);

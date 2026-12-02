@@ -281,7 +281,16 @@ wait:
 		timer_setup(&cc_data->delay_cc_timer, gmtp_inter_xmit_timer, 0);
 		mod_timer(&cc_data->delay_cc_timer, jiffies + delay2);
 
-		schedule_timeout(delay2);
+		/*
+		 * The timer above sends the packet. This runs in a netfilter
+		 * hook or in that timer (softirq): sleeping here is "scheduling
+		 * while atomic" on a normal kernel and a voluntary sleep in an
+		 * RCU read-side section on PREEMPT_RT (#73). Only the ns-3/DCE
+		 * library build (CONFIG_LIB), whose time is simulated, keeps the
+		 * historical wait.
+		 */
+		if (IS_ENABLED(CONFIG_LIB))
+			schedule_timeout(delay2);
 		return;
 	}
 
