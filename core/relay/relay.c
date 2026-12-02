@@ -138,26 +138,32 @@ int gmtp_relay_flow_remove(struct gmtp_relay_store *s,
 
 static struct gmtp_client_entry *client_find(struct gmtp_relay_store *s,
 					     const uint8_t *flowname,
-					     uint32_t addr, uint16_t port)
+					     const struct gmtp_hal_addr *addr,
+					     uint16_t port)
 {
 	uint32_t i;
 
 	for (i = 0; i < s->client_cap; i++)
 		if (s->clients[i].used &&
 		    gmtp_flowname_eq(s->clients[i].flowname, flowname) &&
-		    s->clients[i].addr == addr && s->clients[i].port == port)
+		    s->clients[i].port == port &&
+		    gmtp_addr_eq(&s->clients[i].addr, addr))
 			return &s->clients[i];
 	return 0;
 }
 
 struct gmtp_client_entry *gmtp_relay_client_add(struct gmtp_relay_store *s,
 						const uint8_t flowname[GMTP_WIRE_FLOWNAME_LEN],
-						uint32_t addr, uint16_t port)
+						const struct gmtp_hal_addr *addr,
+						uint16_t port)
 {
 	struct gmtp_flow_entry *f;
 	struct gmtp_client_entry *c, *slot = 0;
 	uint32_t i;
 
+	if (!addr) {
+		return 0;
+	}
 	store_lock(s);
 	f = flow_find(s, flowname);
 	if (!f) {
@@ -181,7 +187,7 @@ struct gmtp_client_entry *gmtp_relay_client_add(struct gmtp_relay_store *s,
 	}
 	gmtp_hal_memset(slot, 0, sizeof(*slot));
 	gmtp_flowname_copy(slot->flowname, flowname);
-	slot->addr = addr;
+	gmtp_addr_canonical(&slot->addr, addr);
 	slot->port = port;
 	slot->used = 1;
 	f->nclients++;
@@ -190,9 +196,22 @@ struct gmtp_client_entry *gmtp_relay_client_add(struct gmtp_relay_store *s,
 	return slot;
 }
 
+struct gmtp_client_entry *gmtp_relay_client_lookup(struct gmtp_relay_store *s,
+						   const uint8_t flowname[GMTP_WIRE_FLOWNAME_LEN],
+						   const struct gmtp_hal_addr *addr,
+						   uint16_t port)
+{
+	struct gmtp_client_entry *c;
+
+	store_lock(s);
+	c = client_find(s, flowname, addr, port);
+	store_unlock(s);
+	return c;
+}
+
 int gmtp_relay_client_remove(struct gmtp_relay_store *s,
 			     const uint8_t flowname[GMTP_WIRE_FLOWNAME_LEN],
-			     uint32_t addr, uint16_t port)
+			     const struct gmtp_hal_addr *addr, uint16_t port)
 {
 	struct gmtp_flow_entry *f;
 	struct gmtp_client_entry *c;
@@ -262,8 +281,8 @@ struct gmtp_client_entry *gmtp_relay_elect(struct gmtp_relay_store *s,
 
 enum gmtp_elect_code gmtp_relay_elect_request(struct gmtp_relay_store *s,
 					      const uint8_t flowname[GMTP_WIRE_FLOWNAME_LEN],
-					      uint32_t addr, uint16_t port,
-					      uint8_t max_nclients)
+					      const struct gmtp_hal_addr *addr,
+					      uint16_t port, uint8_t max_nclients)
 {
 	struct gmtp_flow_entry *f;
 	struct gmtp_client_entry *c, *rep;

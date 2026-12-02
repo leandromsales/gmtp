@@ -17,6 +17,7 @@ inc=(-I"$HERE/support" -I"$ROOT/core/include" -I"$ROOT/hal/include" -I"$ROOT/tra
 	-o "$OUT/fuzz_wire"
 "$CC" -g -O1 -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all \
 	"${inc[@]}" "$HERE/fuzz/fuzz_udp.c" "$ROOT/core/wire/wire.c" \
+	"$ROOT/core/util/hash.c" "$ROOT/core/util/addr.c" \
 	"$ROOT/transport/udp/gmtp_udp.c" -o "$OUT/fuzz_udp"
 for v in "$HERE"/vectors/*.hex; do
 	python3 -c 'import sys; sys.stdout.buffer.write(bytes.fromhex(

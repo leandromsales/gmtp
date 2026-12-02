@@ -11,6 +11,7 @@
 
 #include "gmtp_hal.h"
 #include "gmtp/wire.h"
+#include "gmtp/addr.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -40,6 +41,13 @@ extern "C" {
 
 #define GMTP_UDP_MAX_OPTIONS      64
 #define GMTP_UDP_MAX_HANDLES      32
+#define GMTP_UDP_MAX_ADDR6        50  /* shim holds at most 50 ADDR6 options */
+
+/* ADDR6 field ids (docs/spec/gmtp-over-udp.md section 10.2). */
+#define GMTP_UDP_ADDR6_FID_DELEGATE 1
+#define GMTP_UDP_ADDR6_FID_MCST     2
+#define GMTP_UDP_ADDR6_FID_RELAY    4
+#define GMTP_UDP_ADDR6_FID_QUERY    5
 
 /* Default endpoint: types 2, 11, 12, 13 are unimplemented (rule P7). */
 #define GMTP_UDP_UNIMPL_DEFAULT \
@@ -142,6 +150,113 @@ size_t gmtp_udp_build(uint8_t k, uint8_t profile,
 enum gmtp_udp_rule gmtp_udp_receive(const uint8_t *payload, size_t len,
 				    const struct gmtp_udp_rx_ctx *ctx,
 				    struct gmtp_udp_pkt *out);
+
+
+/* Pad an option buffer to a multiple of 4 with PAD1 / PADN. Returns new length, or 0. */
+size_t gmtp_udp_opt_pad(uint8_t *opts, size_t len, size_t cap);
+
+/* Append a well-formed option; returns new length, or 0 on error. */
+size_t gmtp_udp_opt_append_addr6(uint8_t *opts, size_t len, size_t cap,
+				 uint8_t field_id, uint8_t index,
+				 const uint8_t ip[16]);
+size_t gmtp_udp_opt_append_target(uint8_t *opts, size_t len, size_t cap,
+				  const struct gmtp_hal_addr *addr, uint16_t udp_port);
+size_t gmtp_udp_opt_append_origin(uint8_t *opts, size_t len, size_t cap,
+				  const struct gmtp_hal_addr *addr, uint8_t ipproto);
+
+/*
+ * Resolved Profile 1 and shim addresses after applying ADDR6, TARGET and
+ * ORIGIN (IPv4 fields are used when no ADDR6 is present).
+ */
+struct gmtp_udp_addrs {
+	struct gmtp_hal_addr delegate;
+	uint8_t has_delegate;
+	struct gmtp_hal_addr mcst;
+	uint8_t has_mcst;
+	struct gmtp_hal_addr relays[GMTP_WIRE_MAX_RELAYS];
+	uint8_t nrelays;
+	struct gmtp_hal_addr query_relay;
+	uint8_t has_query_relay;
+	struct gmtp_hal_addr target;
+	uint16_t target_udp_port;
+	uint8_t has_target;
+	struct gmtp_hal_addr origin;
+	uint8_t origin_proto;
+	uint8_t has_origin;
+};
+
+int gmtp_udp_collect_addrs(const struct gmtp_udp_pkt *pkt,
+			   const uint8_t *inner_raw, size_t inner_raw_len,
+			   struct gmtp_udp_addrs *out);
+
+/* GMTP-UDP unicast 6-tuple (spec section 6.4). Addresses are canonical. */
+struct gmtp_udp_flow_key {
+	struct gmtp_hal_addr remote;
+	struct gmtp_hal_addr local;
+	uint16_t remote_udp;
+	uint16_t local_udp;
+	uint16_t remote_gmtp;
+	uint16_t local_gmtp;
+};
+
+void gmtp_udp_flow_key_init(struct gmtp_udp_flow_key *k,
+			    const struct gmtp_hal_addr *remote, uint16_t remote_udp,
+			    uint16_t remote_gmtp,
+			    const struct gmtp_hal_addr *local, uint16_t local_udp,
+			    uint16_t local_gmtp);
+int gmtp_udp_flow_key_eq(const struct gmtp_udp_flow_key *a,
+			 const struct gmtp_udp_flow_key *b);
+uint32_t gmtp_udp_flow_key_hash(const struct gmtp_udp_flow_key *k);
+
+/* Multicast channel match key: <flowname, group, UDP destination port>. */
+struct gmtp_udp_mcast_key {
+	uint8_t flowname[GMTP_WIRE_FLOWNAME_LEN];
+	struct gmtp_hal_addr group;
+	uint16_t udp_port;
+};
+
+void gmtp_udp_mcast_key_init(struct gmtp_udp_mcast_key *k,
+			     const uint8_t flowname[GMTP_WIRE_FLOWNAME_LEN],
+			     const struct gmtp_hal_addr *group, uint16_t udp_port);
+int gmtp_udp_mcast_key_eq(const struct gmtp_udp_mcast_key *a,
+			  const struct gmtp_udp_mcast_key *b);
+uint32_t gmtp_udp_mcast_key_hash(const struct gmtp_udp_mcast_key *k);
+
+/* Fill a handle from a dual-stack UDP endpoint (v4-mapped is unmapped). */
+void gmtp_udp_handle_set(struct gmtp_udp_handle *h, uint16_t handle,
+			 uint16_t gmtp_port, uint16_t udp_port,
+			 const struct gmtp_hal_addr *addr, uint8_t from_client);
+
+const struct gmtp_udp_handle *gmtp_udp_handle_lookup(const struct gmtp_udp_handle *handles,
+						     size_t nhandles, uint16_t handle,
+						     const struct gmtp_hal_addr *src,
+						     uint16_t src_udp, uint16_t src_gmtp);
+
+/*
+ * Channel / handle table used by relays (IPv4 and IPv6 keys).
+ * Storage is provided by the caller so transport/udp stays allocation-free.
+ */
+struct gmtp_udp_channel_table {
+	struct gmtp_udp_handle *handles;
+	uint32_t cap;
+	uint32_t n;
+};
+
+int gmtp_udp_channel_table_init(struct gmtp_udp_channel_table *t,
+				struct gmtp_udp_handle *storage, uint32_t cap);
+void gmtp_udp_channel_table_destroy(struct gmtp_udp_channel_table *t);
+struct gmtp_udp_handle *gmtp_udp_channel_add(struct gmtp_udp_channel_table *t,
+					     uint16_t handle, uint16_t gmtp_port,
+					     uint16_t udp_port,
+					     const struct gmtp_hal_addr *addr,
+					     uint8_t from_client);
+const struct gmtp_udp_handle *gmtp_udp_channel_lookup(const struct gmtp_udp_channel_table *t,
+						      uint16_t handle,
+						      const struct gmtp_hal_addr *src,
+						      uint16_t src_udp, uint16_t src_gmtp);
+int gmtp_udp_channel_remove(struct gmtp_udp_channel_table *t, uint16_t handle,
+			    const struct gmtp_hal_addr *src, uint16_t src_udp,
+			    uint16_t src_gmtp);
 
 #ifdef __cplusplus
 }
