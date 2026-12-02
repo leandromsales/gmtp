@@ -126,6 +126,8 @@ uint32_t gmtp_hal_version(void);
 /* ------------------------------------------------------------------ */
 /* 3. Error model                                                      */
 /* ------------------------------------------------------------------ */
+#ifndef GMTP_ERR_DEFINED
+#define GMTP_ERR_DEFINED
 enum gmtp_err {
 	GMTP_OK = 0,
 	GMTP_ENOMEM = -1,        /* allocation failed */
@@ -146,6 +148,7 @@ enum gmtp_err {
 	GMTP_EEXIST = -16,
 	GMTP_EIO = -17           /* lower-layer failure not listed above */
 };
+#endif /* GMTP_ERR_DEFINED */
 
 /* ------------------------------------------------------------------ */
 /* 4. Capabilities of the platform                                     */

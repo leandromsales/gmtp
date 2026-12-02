@@ -17,6 +17,7 @@ on:
       - "core/**"
       - "transport/**"
       - "hal/**"
+      - "lib/**"
       - "os/**"
       - "docs/spec/**"
       - ".github/workflows/**"
@@ -107,6 +108,7 @@ jobs:
             hal
             core
             transport
+            lib
             linux/patches/host-linux-net-next-latest/include
       - name: Configure and build (/W4 /WX)
         shell: pwsh
