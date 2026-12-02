@@ -1,0 +1,12 @@
+{
+  "name": "@gmtp/web-reference",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Reference wire codec, browser transports and dependency-free WebSocket edge gateway for GMTP in the browser (see docs/web-browser-gmtp.md)",
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "test": "node --test \"test/*.test.mjs\""
+  }
+}
