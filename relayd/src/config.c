@@ -344,7 +344,13 @@ int relayd_config_load(struct relayd_config *c, const char *path)
 				return GMTP_EINVAL;
 			}
 		} else if (strcmp(key, "cc.params") == 0) {
-			snprintf(c->cc_params, sizeof(c->cc_params), "%s", val);
+			size_t n = strlen(val);
+
+			if (n >= sizeof(c->cc_params)) {
+				fclose(f);
+				return GMTP_EINVAL;
+			}
+			memcpy(c->cc_params, val, n + 1);
 		} else {
 			(void)lineno;
 			fclose(f);

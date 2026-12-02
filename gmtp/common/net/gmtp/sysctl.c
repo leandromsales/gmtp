@@ -17,7 +17,7 @@ static struct ctl_table_header *gmtp_sysctl_hdr;
 static int gmtp_proc_cc_default(const struct ctl_table *table, int write,
 				void *buffer, size_t *lenp, loff_t *ppos)
 {
-	int min = 0, max = 254;
+	int min = 0, max = 0xFE;
 	struct ctl_table tmp = *table;
 
 	if (write && !capable(CAP_NET_ADMIN))
