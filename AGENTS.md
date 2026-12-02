@@ -17,6 +17,8 @@ Read this file, then the `AGENTS.md` next to the directory you change. Before ed
 | `patches/` | Archive of the 2015 and 4.9.50 diffs. Not the way to update a tree | `patches/README.md` |
 | `docs/setup-instructions/` | ns-3 and DCE setup guides | `docs/setup-instructions/AGENTS.md` |
 | `site/` | Static 2014 project page | `site/AGENTS.md` |
+| `hal/` | HAL contract of the portable multi-OS core and its reference mock (ADR-0001) | `hal/AGENTS.md`, `docs/architecture/multi-os.md` |
+| `docs/architecture/` | Architecture decision records. `multi-os.md` fixes the multi-OS layout (`core/`, `hal/`, `transport/`, `lib/`, `os/<os>/`) | the ADR |
 | `docs/` | Dissertation, papers, drafts | the PDF or note for that task |
 | `docs/platforms/`, `mkdocs.yml` | Multi-OS support matrix, platform document template, guide for adding a platform, documentation site config (#69). Build output goes to the gitignored `site-build/`, never to `site/` | `docs/platforms/CONTRIBUTING.md` |
 

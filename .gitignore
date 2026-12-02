@@ -65,6 +65,9 @@ linux/ns3/linux-net-next-nuse-latest/
 linux/ns3/linux-net-next-nuse-latest/tools/testing/libos/buildtop/source/ns-3-dce/
 linux/ns3/old/linux-net-nuse-tazaki-latest/
 
+# Local build output (make -C hal test)
+/build/
+
 # Documentation site build output (mkdocs.yml site_dir)
 /site-build/
 /.venv-docs/
