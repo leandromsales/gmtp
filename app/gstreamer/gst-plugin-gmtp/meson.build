@@ -121,10 +121,14 @@ if gst_inspect.found()
 endif
 
 if have_libgmtp and gst_app_dep.found()
+  test_deps = [gst_dep, gst_base_dep, gst_app_dep]
+  if host_os == 'windows'
+    test_deps += cc.find_library('ws2_32')
+  endif
   test_udp = executable('test-gmtp-udp-loopback',
     'tests/test-gmtp-udp-loopback.c',
     include_directories: inc,
-    dependencies: [gst_dep, gst_base_dep, gst_app_dep],
+    dependencies: test_deps,
     c_args: c_args)
   test('gmtp-udp-loopback', test_udp,
     env: test_env,
