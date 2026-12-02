@@ -2,9 +2,26 @@
 /*
  * Thread-safe user-space HAL for libgmtp / relayd / GStreamer (#138).
  * Uses libc, pthreads (POSIX) and CRITICAL_SECTION (Windows).
+ *
+ * Feature-test macros are set before any libc header so the platform
+ * CSPRNG is declared under -std=c11: _CRT_RAND_S (Windows rand_s),
+ * _DARWIN_C_SOURCE (macOS arc4random_buf) and _GNU_SOURCE (Linux
+ * getrandom). Android API 24 has no getrandom() declaration, so that
+ * path reads /dev/urandom instead. Do not set _POSIX_C_SOURCE alone:
+ * it hides these extensions.
  */
-#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
-# define _POSIX_C_SOURCE 200809L
+#ifdef _WIN32
+# ifndef _CRT_RAND_S
+#  define _CRT_RAND_S
+# endif
+#elif defined(__linux__)
+# ifndef _GNU_SOURCE
+#  define _GNU_SOURCE
+# endif
+#elif defined(__APPLE__)
+# ifndef _DARWIN_C_SOURCE
+#  define _DARWIN_C_SOURCE
+# endif
 #endif
 #include "gmtp_hal.h"
 
@@ -13,14 +30,16 @@
 
 #ifdef _WIN32
 # include <windows.h>
-# include <stdlib.h>
 #else
 # include <pthread.h>
 # include <errno.h>
-# if defined(__linux__)
-#  include <sys/random.h>
-# endif
 # include <time.h>
+# if defined(__linux__) && !defined(__ANDROID__)
+#  include <sys/random.h>
+# elif defined(__ANDROID__)
+#  include <fcntl.h>
+#  include <unistd.h>
+# endif
 #endif
 
 #define LIBC_LOCK_MAGIC 0x4C4F434Bu /* 'LOCK' */
@@ -160,8 +179,32 @@ void gmtp_hal_random_bytes(void *buf, size_t len)
 			len--;
 		}
 	}
-#elif defined(__APPLE__) || defined(__FreeBSD__)
+#elif defined(__APPLE__) || defined(__FreeBSD__) || \
+      defined(__OpenBSD__) || defined(__NetBSD__) || defined(__DragonFly__)
 	arc4random_buf(p, len);
+#elif defined(__ANDROID__)
+	{
+		int fd = open("/dev/urandom", O_RDONLY);
+
+		if (fd >= 0) {
+			while (len) {
+				ssize_t n = read(fd, p, len);
+
+				if (n < 0) {
+					if (errno == EINTR)
+						continue;
+					break;
+				}
+				if (n == 0)
+					break;
+				p += (size_t)n;
+				len -= (size_t)n;
+			}
+			close(fd);
+		}
+		while (len--)
+			*p++ = (uint8_t)rand();
+	}
 #elif defined(__linux__)
 	while (len) {
 		ssize_t n = getrandom(p, len, 0);
