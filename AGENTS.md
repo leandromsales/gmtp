@@ -20,7 +20,7 @@ Read this file, then the `AGENTS.md` next to the directory you change. Before ed
 | `hal/` | HAL contract of the portable multi-OS core and its reference mock (ADR-0001) | `hal/AGENTS.md`, `docs/architecture/multi-os.md` |
 | `docs/architecture/` | Architecture decision records. `multi-os.md` fixes the multi-OS layout (`core/`, `hal/`, `transport/`, `lib/`, `os/<os>/`) | the ADR |
 | `docs/` | Dissertation, papers, drafts | the PDF or note for that task |
-| `docs/spec/` | Protocol specifications (multi-OS program, #58). `gmtp-over-udp.md` is the GMTP-UDP wire format | the spec itself |
+| `docs/spec/` | Protocol specifications (multi-OS program, #58). `gmtp-over-udp.md` is the GMTP-UDP wire format; `congestion-control-ccid.md` is the pluggable congestion control (CCID) framework and its negotiation (#47) | the spec itself |
 | `tests/vectors/` | Golden wire vectors generated from the real uapi structs (`gmtp-over-udp/regen.sh --check`) | `tests/vectors/gmtp-over-udp/README.md` |
 | `docs/platforms/`, `mkdocs.yml` | Multi-OS support matrix, platform document template, guide for adding a platform, documentation site config (#69). Build output goes to the gitignored `site-build/`, never to `site/` | `docs/platforms/CONTRIBUTING.md` |
 
