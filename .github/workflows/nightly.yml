@@ -1,0 +1,111 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Nightly GMTP checks (#68): long fuzzing, the IP protocol 254 compat
+# kernel (#59) and the netem link profiles. GitHub-hosted runners only
+# (free for this public repository); see docs/ci.md.
+name: nightly
+
+on:
+  schedule:
+    - cron: "17 6 * * *"   # 03:17 America/Maceio
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: true
+
+jobs:
+  fuzz-long:
+    name: libFuzzer wire parser (60 min)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - run: OUT="$PWD/out/fuzz" bash tests/scripts/run-fuzz.sh 3600
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fuzz-long
+          path: |
+            out/fuzz/artifacts
+            out/fuzz/*.log
+          retention-days: 7
+
+  kernel:
+    name: kernel x86_64 ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      matrix:
+        include:
+          - { name: ipproto-100, fragment: "" }
+          - { name: ipproto-254, fragment: ci/kernel/ipproto-254.fragment }
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flex bison bc libelf-dev libssl-dev cpio dwarves
+      - uses: actions/cache@v4
+        with:
+          path: linux/host/linux-net-next-latest
+          key: host-tree-${{ hashFiles('linux/checkout-trees.sh', 'linux/patches/host-linux-net-next-latest/**') }}
+      - run: |
+          frag=()
+          [ -n "${{ matrix.fragment }}" ] && frag=(--fragment "${{ matrix.fragment }}")
+          bash ci/kernel-build.sh --arch x86_64 --target bzImage "${frag[@]}" --out "$PWD/out/k"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nightly-bzImage-${{ matrix.name }}
+          path: out/k/arch/x86/boot/bzImage
+          retention-days: 3
+
+  interop:
+    name: interop ${{ matrix.proto }} relay=${{ matrix.relay }} netem=${{ matrix.netem }}
+    needs: kernel
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        proto: ["100", "254"]
+        relay: ["off", "on"]
+        netem: [clean, access, lossy]
+        exclude:
+          - { proto: "254", netem: access }
+          - { proto: "254", netem: lossy }
+    env:
+      GMTP_IPPROTO: ${{ matrix.proto }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: nightly-bzImage-ipproto-${{ matrix.proto }}
+          path: out/k
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 busybox-static cpio ffmpeg file \
+            build-essential autoconf automake libtool pkg-config libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
+            gstreamer1.0-plugins-ugly gstreamer1.0-libav iproute2 fonts-dejavu-core fontconfig
+      - working-directory: app/gstreamer/gst-plugin-gmtp
+        run: ./autogen.sh && make
+      - name: Run
+        run: |
+          allow=()
+          # Relay runs and lossy links are reported, not gating (PR #57 follow-ups).
+          if [ "${{ matrix.relay }}" = on ] || [ "${{ matrix.netem }}" = lossy ]; then allow=(--allow-fail); fi
+          clients=1; [ "${{ matrix.relay }}" = on ] && clients=2
+          bash ci/interop.sh --kernel out/k/bzImage --relay ${{ matrix.relay }} --clients "$clients" \
+            --netem ${{ matrix.netem }} --out "$PWD/out/interop/run" --summary "$GITHUB_STEP_SUMMARY" "${allow[@]}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nightly-interop-${{ matrix.proto }}-${{ matrix.relay }}-${{ matrix.netem }}
+          path: |
+            out/interop/run/*.log
+            out/interop/run/*.pcap
+            out/interop/run/summary.*
+            out/interop/run/out/*.txt
+          retention-days: 7

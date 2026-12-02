@@ -1,0 +1,339 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# GMTP CI matrix (#68). Runs only on GitHub-hosted runners, which are free
+# for this public repository; nothing here uses paid runners or cloud
+# accounts. See docs/ci.md for the job list, budgets and the cost policy.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - "gmtp/**"
+      - "linux/**"
+      - "app/**"
+      - "tests/**"
+      - "ci/**"
+      - "core/**"
+      - "hal/**"
+      - "os/**"
+      - "docs/spec/**"
+      - ".github/workflows/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Kernel builds and QEMU runs are deterministic only per pinned tree.
+  GMTP_IPPROTO: "100"
+
+jobs:
+  guards:
+    name: guards (ipproto, shellcheck, actionlint, vectors, hygiene)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install actionlint 1.7.7
+        run: |
+          curl -sSfL -o /tmp/al.tgz https://github.com/rhysd/actionlint/releases/download/v1.7.7/actionlint_1.7.7_linux_amd64.tar.gz
+          tar -xzf /tmp/al.tgz -C /usr/local/bin actionlint
+      - name: Source guards
+        # Includes tests/vectors/gmtp-over-udp/regen.sh --check (PR #125)
+        # and tests/ci/check-core-hygiene.sh (PR #127) once they exist.
+        run: bash ci/guards.sh
+
+  tests-linux:
+    name: tests ${{ matrix.cc }} ${{ matrix.san }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+        san: [none, "address,undefined", thread]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: |
+          args=(-DCMAKE_C_COMPILER=${{ matrix.cc }})
+          [ "${{ matrix.san }}" != none ] && args+=(-DGMTP_SANITIZE=${{ matrix.san }})
+          cmake -S tests -B out/tests "${args[@]}"
+      - run: cmake --build out/tests -j"$(nproc)"
+      - run: ctest --test-dir out/tests --output-on-failure
+
+  tests-cross:
+    name: tests cross (i686, aarch64, s390x big-endian) under qemu-user
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install cross toolchains
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-user-static \
+            gcc-i686-linux-gnu libc6-dev-i386-cross \
+            gcc-aarch64-linux-gnu libc6-dev-arm64-cross \
+            gcc-s390x-linux-gnu libc6-dev-s390x-cross
+      - run: OUT="$PWD/out/tests-cross" bash tests/scripts/run-cross.sh
+
+  tests-windows:
+    name: tests windows ${{ matrix.toolset }}
+    runs-on: windows-2022
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        toolset: [msvc, clangcl]
+    steps:
+      # The full tree contains files with reserved Windows names (for example
+      # aux.c in the vendored kernel history), so check out only what is needed.
+      # git refuses the path on Windows (core.protectNTFS) even when it is not
+      # checked out, so relax that check for this checkout only.
+      - uses: actions/checkout@v4
+        env:
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: core.protectNTFS
+          GIT_CONFIG_VALUE_0: "false"
+        with:
+          sparse-checkout: |
+            tests
+            hal
+            linux/patches/host-linux-net-next-latest/include
+      - name: Configure and build (/W4 /WX)
+        shell: pwsh
+        run: |
+          $t = @()
+          if ("${{ matrix.toolset }}" -eq "clangcl") { $t = @("-T", "ClangCL") }
+          cmake -S tests -B out/tests -A x64 @t
+          cmake --build out/tests --config Release
+      - name: Test
+        run: ctest --test-dir out/tests -C Release --output-on-failure
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: hashFiles('hal/include/gmtp_hal.h') != ''
+      - name: HAL contract with MSVC /std:c11 /W4 /WX (PR #127)
+        if: hashFiles('hal/include/gmtp_hal.h') != '' && matrix.toolset == 'msvc'
+        shell: cmd
+        run: |
+          mkdir out\hal
+          cl /nologo /std:c11 /W4 /WX /wd4200 /Zs /TC hal\include\gmtp_hal.h || exit /b 1
+          cl /nologo /std:c11 /W4 /WX /wd4200 /Ihal\include /Ihal\mock hal\mock\gmtp_hal_mock.c tests\unit\hal\test_hal_mock.c /Fo:out\hal\ /Fe:out\hal\test_hal_mock.exe || exit /b 1
+          out\hal\test_hal_mock.exe
+
+  tests-macos:
+    name: tests macOS (arm64, Apple clang)
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S tests -B out/tests -DGMTP_SANITIZE=address,undefined
+      - run: cmake --build out/tests -j"$(sysctl -n hw.ncpu)"
+      - run: ctest --test-dir out/tests --output-on-failure
+      - name: HAL contract (PR #127)
+        if: hashFiles('hal/Makefile') != ''
+        run: make -C hal test HEADER_CCS=clang BUILD="$PWD/out/hal"
+
+  tests-freebsd:
+    name: tests FreeBSD 14 (VM on the Linux runner)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          release: "14.2"
+          usesh: true
+          prepare: pkg install -y cmake python3
+          run: |
+            cmake -S tests -B out/tests
+            cmake --build out/tests
+            ctest --test-dir out/tests --output-on-failure
+
+  build-android-embedded:
+    name: compile-only Android NDK and bare-metal Cortex-M
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Android NDK arm64-v8a (compile only, no device)
+        run: |
+          cmake -S tests -B out/android \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=24
+          cmake --build out/android -j"$(nproc)"
+      - name: Install arm-none-eabi
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi libnewlib-arm-none-eabi
+      - name: Freestanding wire codec (Cortex-M4)
+        run: |
+          arm-none-eabi-gcc -std=c99 -Os -Wall -Wextra -Werror -ffreestanding \
+            -mcpu=cortex-m4 -mthumb -c tests/support/gmtp_wire.c -o /tmp/gmtp_wire.o
+          arm-none-eabi-size /tmp/gmtp_wire.o
+      - name: Freestanding HAL header (PR #127)
+        if: hashFiles('hal/include/gmtp_hal.h') != ''
+        run: arm-none-eabi-gcc -std=c11 -Wall -Wextra -Werror -pedantic -ffreestanding -mcpu=cortex-m4 -mthumb -fsyntax-only -x c hal/include/gmtp_hal.h
+
+  hal:
+    name: HAL contract (make -C hal check, PR #127)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: make -C hal check
+        run: |
+          if [ ! -f hal/Makefile ]; then
+            echo "hal/ is not on this branch yet (PR #127); nothing to check"
+            exit 0
+          fi
+          make -C hal check BUILD="$PWD/out/hal"
+
+  fuzz:
+    name: libFuzzer wire parser (${{ github.event_name == 'pull_request' && '120' || '600' }} s)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fuzz
+        run: OUT="$PWD/out/fuzz" bash tests/scripts/run-fuzz.sh ${{ github.event_name == 'pull_request' && '120' || '600' }}
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: fuzz-crashes
+          path: out/fuzz/artifacts
+          retention-days: 7
+
+  coverage:
+    name: coverage (gate 90%)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: OUT="$PWD/out/coverage-run" bash tests/scripts/coverage.sh 90
+
+  kernel:
+    name: kernel ${{ matrix.arch }} ${{ matrix.target }} ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, target: bzImage, name: ipproto-100, fragment: "" }
+          - { arch: x86_64, target: bzImage, name: ipproto-254, fragment: ci/kernel/ipproto-254.fragment }
+          - { arch: arm64, target: gmtp, name: defconfig, fragment: "" }
+          - { arch: i386, target: gmtp, name: defconfig, fragment: "" }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install kernel build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flex bison bc libelf-dev libssl-dev cpio dwarves
+          [ "${{ matrix.arch }}" = arm64 ] && sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu
+          true
+      - name: Restore pinned kernel tree
+        uses: actions/cache@v4
+        with:
+          path: linux/host/linux-net-next-latest
+          key: host-tree-${{ hashFiles('linux/checkout-trees.sh', 'linux/patches/host-linux-net-next-latest/**') }}
+      - name: Build
+        run: |
+          frag=()
+          [ -n "${{ matrix.fragment }}" ] && frag=(--fragment "${{ matrix.fragment }}")
+          bash ci/kernel-build.sh --arch ${{ matrix.arch }} --target ${{ matrix.target }} \
+            "${frag[@]}" --out "$PWD/out/k" --jobs "$(nproc)"
+      - name: net/gmtp warnings
+        if: always()
+        run: |
+          {
+            echo "### net/gmtp warnings (${{ matrix.arch }} ${{ matrix.name }})"
+            echo '```'
+            tail -n 80 out/k/gmtp-warnings.txt 2>/dev/null || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: matrix.target == 'bzImage'
+        with:
+          name: bzImage-${{ matrix.name }}
+          path: |
+            out/k/arch/x86/boot/bzImage
+            out/k/gmtp-config.txt
+          retention-days: 7
+
+  gstreamer-plugin:
+    name: GStreamer plugin build + gst-inspect
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install GStreamer development packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential autoconf automake libtool pkg-config \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-tools
+      - name: Build (warnings are errors)
+        working-directory: app/gstreamer/gst-plugin-gmtp
+        run: ./autogen.sh && make CFLAGS="-O2 -g -Werror"
+      - name: gst-inspect-1.0 gmtp
+        run: GST_PLUGIN_PATH="$PWD/app/gstreamer/gst-plugin-gmtp/src/.libs" gst-inspect-1.0 gmtp
+
+  interop:
+    name: QEMU interop relay=${{ matrix.relay }} clients=${{ matrix.clients }}
+    needs: kernel
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      pull-requests: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { relay: "off", clients: 1, allow_fail: "" }
+          # Known relay loss (PR #57 follow-ups): reported, not gating.
+          - { relay: "on", clients: 2, allow_fail: "--allow-fail" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: bzImage-ipproto-100
+          path: out/k
+      - name: Install QEMU and GStreamer
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 busybox-static cpio ffmpeg file \
+            build-essential autoconf automake libtool pkg-config libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
+            gstreamer1.0-plugins-ugly gstreamer1.0-libav iproute2 fonts-dejavu-core fontconfig
+      - name: Build the GStreamer plugin
+        working-directory: app/gstreamer/gst-plugin-gmtp
+        run: ./autogen.sh && make
+      - name: Run
+        run: |
+          bash ci/interop.sh --kernel out/k/arch/x86/boot/bzImage \
+            --relay ${{ matrix.relay }} --clients ${{ matrix.clients }} \
+            --out "$PWD/out/interop/run" --summary "$GITHUB_STEP_SUMMARY" ${{ matrix.allow_fail }}
+      - name: Comment the result on the pull request
+        # Same-repository PRs only: forks get a read-only token.
+        if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          [ -f out/interop/run/summary.md ] || exit 0
+          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file out/interop/run/summary.md
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: interop-relay-${{ matrix.relay }}-c${{ matrix.clients }}
+          path: |
+            out/interop/run/*.log
+            out/interop/run/*.txt
+            out/interop/run/*.pcap
+            out/interop/run/summary.*
+            out/interop/run/out/*.txt
+            out/interop/run/out/*.log
+          retention-days: 7

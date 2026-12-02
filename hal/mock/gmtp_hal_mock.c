@@ -9,6 +9,7 @@
 #include "gmtp_hal_mock.h"
 
 #include <stdarg.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -306,7 +307,10 @@ union mock_hdr {
 		uint32_t magic;
 		size_t size;
 	} h;
-	max_align_t align;
+	/* MSVC's C11 library does not define max_align_t. */
+	long long align_ll;
+	long double align_ld;
+	void *align_p;
 };
 
 void *gmtp_hal_alloc(size_t size, unsigned int flags)

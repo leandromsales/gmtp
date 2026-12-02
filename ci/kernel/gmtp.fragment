@@ -1,0 +1,12 @@
+# GMTP options for every CI kernel build (merged with merge_config.sh).
+CONFIG_INET=y
+CONFIG_IP_MULTICAST=y
+CONFIG_GMTP=y
+CONFIG_GMTP_INTER=y
+# Network impairment for the interop runs (ci/netem-profiles.env).
+CONFIG_NET_SCHED=y
+CONFIG_NET_SCH_NETEM=y
+# Some defconfigs (i386) set CONFIG_WERROR; net/gmtp still has pre-existing
+# warnings (fallthrough, missing prototypes), so CI counts them in
+# gmtp-warnings.txt instead of failing on them.
+# CONFIG_WERROR is not set

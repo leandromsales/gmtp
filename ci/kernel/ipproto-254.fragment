@@ -1,0 +1,2 @@
+# Experimental IP protocol 254 compatibility build (#59).
+CONFIG_GMTP_IPPROTO_EXPERIMENTAL=y

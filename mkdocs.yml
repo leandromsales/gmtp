@@ -57,6 +57,8 @@ nav:
       - GMTP over UDP (wire format): spec/gmtp-over-udp.md
   - Architecture:
       - "ADR-0001: Shared core, HAL and multi-OS layout": architecture/multi-os.md
+  - Project:
+      - Continuous integration: ci.md
   - Decisions:
       - Multi-OS licensing analysis: decisions/licensing.md
       - Windows mechanisms (NDIS, LSP, TDI): decisions/windows-mechanisms.md

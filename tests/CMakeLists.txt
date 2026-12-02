@@ -27,6 +27,7 @@ set(KERNEL_UAPI ${REPO_ROOT}/linux/patches/host-linux-net-next-latest/include)
 
 if(MSVC)
   add_compile_options(/W4 /WX /wd4996)
+  add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
   if(GMTP_SANITIZE MATCHES "address")
     add_compile_options(/fsanitize=address)
   endif()
