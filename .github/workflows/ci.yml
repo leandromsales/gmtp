@@ -15,6 +15,7 @@ on:
       - "tests/**"
       - "ci/**"
       - "core/**"
+      - "transport/**"
       - "hal/**"
       - "os/**"
       - "docs/spec/**"
@@ -104,6 +105,8 @@ jobs:
           sparse-checkout: |
             tests
             hal
+            core
+            transport
             linux/patches/host-linux-net-next-latest/include
       - name: Configure and build (/W4 /WX)
         shell: pwsh
@@ -170,9 +173,13 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi libnewlib-arm-none-eabi
       - name: Freestanding wire codec (Cortex-M4)
         run: |
-          arm-none-eabi-gcc -std=c99 -Os -Wall -Wextra -Werror -ffreestanding \
-            -mcpu=cortex-m4 -mthumb -c tests/support/gmtp_wire.c -o /tmp/gmtp_wire.o
-          arm-none-eabi-size /tmp/gmtp_wire.o
+          arm-none-eabi-gcc -std=c11 -Os -Wall -Wextra -Werror -ffreestanding \
+            -mcpu=cortex-m4 -mthumb -I core/include -I hal/include \
+            -c core/wire/wire.c -o /tmp/gmtp_wire.o
+          arm-none-eabi-gcc -std=c11 -Os -Wall -Wextra -Werror -ffreestanding \
+            -mcpu=cortex-m4 -mthumb -I core/include -I hal/include -I transport/udp \
+            -c transport/udp/gmtp_udp.c -o /tmp/gmtp_udp.o
+          arm-none-eabi-size /tmp/gmtp_wire.o /tmp/gmtp_udp.o
       - name: Freestanding HAL header (PR #127)
         if: hashFiles('hal/include/gmtp_hal.h') != ''
         run: arm-none-eabi-gcc -std=c11 -Wall -Wextra -Werror -pedantic -ffreestanding -mcpu=cortex-m4 -mthumb -fsyntax-only -x c hal/include/gmtp_hal.h

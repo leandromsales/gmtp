@@ -1,45 +1,63 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * gmtp_wire.c - portable reference codec for the GMTP header.
- * See gmtp_wire.h for the wire layout and its provenance.
+ * wire.c - portable Profile 1 codec. Reads and writes bytes explicitly so
+ * the result is the same on every compiler, word size and endianness.
  */
-#include "gmtp_wire.h"
+#include "gmtp/wire.h"
 
-#include <string.h>
+static uint16_t ld16le(const uint8_t *b)
+{
+	return (uint16_t)(b[0] | ((uint16_t)b[1] << 8));
+}
 
-static uint16_t ld16le(const uint8_t *b) { return (uint16_t)(b[0] | (b[1] << 8)); }
-static uint16_t ld16be(const uint8_t *b) { return (uint16_t)((b[0] << 8) | b[1]); }
+static uint16_t ld16be(const uint8_t *b)
+{
+	return (uint16_t)(((uint16_t)b[0] << 8) | b[1]);
+}
+
 static uint32_t ld32le(const uint8_t *b)
 {
 	return (uint32_t)b[0] | ((uint32_t)b[1] << 8) |
 	       ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24);
 }
-static void st16le(uint8_t *b, uint16_t v) { b[0] = (uint8_t)v; b[1] = (uint8_t)(v >> 8); }
-static void st16be(uint8_t *b, uint16_t v) { b[0] = (uint8_t)(v >> 8); b[1] = (uint8_t)v; }
-static void st32le(uint8_t *b, uint32_t v)
+
+static void st16le(uint8_t *b, uint16_t v)
 {
-	b[0] = (uint8_t)v; b[1] = (uint8_t)(v >> 8);
-	b[2] = (uint8_t)(v >> 16); b[3] = (uint8_t)(v >> 24);
+	b[0] = (uint8_t)v;
+	b[1] = (uint8_t)(v >> 8);
 }
 
-/* sizeof() of the kernel's variable headers on x86_64 (see vectors README). */
+static void st16be(uint8_t *b, uint16_t v)
+{
+	b[0] = (uint8_t)(v >> 8);
+	b[1] = (uint8_t)v;
+}
+
+static void st32le(uint8_t *b, uint32_t v)
+{
+	b[0] = (uint8_t)v;
+	b[1] = (uint8_t)(v >> 8);
+	b[2] = (uint8_t)(v >> 16);
+	b[3] = (uint8_t)(v >> 24);
+}
+
 unsigned int gmtp_wire_varlen(unsigned int type)
 {
 	switch (type) {
-	case GMTP_WIRE_DATA:		return 4;
-	case GMTP_WIRE_DATAACK:		return 8;
-	case GMTP_WIRE_ACK:		return 4;
-	case GMTP_WIRE_FEEDBACK:	return 8;
-	case GMTP_WIRE_REGISTER:	return 16;
-	case GMTP_WIRE_REGISTER_REPLY:	return 2;
-	case GMTP_WIRE_ROUTE_NOTIFY:	return 2;
-	case GMTP_WIRE_REQUESTNOTIFY:	return 36;
-	case GMTP_WIRE_ELECT_REQUEST:	return 17;
-	case GMTP_WIRE_ELECT_RESPONSE:	return 1;
+	case GMTP_WIRE_DATA:            return 4;
+	case GMTP_WIRE_DATAACK:         return 8;
+	case GMTP_WIRE_ACK:             return 4;
+	case GMTP_WIRE_FEEDBACK:        return 8;
+	case GMTP_WIRE_REGISTER:        return 16;
+	case GMTP_WIRE_REGISTER_REPLY:  return 2;
+	case GMTP_WIRE_ROUTE_NOTIFY:    return 2;
+	case GMTP_WIRE_REQUESTNOTIFY:   return 36;
+	case GMTP_WIRE_ELECT_REQUEST:   return 17;
+	case GMTP_WIRE_ELECT_RESPONSE:  return 1;
 	case GMTP_WIRE_DELEGATE:
-	case GMTP_WIRE_DELEGATE_REPLY:	return 24;
-	case GMTP_WIRE_RESET:		return 4;
-	default:			return 0;
+	case GMTP_WIRE_DELEGATE_REPLY:  return 24;
+	case GMTP_WIRE_RESET:           return 4;
+	default:                        return 0;
 	}
 }
 
@@ -64,14 +82,31 @@ unsigned int gmtp_wire_needed_hdrlen(const struct gmtp_wire_pkt *p)
 
 static void parse_relay(const uint8_t *b, struct gmtp_wire_relay *r)
 {
-	memcpy(r->id, b, GMTP_WIRE_RELAY_ID_LEN);
-	memcpy(r->ip, b + GMTP_WIRE_RELAY_ID_LEN, 4);
+	gmtp_hal_memcpy(r->id, b, GMTP_WIRE_RELAY_ID_LEN);
+	gmtp_hal_memcpy(r->ip, b + GMTP_WIRE_RELAY_ID_LEN, 4);
 }
 
 static void build_relay(uint8_t *b, const struct gmtp_wire_relay *r)
 {
-	memcpy(b, r->id, GMTP_WIRE_RELAY_ID_LEN);
-	memcpy(b + GMTP_WIRE_RELAY_ID_LEN, r->ip, 4);
+	gmtp_hal_memcpy(b, r->id, GMTP_WIRE_RELAY_ID_LEN);
+	gmtp_hal_memcpy(b + GMTP_WIRE_RELAY_ID_LEN, r->ip, 4);
+}
+
+int gmtp_wire_fixed_padding_ok(const uint8_t *buf, size_t len)
+{
+	if (len < GMTP_WIRE_FIXED_LEN)
+		return 0;
+	if ((buf[0] & 0x80u) != 0)
+		return 0;
+	if (buf[1] != 0)
+		return 0;
+	if ((buf[3] & 0xf8u) != 0)
+		return 0;
+	if ((buf[5] & 0xc0u) != 0)
+		return 0;
+	if (buf[10] != 0 || buf[11] != 0)
+		return 0;
+	return 1;
 }
 
 enum gmtp_wire_err gmtp_wire_parse(const uint8_t *buf, size_t len,
@@ -82,22 +117,22 @@ enum gmtp_wire_err gmtp_wire_parse(const uint8_t *buf, size_t len,
 	unsigned int min_len, i;
 	uint16_t w;
 
-	memset(out, 0, sizeof(*out));
+	gmtp_hal_memset(out, 0, sizeof(*out));
 	if (len < GMTP_WIRE_FIXED_LEN)
 		return GMTP_WIRE_ESHORT;
 
-	h->version = buf[0] & 0x3;
-	h->type = (buf[0] >> 2) & 0x1f;
-	h->hdrlen = ld16le(buf + 2) & 0x7ff;
+	h->version = buf[0] & 0x3u;
+	h->type = (uint8_t)((buf[0] >> 2) & 0x1fu);
+	h->hdrlen = (uint16_t)(ld16le(buf + 2) & 0x7ffu);
 	w = ld16le(buf + 4);
-	h->server_rtt = w & 0xfff;
-	h->pull = (w >> 12) & 1;
-	h->relay = (w >> 13) & 1;
+	h->server_rtt = (uint16_t)(w & 0xfffu);
+	h->pull = (uint8_t)((w >> 12) & 1u);
+	h->relay = (uint8_t)((w >> 13) & 1u);
 	h->sport = ld16be(buf + 6);
 	h->dport = ld16be(buf + 8);
 	h->seq = ld32le(buf + 12);
 	h->transm_r = ld32le(buf + 16);
-	memcpy(h->flowname, buf + 20, GMTP_WIRE_FLOWNAME_LEN);
+	gmtp_hal_memcpy(h->flowname, buf + 20, GMTP_WIRE_FLOWNAME_LEN);
 
 	if (h->type >= GMTP_WIRE_INVALID)
 		return GMTP_WIRE_ETYPE;
@@ -122,14 +157,14 @@ enum gmtp_wire_err gmtp_wire_parse(const uint8_t *buf, size_t len,
 		break;
 	case GMTP_WIRE_RESET:
 		out->v.reset.code = v[0];
-		memcpy(out->v.reset.data, v + 1, 3);
+		gmtp_hal_memcpy(out->v.reset.data, v + 1, 3);
 		break;
 	case GMTP_WIRE_REGISTER:
-		memcpy(out->v.reg.relay_id, v, GMTP_WIRE_RELAY_ID_LEN);
+		gmtp_hal_memcpy(out->v.reg.relay_id, v, GMTP_WIRE_RELAY_ID_LEN);
 		break;
 	case GMTP_WIRE_REGISTER_REPLY:
 	case GMTP_WIRE_ROUTE_NOTIFY:
-		out->v.route.ucc_type = v[0] & 0x3;
+		out->v.route.ucc_type = v[0] & 0x3u;
 		out->v.route.nrelays = v[1];
 		if (out->v.route.nrelays > GMTP_WIRE_MAX_RELAYS)
 			return GMTP_WIRE_ENRELAYS;
@@ -141,20 +176,22 @@ enum gmtp_wire_err gmtp_wire_parse(const uint8_t *buf, size_t len,
 				    &out->relays[i]);
 		break;
 	case GMTP_WIRE_REQUESTNOTIFY:
-		out->v.reqnotify.rn_code = v[0] & 0x3;
-		memcpy(out->v.reqnotify.mcst_addr, v + 4, 4);
+		out->v.reqnotify.rn_code = v[0] & 0x3u;
+		gmtp_hal_memcpy(out->v.reqnotify.mcst_addr, v + 4, 4);
 		out->v.reqnotify.mcst_port = ld16be(v + 8);
-		memcpy(out->v.reqnotify.relay_id, v + 10, GMTP_WIRE_RELAY_ID_LEN);
-		memcpy(out->v.reqnotify.reporter_addr, v + 28, 4);
+		gmtp_hal_memcpy(out->v.reqnotify.relay_id, v + 10,
+				GMTP_WIRE_RELAY_ID_LEN);
+		gmtp_hal_memcpy(out->v.reqnotify.reporter_addr, v + 28, 4);
 		out->v.reqnotify.reporter_port = ld16be(v + 32);
 		out->v.reqnotify.max_nclients = v[34];
 		break;
 	case GMTP_WIRE_ELECT_REQUEST:
-		memcpy(out->v.elect_req.relay_id, v, GMTP_WIRE_RELAY_ID_LEN);
+		gmtp_hal_memcpy(out->v.elect_req.relay_id, v,
+				GMTP_WIRE_RELAY_ID_LEN);
 		out->v.elect_req.max_nclients = v[16];
 		break;
 	case GMTP_WIRE_ELECT_RESPONSE:
-		out->v.elect_resp.code = v[0] & 0x3;
+		out->v.elect_resp.code = v[0] & 0x3u;
 		break;
 	case GMTP_WIRE_DELEGATE:
 	case GMTP_WIRE_DELEGATE_REPLY:
@@ -180,17 +217,18 @@ size_t gmtp_wire_build(const struct gmtp_wire_pkt *p, uint8_t *buf, size_t cap)
 	    (has_relay_list(h->type) && p->v.route.nrelays > GMTP_WIRE_MAX_RELAYS))
 		return 0;
 	min_len = gmtp_wire_min_hdrlen(h->type);
-	memset(buf, 0, h->hdrlen);
+	gmtp_hal_memset(buf, 0, h->hdrlen);
 
-	buf[0] = (uint8_t)((h->version & 0x3) | ((h->type & 0x1f) << 2));
-	st16le(buf + 2, (uint16_t)(h->hdrlen & 0x7ff));
-	st16le(buf + 4, (uint16_t)((h->server_rtt & 0xfff) |
-			((h->pull & 1) << 12) | ((h->relay & 1) << 13)));
+	buf[0] = (uint8_t)((h->version & 0x3u) | ((h->type & 0x1fu) << 2));
+	st16le(buf + 2, (uint16_t)(h->hdrlen & 0x7ffu));
+	st16le(buf + 4, (uint16_t)((h->server_rtt & 0xfffu) |
+			((uint16_t)(h->pull & 1u) << 12) |
+			((uint16_t)(h->relay & 1u) << 13)));
 	st16be(buf + 6, h->sport);
 	st16be(buf + 8, h->dport);
 	st32le(buf + 12, h->seq);
 	st32le(buf + 16, h->transm_r);
-	memcpy(buf + 20, h->flowname, GMTP_WIRE_FLOWNAME_LEN);
+	gmtp_hal_memcpy(buf + 20, h->flowname, GMTP_WIRE_FLOWNAME_LEN);
 
 	switch (h->type) {
 	case GMTP_WIRE_DATA:
@@ -209,34 +247,36 @@ size_t gmtp_wire_build(const struct gmtp_wire_pkt *p, uint8_t *buf, size_t cap)
 		break;
 	case GMTP_WIRE_RESET:
 		v[0] = p->v.reset.code;
-		memcpy(v + 1, p->v.reset.data, 3);
+		gmtp_hal_memcpy(v + 1, p->v.reset.data, 3);
 		break;
 	case GMTP_WIRE_REGISTER:
-		memcpy(v, p->v.reg.relay_id, GMTP_WIRE_RELAY_ID_LEN);
+		gmtp_hal_memcpy(v, p->v.reg.relay_id, GMTP_WIRE_RELAY_ID_LEN);
 		break;
 	case GMTP_WIRE_REGISTER_REPLY:
 	case GMTP_WIRE_ROUTE_NOTIFY:
-		v[0] = p->v.route.ucc_type & 0x3;
+		v[0] = p->v.route.ucc_type & 0x3u;
 		v[1] = p->v.route.nrelays;
 		for (i = 0; i < p->v.route.nrelays; i++)
 			build_relay(buf + min_len + i * GMTP_WIRE_RELAY_LEN,
 				    &p->relays[i]);
 		break;
 	case GMTP_WIRE_REQUESTNOTIFY:
-		v[0] = p->v.reqnotify.rn_code & 0x3;
-		memcpy(v + 4, p->v.reqnotify.mcst_addr, 4);
+		v[0] = p->v.reqnotify.rn_code & 0x3u;
+		gmtp_hal_memcpy(v + 4, p->v.reqnotify.mcst_addr, 4);
 		st16be(v + 8, p->v.reqnotify.mcst_port);
-		memcpy(v + 10, p->v.reqnotify.relay_id, GMTP_WIRE_RELAY_ID_LEN);
-		memcpy(v + 28, p->v.reqnotify.reporter_addr, 4);
+		gmtp_hal_memcpy(v + 10, p->v.reqnotify.relay_id,
+				GMTP_WIRE_RELAY_ID_LEN);
+		gmtp_hal_memcpy(v + 28, p->v.reqnotify.reporter_addr, 4);
 		st16be(v + 32, p->v.reqnotify.reporter_port);
 		v[34] = p->v.reqnotify.max_nclients;
 		break;
 	case GMTP_WIRE_ELECT_REQUEST:
-		memcpy(v, p->v.elect_req.relay_id, GMTP_WIRE_RELAY_ID_LEN);
+		gmtp_hal_memcpy(v, p->v.elect_req.relay_id,
+				GMTP_WIRE_RELAY_ID_LEN);
 		v[16] = p->v.elect_req.max_nclients;
 		break;
 	case GMTP_WIRE_ELECT_RESPONSE:
-		v[0] = p->v.elect_resp.code & 0x3;
+		v[0] = p->v.elect_resp.code & 0x3u;
 		break;
 	case GMTP_WIRE_DELEGATE:
 	case GMTP_WIRE_DELEGATE_REPLY:
@@ -249,7 +289,7 @@ size_t gmtp_wire_build(const struct gmtp_wire_pkt *p, uint8_t *buf, size_t cap)
 	return h->hdrlen;
 }
 
-static const char *const type_names[] = {
+static const char *const gmtp_wire_type_names[] = {
 	"REQUEST", "REQUESTNOTIFY", "RESPONSE", "REGISTER", "REGISTER_REPLY",
 	"ROUTE_NOTIFY", "RELAYQUERY", "RELAYQUERY_REPLY", "DATA", "ACK",
 	"DATAACK", "MEDIADESC", "DATAPULL_REQUEST", "DATAPULL_RESPONSE",
@@ -259,35 +299,40 @@ static const char *const type_names[] = {
 
 const char *gmtp_wire_type_name(unsigned int type)
 {
-	return type < GMTP_WIRE_INVALID ? type_names[type] : "INVALID";
+	return type < GMTP_WIRE_INVALID ? gmtp_wire_type_names[type] : "INVALID";
 }
 
 const char *gmtp_wire_strerror(enum gmtp_wire_err err)
 {
 	switch (err) {
-	case GMTP_WIRE_OK:		return "ok";
-	case GMTP_WIRE_ESHORT:		return "shorter than the fixed header";
-	case GMTP_WIRE_ETYPE:		return "invalid packet type";
-	case GMTP_WIRE_EHDRLEN:		return "invalid header length";
-	case GMTP_WIRE_ENRELAYS:	return "too many relays";
-	case GMTP_WIRE_ERELAYLEN:	return "header too short for the relay list";
-	case GMTP_WIRE_EBUF:		return "buffer too small";
+	case GMTP_WIRE_OK:          return "ok";
+	case GMTP_WIRE_ESHORT:      return "shorter than the fixed header";
+	case GMTP_WIRE_ETYPE:       return "invalid packet type";
+	case GMTP_WIRE_EHDRLEN:     return "invalid header length";
+	case GMTP_WIRE_ENRELAYS:    return "too many relays";
+	case GMTP_WIRE_ERELAYLEN:   return "header too short for the relay list";
+	case GMTP_WIRE_EBUF:        return "buffer too small";
 	}
 	return "unknown error";
 }
 
-uint16_t gmtp_wire_inet_csum(const uint8_t *buf, size_t len)
+uint16_t gmtp_wire_inet_sum(const uint8_t *buf, size_t len)
 {
 	uint32_t sum = 0;
 	size_t i;
 
 	for (i = 0; i + 1 < len; i += 2)
 		sum += ld16be(buf + i);
-	if (len & 1)
+	if (len & 1u)
 		sum += (uint32_t)buf[len - 1] << 8;
 	while (sum >> 16)
-		sum = (sum & 0xffff) + (sum >> 16);
-	return (uint16_t)~sum;
+		sum = (sum & 0xffffu) + (sum >> 16);
+	return (uint16_t)sum;
+}
+
+uint16_t gmtp_wire_inet_csum(const uint8_t *buf, size_t len)
+{
+	return (uint16_t)~gmtp_wire_inet_sum(buf, len);
 }
 
 int gmtp_wire_ipv4_set_proto(uint8_t *iph, size_t len, uint8_t proto)
@@ -296,11 +341,12 @@ int gmtp_wire_ipv4_set_proto(uint8_t *iph, size_t len, uint8_t proto)
 
 	if (len < 20 || (iph[0] >> 4) != 4)
 		return -1;
-	ihl = (size_t)(iph[0] & 0xf) * 4;
+	ihl = (size_t)(iph[0] & 0xfu) * 4u;
 	if (ihl < 20 || ihl > len)
 		return -1;
 	iph[9] = proto;
-	iph[10] = iph[11] = 0;
+	iph[10] = 0;
+	iph[11] = 0;
 	st16be(iph + 10, gmtp_wire_inet_csum(iph, ihl));
 	return 0;
 }

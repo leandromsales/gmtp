@@ -18,7 +18,7 @@
 
 struct vector {
 	const char *path;
-	char expect[1024];
+	char expect[MAX_LINE];
 	uint8_t ip[64];
 	size_t ip_len;
 	uint8_t gmtp[2048];
@@ -59,7 +59,7 @@ static int load(struct vector *v, const char *path)
 	while (fgets(line, sizeof(line), f)) {
 		line[strcspn(line, "\r\n")] = 0;
 		if (strncmp(line, "# expect: ", 10) == 0) {
-			strncpy(v->expect, line + 10, sizeof(v->expect) - 1);
+			snprintf(v->expect, sizeof(v->expect), "%s", line + 10);
 		} else if (strncmp(line, "ip: ", 4) == 0) {
 			v->ip_len = parse_hex(line + 4, v->ip, sizeof(v->ip));
 		} else if (strncmp(line, "gmtp: ", 6) == 0) {

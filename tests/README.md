@@ -6,12 +6,17 @@ on every OS and compiler of the multi-OS program (#58), and in CI (#68).
 | Path | What it is |
 | --- | --- |
 | `harness/gmtp_test.h` | Header-only C99 test harness: no allocation, output through `printf` or a `GMTP_TEST_PUTS` hook, so it also runs in freestanding and RTOS images |
-| `support/gmtp_wire.{h,c}` | Portable reference codec of the legacy Linux wire format (parse, validate like `gmtp_check_packet()`, build, IPv4 checksum and protocol rewrite). Moves to `core/` with #61 once #60 fixes the layout |
+| `support/gmtp_wire.h` | Compatibility include of `core/include/gmtp/wire.h` (the Profile 1 codec lives in `core/` since #61) |
 | `unit/test_wire.c` | Unit tests: field packing, all 21 types round trip, the #7 bounds rules, 69-relay lists, checksum |
 | `unit/test_vectors.c` | Golden vectors captured from the kernel (`vectors/`): decode, byte-exact rebuild, 254 -> 100 rewrite |
 | `unit/test_kernel_layout.c` | Compiles the kernel uapi header and checks sizes and bit-field bytes against the codec |
 | `fuzz/fuzz_wire.c` | libFuzzer/AFL++ target for the parser (round-trip and bounds properties) |
 | `fuzz/standalone_main.c` | Mutation driver for the same target on compilers without libFuzzer |
+| `fuzz/fuzz_udp.c` | libFuzzer/AFL++ target for `gmtp_udp_receive()` |
+| `unit/test_fsm.c` | Client, server and relay state-machine transitions |
+| `unit/test_cc.c` | GMTP-MCC equation and GMTP-UCC rate update |
+| `unit/test_relay.c`, `unit/test_core.c` | Flow/client tables, election, and `gmtp_core_create` (HAL mock) |
+| `unit/test_udp.c`, `tools/check-udp-core.py` | GMTP-over-UDP Profile 1 receive procedure against all 200 golden vectors |
 | `vectors/` | Golden vectors and their provenance, plus the wire-format notes |
 | `cmake/*.cmake` | Cross toolchains for i686, aarch64 and big-endian s390x under qemu-user |
 | `scripts/` | `run-sanitizers.sh`, `run-cross.sh`, `run-fuzz.sh`, `coverage.sh` |
@@ -42,9 +47,8 @@ prints how the kernel struct differs from the wire (see
 
 - The harness is self-contained instead of Unity/CMocka so it needs no
   vendored code; its macros map one to one to Unity's if #60 picks Unity.
-- Golden vectors from the UDP specification (#62) are added when GMTP-CRO
-  lands it. State-machine fuzzing starts when #61 extracts the portable
-  state machine; today the state machine exists only inside the kernel.
+- Golden vectors from the UDP specification (#62) are in `vectors/gmtp-over-udp/`
+  and are exercised by both the inner-packet codec and `gmtp_udp_receive()`.
 - Results recorded on 2 Dec 2026 (x86_64 Debian 13, GCC 14.2, Clang 19):
   all tests pass with GCC and Clang, plain, ASan+UBSan and TSan; i686,
   aarch64 and s390x pass under qemu-user (s390x skips `layout_bytes`);
