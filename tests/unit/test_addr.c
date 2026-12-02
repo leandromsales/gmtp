@@ -240,7 +240,7 @@ GMTP_TEST(test_udp_options_and_collect)
 	memset(&p, 0, sizeof(p));
 	p.hdr.version = 1;
 	p.hdr.type = GMTP_WIRE_REQUESTNOTIFY;
-	p.hdr.hdrlen = gmtp_wire_min_hdrlen(GMTP_WIRE_REQUESTNOTIFY);
+	p.hdr.hdrlen = (uint16_t)gmtp_wire_min_hdrlen(GMTP_WIRE_REQUESTNOTIFY);
 	p.v.reqnotify.rn_code = 0;
 	ni = gmtp_wire_build(&p, inner, sizeof(inner));
 	GMTP_CHECK(ni == p.hdr.hdrlen);
@@ -262,7 +262,7 @@ GMTP_TEST(test_udp_options_and_collect)
 	p.hdr.type = GMTP_WIRE_REGISTER_REPLY;
 	p.v.route.nrelays = 2;
 	p.v.route.ucc_type = 0;
-	p.hdr.hdrlen = gmtp_wire_needed_hdrlen(&p);
+	p.hdr.hdrlen = (uint16_t)gmtp_wire_needed_hdrlen(&p);
 	gmtp_addr_set_ipv4_octets(&r0, 192, 0, 2, 10);
 	gmtp_addr_to_ipv4_field(&r0, p.relays[0].ip);
 	v6_db8(&r1, 0x51, 0);
