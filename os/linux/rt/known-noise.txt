@@ -2,13 +2,13 @@
 # "known" instead of failing. Every entry needs a reason and an issue; the
 # lines are still printed. Remove an entry as soon as its bug is fixed.
 #
-# Not RT-specific: gmtp_inter_close_out() (gmtp-inter/output-inter.c)
-# returns NF_REPEAT from the NF_INET_POST_ROUTING hook when a relay
-# forwards CLOSE/RESET; nf_hook_slow() accepts only DROP/ACCEPT/STOLEN/QUEUE
-# there and warns. Seen on PREEMPT_DYNAMIC and PREEMPT_RT alike, relay
-# runs only. Needs its own issue (reported with #73).
-WARNING: net/netfilter/core\.c:[0-9]+ at nf_hook_slow
-
+# Not GMTP and not a WARN_ON: Linux 7.3 prints this boot-time CPU
+# vulnerability advisory from arch/x86 when the KVM host CPU is
+# SRSO-affected (seen on GitHub-hosted KVM runners). It appears at
+# ~0.07-0.13 s, before GMTP is loaded, and matches the scanner's broad
+# "WARNING: " pattern. No GMTP frames are on the stack.
+Speculative Return Stack Overflow: WARNING: See https://kernel\.org/doc/html/latest/admin-guide/hw-vuln/srso\.html
+#
 # Not GMTP: a boot-time KASAN report that appears intermittently (4 of 21
 # guest boots of K1/K2 in QEMU TCG) at 0.005-1.1 s, before
 # GMTP is loaded: handle_edge_irq() -> do_raw_spin_lock() fires while
