@@ -1231,7 +1231,8 @@ const struct gmtp_hal_transport_ops gmtp_mock_tp_ops = {
 	.kind = GMTP_HAL_TP_UDP,
 	.caps = GMTP_HAL_TP_CAP_MCAST | GMTP_HAL_TP_CAP_ONPATH_HOOKS |
 		GMTP_HAL_TP_CAP_NONLOCAL_SRC | GMTP_HAL_TP_CAP_IPV6 |
-		GMTP_HAL_TP_CAP_L2_REUSE | GMTP_HAL_TP_CAP_HOOK_REWRITE,
+		GMTP_HAL_TP_CAP_L2_REUSE | GMTP_HAL_TP_CAP_HOOK_REWRITE |
+		GMTP_HAL_TP_CAP_ECN,
 	.name = "mock",
 	.tx_headroom = mock_tx_headroom,
 	.tx = mock_tx,

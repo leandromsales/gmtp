@@ -65,6 +65,7 @@ if have_libgmtp
     '../../../core/cc/ccid1/ccid1.c',
     '../../../core/cc/ccid2/ccid2.c',
     '../../../core/cc/ccid3/ccid3.c',
+    '../../../core/cc/ccid4/ccid4.c',
     '../../../hal/userspace/gmtp_hal_libc.c',
   )
   libgmtp_inc = include_directories(

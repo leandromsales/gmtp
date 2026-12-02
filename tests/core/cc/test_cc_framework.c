@@ -522,9 +522,11 @@ GMTP_TEST(test_registry_and_pref)
 	GMTP_CHECK(gmtp_cc_find(core, 1) == &gmtp_ccid1_ops);
 	GMTP_CHECK(gmtp_cc_find(core, 2) == &gmtp_ccid2_ops);
 	GMTP_CHECK(gmtp_cc_find(core, 3) == &gmtp_ccid3_ops);
+	GMTP_CHECK(gmtp_cc_find(core, 4) == &gmtp_ccid4_ops);
 	GMTP_CHECK(gmtp_cc_allowed(core, 0));
 	GMTP_CHECK(gmtp_cc_allowed(core, 2));
 	GMTP_CHECK(gmtp_cc_allowed(core, 3));
+	GMTP_CHECK(gmtp_cc_allowed(core, 4));
 	GMTP_CHECK_EQ_U(gmtp_cc_register(core, &dummy_ops), GMTP_OK);
 	GMTP_CHECK_EQ_U(gmtp_cc_register(core, &dummy_ops), GMTP_EEXIST);
 	GMTP_CHECK(gmtp_cc_find(core, 128) == &dummy_ops);
