@@ -93,6 +93,7 @@ struct loop_ctx {
 	int done;
 	int err;
 	int recvd;
+	int want_ccid;
 	uint16_t port;
 	const char *bind_host;
 	char buf[256];
@@ -502,9 +503,8 @@ GMTP_TEST(test_cc_sockopts_and_config)
 	}
 }
 
-static int apply_ccid1(gmtp_socket *s)
+static int apply_ccid(gmtp_socket *s, int ccid)
 {
-	int ccid = GMTP_CCID_TFRC_SP;
 	struct gmtp_cc_params_user u;
 	int rc;
 
@@ -533,7 +533,7 @@ static void *server_fn_ccid1(void *arg)
 		ctx_unlock(c);
 		return 0;
 	}
-	rc = apply_ccid1(s);
+	rc = apply_ccid(s, c->want_ccid ? c->want_ccid : GMTP_CCID_TFRC_SP);
 	if (rc == GMTP_OK)
 		rc = gmtp_bind(s, c->bind_host, 0);
 	if (rc != GMTP_OK) {
@@ -578,7 +578,9 @@ static void *server_fn_ccid1(void *arg)
 		return 0;
 	}
 	ctx_lock(c);
-	c->err = (gmtp_socket_get_ccid(ch) == GMTP_CCID_TFRC_SP) ? 0 : GMTP_EPROTO;
+	c->err = (gmtp_socket_get_ccid(ch) == (c->want_ccid ? c->want_ccid
+							    : GMTP_CCID_TFRC_SP))
+			 ? 0 : GMTP_EPROTO;
 	c->recvd = gmtp_socket_get_ccid(ch);
 	c->done = 1;
 	ctx_unlock(c);
@@ -589,7 +591,7 @@ static void *server_fn_ccid1(void *arg)
 	return 0;
 }
 
-static int run_ccid1_negotiate(const char *host)
+static int run_ccid_negotiate(const char *host, int ccid)
 {
 	struct loop_ctx c;
 	gmtp_tid tid;
@@ -599,6 +601,7 @@ static int run_ccid1_negotiate(const char *host)
 
 	memset(&c, 0, sizeof(c));
 	c.bind_host = host;
+	c.want_ccid = ccid;
 	ctx_init(&c);
 	if (gmtp_lib_init() != GMTP_OK) {
 		ctx_destroy(&c);
@@ -628,7 +631,7 @@ static int run_ccid1_negotiate(const char *host)
 		ctx_destroy(&c);
 		return GMTP_ENOMEM;
 	}
-	rc = apply_ccid1(cl);
+	rc = apply_ccid(cl, ccid);
 	if (rc == GMTP_OK)
 		rc = gmtp_bind(cl, host, 0);
 	if (rc == GMTP_OK)
@@ -646,7 +649,7 @@ static int run_ccid1_negotiate(const char *host)
 	if (rc >= 0 && err)
 		rc = err;
 	if (rc >= 0) {
-		if (got != GMTP_CCID_TFRC_SP || recvd != GMTP_CCID_TFRC_SP)
+		if (got != ccid || recvd != ccid)
 			rc = GMTP_EPROTO;
 		else
 			rc = GMTP_OK;
@@ -664,7 +667,11 @@ static int run_named(const char *name)
 		return gmtp_test_failed_tests ? 1 : 0;
 	}
 	if (strcmp(name, "ccid1-negotiate") == 0)
-		return print_rc(name, run_ccid1_negotiate("127.0.0.1"));
+		return print_rc(name, run_ccid_negotiate("127.0.0.1",
+							 GMTP_CCID_TFRC_SP));
+	if (strcmp(name, "ccid2-negotiate") == 0)
+		return print_rc(name, run_ccid_negotiate("127.0.0.1",
+							 GMTP_CCID_CUBIC));
 	if (strcmp(name, "loopback-v4") == 0)
 		return print_rc(name, run_loopback("127.0.0.1"));
 	if (strcmp(name, "loopback-v6") == 0)
@@ -715,8 +722,12 @@ int main(int argc, char **argv)
 		any_fail = 1;
 	any_run = 1;
 
-	rc = run_ccid1_negotiate("127.0.0.1");
+	rc = run_ccid_negotiate("127.0.0.1", GMTP_CCID_TFRC_SP);
 	if (print_rc("ccid1-negotiate", rc) == 1)
+		any_fail = 1;
+
+	rc = run_ccid_negotiate("127.0.0.1", GMTP_CCID_CUBIC);
+	if (print_rc("ccid2-negotiate", rc) == 1)
 		any_fail = 1;
 
 	rc = run_loopback("::1");

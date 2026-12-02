@@ -388,6 +388,16 @@ uint64_t gmtp_ccid1_calc_x_sp(uint16_t s_nom, uint32_t rtt_us, uint32_t p_ppm,
 			      uint32_t s_true, uint32_t h);
 uint32_t gmtp_ccid1_invert_rate(uint16_t s, uint32_t rtt_us, uint64_t x);
 
+extern const struct gmtp_cc_ops gmtp_ccid2_ops;
+/* CUBIC growth helpers (Section 5.3.2); used by unit tests. */
+uint64_t gmtp_ccid2_k_tu(uint64_t w_max_q10, uint64_t w_q10, uint32_t c_q10);
+uint64_t gmtp_ccid2_w_cubic_q10(uint64_t w_max_q10, int64_t t_minus_k_tu,
+				uint32_t c_q10);
+uint64_t gmtp_ccid2_window_q10(const struct gmtp_cc_ctx *c);
+uint64_t gmtp_ccid2_w_max_q10(const struct gmtp_cc_ctx *c);
+uint64_t gmtp_ccid2_w_est_q10(const struct gmtp_cc_ctx *c);
+uint64_t gmtp_ccid2_k_tu_state(const struct gmtp_cc_ctx *c);
+
 /* ---- per-leg state (Section 6.5, 8, 9) ---- */
 struct gmtp_cc_reporter_slot {
 	struct gmtp_hal_addr addr;
