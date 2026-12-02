@@ -6,7 +6,7 @@ the same hygiene rules.
 
 | Path | Contents |
 | --- | --- |
-| `include/gmtp/proto.h` | The only definition of IP protocol 100 / 254 (R7) |
+| `include/gmtp/proto.h` | The only definition of the IANA and experimental IP protocol numbers (R7) |
 | `include/gmtp/wire.h`, `wire/` | 36-byte Profile 1 header, variable sub-headers, checksums |
 | `include/gmtp/fsm.h`, `fsm/` | Client, server and relay connection state machine |
 | `include/gmtp/cc.h`, `cc/mcc`, `cc/ucc` | GMTP-MCC (TFRC equation) and GMTP-UCC |
