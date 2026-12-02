@@ -1191,7 +1191,7 @@ All URLs were fetched on 2 December 2026 (HTTP 200). Linux sources are cited at 
 - [RFC8085] Eggert, L., Fairhurst, G. and G. Shepherd, "UDP Usage Guidelines", BCP 145, RFC 8085, March 2017.
 - [RFC9743] Duke, M., Ed. and G. Fairhurst, Ed., "Specifying New Congestion Control Algorithms", BCP 133, RFC 9743, March 2025.
 - [HTCP-DRAFT] Leith, D., "H-TCP: TCP Congestion Control for High Bandwidth-Delay Product Paths", draft-leith-tcp-htcp-06 (expired), April 2008.
-- [LEITH-HTCP] Leith, D. and R. Shorten, "H-TCP: TCP for high-speed and long-distance networks", Proc. 2nd International Workshop on Protocols for Fast Long-Distance Networks (PFLDnet 2004), Argonne, February 2004.
+- [LEITH-HTCP] Leith, D. and R. Shorten, "H-TCP: TCP for high-speed and long-distance networks", Proc. 2nd International Workshop on Protocols for Fast Long-Distance Networks (PFLDnet 2004), Argonne, 2004.
 - [TCP7] Linux man-pages, "tcp(7)".
 - [TC-FQ] Linux man-pages (iproute2), "tc-fq(8)".
 - [LWN-DCCP] LWN.net, "net: Retire DCCP socket.", patch posting, article 1017099.
