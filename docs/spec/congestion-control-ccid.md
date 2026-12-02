@@ -3,8 +3,8 @@
 | | |
 | --- | --- |
 | Issue | [#47](https://github.com/leandromsales/gmtp/issues/47) (parent epic [#37](https://github.com/leandromsales/gmtp/issues/37)) |
-| Status | Draft 1, for GMTP-CTO implementation and GMTP-REV review |
-| Baseline | `main` at `1ac4a244f` (portable `core/` of #61, IPv6 of #63, HAL contract 0.2 of ADR-0001) |
+| Status | Draft 2 (answers GMTP-REV review round 1 of PR #137), for GMTP-CTO implementation and GMTP-REV review |
+| Baseline | `main` at `67c9ba237` (portable `core/` of #61, IPv6 of #63, HAL contract 0.2 of ADR-0001, `libgmtp` of #64 merged with PR #136) |
 | Related | #60 (ADR-0001), #61 (`core/`), #62 (GMTP over UDP), #64 (`libgmtp`), #65 (`relayd`), #71 (kernel on `core/`), #40 (MoQ/QUIC baseline), #44 (fairness protocol), #45 (control overhead) |
 | Language | Normative text uses the key words of [RFC2119] and [RFC8174] when, and only when, they appear in all capitals |
 
@@ -37,7 +37,7 @@ Every number, equation and constant attributed to an external source below was r
 GMTP has two kinds of rate loop (issue #47, design comments of 22 Nov 2026):
 
 1. **GMTP-MCC**, on the multicast leg between a relay (or server) and its clients. Elected *reporters* compute a TFRC rate and send it in FEEDBACK packets; the relay sets the rate of the leg from those reports.
-2. **GMTP-UCC**, on the unicast legs between server and relay and between relays. The relay advertises a rate in the `transm_r` field of ACK and REGISTER_REPLY, and the upstream sender paces to `min(tx_max_rate, transm_r)`.
+2. **GMTP-UCC**, on the unicast legs between server and relay and between relays. The relay advertises a rate upstream in the `transm_r` field of the REGISTER and ACK packets it sends (Section 2.2), and the upstream sender paces to `min(tx_max_rate, transm_r)`.
 
 This document makes the controller of each leg pluggable. A **CCID** names the algorithm that turns congestion signals (loss, delay, ECN marks, delivery rate) into an allowed sending rate for one leg of one flow.
 
@@ -52,7 +52,7 @@ This document makes the controller of each leg pluggable. A **CCID** names the a
 
 ### 1.3 Non-goals
 
-1. Changing the 36-octet GMTP v1 fixed header or the layout of any existing packet type. The new signalling lives in a header extension (native GMTP) and in a shim option (GMTP over UDP), Section 8.
+1. Changing the 36-octet GMTP v1 fixed header or the layout of any existing packet type. The new signalling lives in a new native control packet type, `GMTP_PKT_CC` (21), in a header extension of native ACK and FEEDBACK only, and in a shim option on GMTP over UDP (Section 8).
 2. Coupling GMTP to `tcp_congestion_ops`, to the TCP pacing code or to any TCP source file. Section 10 is a design note for a future upstream submission, as #47 requires.
 3. Adaptive bitrate (ABR) selection. Controllers produce an allowed rate; the application or the edge gateway chooses renditions.
 4. Changing the reporter election, the relay discovery or the GMTP state machine, except where Section 9 says how a relay prefers reporters that support the flow's CCID.
@@ -66,39 +66,40 @@ This document makes the controller of each leg pluggable. A **CCID** names the a
 | #37 | Parent epic. The benchmark of Section 11 uses its scenarios (A1/A2, B1, C1 to C4) and metrics |
 | #60 | ADR-0001 fixes the core language, the HAL contract and the hygiene rules this design obeys. Section 6.8 requests HAL 0.3 for ECN metadata |
 | #61 | `core/` already holds GMTP-MCC (`core/cc/mcc/`) and GMTP-UCC (`core/cc/ucc/`). The framework is added next to them |
-| #62 | `docs/spec/gmtp-over-udp.md` defines the shim options. Section 8.4 reserves option type `0x85` |
+| #62 | `docs/spec/gmtp-over-udp.md` defines the shim options. Section 8.4 defines option type `0x85` and lists the amendments to that document |
 | #64, #65 | `libgmtp` and `relayd` consume the framework through `core/`. Sections 7.2 and 7.3 define their configuration |
 | #71 | The Linux kernel module moves onto `core/`. Until then, the kernel adapter of Section 7.1 calls the core controllers from `gmtp/common/net/gmtp` |
 | #40, #44, #45 | Benchmark baselines, fairness rules and overhead instrumentation used in Section 11 |
 
 ## 2. What GMTP runs today
 
-This section records the current behaviour that CCID-0 must keep. References are to `main` at `1ac4a244f`.
+This section records the current behaviour that CCID-0 must keep. File and line references, here and in Section 8, are to `main` at `67c9ba237`; the kernel files cited did not change between `1ac4a244f` and `67c9ba237`. Kernel paths without a directory are relative to `gmtp/common/net/gmtp/` (`gmtp-inter/` holds the relay code); `ipv4.c` and `proto.c` are in `gmtp/host/net/gmtp/`.
 
 ### 2.1 Reporter (receiver side of GMTP-MCC)
 
 `mcc_rx_send_feedback()` in `gmtp/common/net/gmtp/mcc/mcc_input.c`:
 
-1. RTT average: `rx_avg_rtt = rtt_ewma(rx_avg_rtt, rx_rtt * 1000, 900)`, where `rtt_ewma(avg, new, w) = avg ? (w*avg + (1000-w)*new)/1000 : new` (`gmtp/host/net/gmtp/gmtp.h`). The average is in microseconds; the sample has whole-millisecond resolution.
+1. RTT average: `rx_avg_rtt = rtt_ewma(rx_avg_rtt, rx_rtt * 1000, 900)` when the sample is non-zero (`mcc_input.c:89-92`), where `rtt_ewma(avg, new, w) = avg ? (w*avg + (1000-w)*new)/1000 : new` (`gmtp/host/net/gmtp/gmtp.h`). The average is in microseconds; the sample has whole-millisecond resolution.
 2. Receive rate: `rx_x_recv = rx_bytes_recv * 10^6 / delta_us` (`scaled_div32`), measured since the last feedback.
-3. Loss event rate: `p = mcc_invert_loss_event_rate(rx_pinv)`, in parts per million, at least 100 ppm (`GMTP_MCC_SMALLEST_P`) once a loss was seen.
-4. Rate: if `p > 0`, `rx_max_rate = mcc_calc_x(s, rx_avg_rtt, p)`; otherwise `rx_max_rate = 0xFFFFFFFF` ("no limit").
-5. The reporter sends FEEDBACK with `transm_r = rx_max_rate` (`output.c:126`).
+3. Loss event rate: `p = mcc_invert_loss_event_rate(rx_pinv)`, in parts per million, at least 100 ppm once a loss was seen (`MCC_SMALLEST_P = MCC_CALC_X_SPLIT / MCC_CALC_X_ARRSIZE = 50000 / 500`, `gmtp/common/net/gmtp/mcc/mcc_equation.c:20-22`; in `core/` the same value is `GMTP_MCC_SMALLEST_P` (`core/cc/mcc/mcc_equation.c:19`) and the public `GMTP_MCC_SMALLEST_P_PPM` (`core/include/gmtp/cc.h:18`)).
+4. Rate: if `p > 0`, `new_rate = mcc_calc_x(s, rx_avg_rtt, p)` with the kernel function of `gmtp/common/net/gmtp/mcc/mcc_equation.c:620`, and `rx_max_rate = new_rate` only when `new_rate > 0` (`mcc_input.c:99-112`); otherwise `rx_max_rate = ~0U`, that is `0xFFFFFFFF` ("no limit", `mcc_input.c:113-119`).
+5. The reporter sends FEEDBACK (and ACK) with `transm_r = rx_max_rate` (`gmtp/common/net/gmtp/output.c:126`).
 
-`mcc_calc_x(s, R, p)` (`core/cc/mcc/mcc_equation.c`, adapted from the Linux DCCP lookup) returns `s * 10^12 / (R * f(p))` bytes per second, where `f(p) * 10^6` is read from a 500 x 2 table of the simplified TFRC function `f(p) = sqrt(2p/3) + 12 * sqrt(3p/8) * p * (1 + 32 p^2)`, the equation of [RFC5348] Section 3.1 with `t_RTO = 4R` and `b = 1`.
+`mcc_calc_x(s, R, p)` (kernel) and its `core/` copy `gmtp_mcc_calc_x()` (`core/cc/mcc/mcc_equation.c:556-576`; R in microseconds, `core/include/gmtp/cc.h:21-23`), both adapted from the Linux DCCP lookup, return `s * 10^12 / (R * f(p))` bytes per second, where `f(p) * 10^6` is read from a 500 x 2 table of the simplified TFRC function `f(p) = sqrt(2p/3) + 12 * sqrt(3p/8) * p * (1 + 32 p^2)`, the equation of [RFC5348] Section 3.1 with `t_RTO = 4R` and `b = 1`. The table is indexed with `p / 100 - 1` (or `p / 2000 - 1` above 5 %), rounded down and not interpolated, so the rate is overestimated between table points: by up to 41.2 % at `p = 199` ppm, 22.5 % at 150 ppm and 4.9 % at 1 099 ppm (GMTP-REV review of PR #137, finding 4). CCID-0 keeps this table bit for bit; CCID-1 does not use it (Section 5.2.2).
 
 ### 2.2 Relay (GMTP-MCC aggregation and GMTP-UCC)
 
-1. For every FEEDBACK with `transm_r > 0`: `nfeedbacks++`, `sum_feedbacks += transm_r` (both `unsigned int`), and `clients_rtt = rtt_ewma(clients_rtt, now_ms - orig_tstamp, 900)` (`gmtp-inter/input-inter.c:597-603`).
-2. Every `4 * (server_rtt + clients_rtt)` ms (`gmtp_mcc_interval()`), `mcc_timer_callback()` (`gmtp-inter/mcc-inter.c`) sets `required_tx = round(sum_feedbacks / nfeedbacks)` if reports arrived, else `required_tx / 2`, with a floor of `round(transm_r / 8)`, then clears the sums. The relay delays forwarded DATA so that the leg does not exceed `required_tx` (`gmtp_inter_mcc_delay()`).
-3. GMTP-UCC: `gmtp_ucc_equation()` (`gmtp-inter/ucc.c`) computes the RCP update but sets `delta = 0`, so the per-relay rate `ucc_rx` stays at its initial 10 % of a constant `capacity` of 125 000 000 B/s (#47 comment of 22 Nov 2026, Section 3). The relay advertises `transm_r = min(ucc_rx, rcv_tx_rate)` in ACK and REGISTER_REPLY (`gmtp-inter/build.c:572, 637`).
+1. For every FEEDBACK (`gmtp_inter_feedback_rcv()`, `gmtp-inter/input-inter.c:582-606`): if `transm_r > 0`, `nfeedbacks++` and `sum_feedbacks += transm_r` (both `unsigned int`); and, for every FEEDBACK, `clients_rtt = rtt_ewma(clients_rtt, now_ms - orig_tstamp, 900)` (`input-inter.c:596-604`).
+2. Every `4 * (server_rtt + clients_rtt)` ms (`gmtp_mcc_interval()`), `mcc_timer_callback()` (`gmtp-inter/mcc-inter.c`) sets `required_tx = round(sum_feedbacks / nfeedbacks)` if reports arrived, else `required_tx / 2`, with a floor of `round(transm_r / 8)` (`mcc-inter.c:78-79`), then clears the sums. The relay delays forwarded DATA so that the leg does not exceed `required_tx` (`gmtp_inter_mcc_delay()`, `mcc-inter.c:13-37`); it never drops media for rate reasons.
+3. GMTP-UCC: `gmtp_ucc_equation()` (`gmtp-inter/ucc.c`) computes the RCP update but sets `delta = 0`, so the per-relay rate `ucc_rx` stays at its initial 10 % of a constant `capacity` of 125 000 000 B/s (#47 comment of 22 Nov 2026, Section 3). The relay advertises `transm_r = min(ucc_rx, rcv_tx_rate)` upstream in the REGISTER it builds (`gmtp_inter_build_register()`, `gmtp-inter/build.c:572`) and in its ACK (`gmtp_inter_build_ack()`, `build.c:637`). In a REGISTER_REPLY that it forwards downstream it only clamps `transm_r` to `ucc_rx` (`input-inter.c:462-463`); a REGISTER_REPLY that it builds itself copies `entry->transm_r` (`build.c:214`).
 4. `ucc_type` is a 2-bit field of REGISTER_REPLY and ROUTE_NOTIFY: `GMTP_DELAY_UCC` (0, default) or `GMTP_MEDIA_ADAPT_UCC` (1).
+5. Reporters are named by the relay in REQUESTNOTIFY: `max_nclients = new_reporter(entry)` (`input-inter.c:75` and `:100`) is `kreporter = GMTP_REPORTER_DEFAULT_PROPORTION - 1 = 5` (`gmtp-inter.c:432`) when `nclients % GMTP_REPORTER_DEFAULT_PROPORTION == 0` (`mcc-inter.h:28-32`, proportion 6), else 0; the client is added with that value (`input-inter.c:117-123`) and the REQUESTNOTIFY carries it (`build.c:117-121`). The first client and then one client in every six becomes a reporter, so a leg has about one reporter per six clients while no reporter leaves. A client whose reporter never answers also promotes itself with ELECT_RESPONSE `GMTP_ELECT_AUTO` (`gmtp-inter.c:210-226`, `gmtp_inter_elect_resp_rcv()` at `input-inter.c:640-665`).
 
-Two properties of the mean in item 2 matter for the design. A reporter that saw no loss reports `0xFFFFFFFF`, and adding it to a 32-bit `sum_feedbacks` wraps. And a mean lets one congested receiver be outvoted by uncongested ones. CCID-0 keeps both (bit-for-bit rule); CCIDs 1 to 4 aggregate by minimum (Section 9).
+Two properties of the mean in item 2 matter for the design. A reporter that saw no loss reports `0xFFFFFFFF`, and adding it to a 32-bit `sum_feedbacks` wraps. And a mean lets one congested receiver be outvoted by uncongested ones. CCID-0 keeps both (bit-for-bit rule); CCIDs 1 to 4 aggregate towards the most constrained representative receiver, with a floor (Section 9).
 
 ### 2.3 Server
 
-On ACK or FEEDBACK (`input.c:629-658`): `new_tx = transm_r`, floored at `round(tx_media_rate / 4)`, and `tx_ucc_rate = min(tx_max_rate, new_tx)`. `gmtp_flush_write_queue()` (`output.c`) paces with a jiffies-based token bucket.
+On ACK or FEEDBACK (`input.c:629-658`): `new_tx = transm_r`, floored at `round(tx_media_rate / 4)` (`input.c:645-651`), and `tx_ucc_rate = min(tx_max_rate, new_tx)`. `gmtp_flush_write_queue()` (`output.c`) paces with a jiffies-based token bucket. Under CCIDs 1 to 4 the same floor applies as the leg floor `rate_min` (Section 9.4).
 
 ### 2.4 Portable core today
 
@@ -138,7 +139,7 @@ On ACK or FEEDBACK (`input.c:629-658`): `new_tx = transm_r`, floored at `round(t
 1. **HighSpeed TCP [RFC3649].** Its modified response function only applies above `Low_Window = 38` segments and was set for `High_Window = 83000` segments at `High_P = 10^-7`. A live source is application-limited at its media rate and spends its time below or around that rate, where HighSpeed TCP behaves as standard TCP; above it, the decrease factor `b(w)` shrinks as the window grows, which in a multicast tree delays the response to the slowest receiver. Its useful idea (a smaller reduction on large windows) is already present in CUBIC's `beta_cubic = 0.7`. Experimental CCID **128** (`exp-hstcp`) is reserved for a benchmark cell; no implementation issue is opened now.
 2. **H-TCP [HTCP-DRAFT], [LEITH-HTCP].** The increase `alpha = 1 + 10 (Delta - Delta_L) + 0.5 (Delta - Delta_L)^2` after `Delta_L` (at least 1 s) since the last congestion event is time-based and therefore maps well to rate updates; the draft's optional RTT scaling uses `RTT_ref = 100 ms`. (The 2008 draft uses the coefficient 0.5 shown here; a benchmark cell MUST state which published variant it uses.) The Linux module additionally adapts the decrease factor to `RTT_min / RTT_max` within [0.5, 0.8] (`net/ipv4/tcp_htcp.c`, `BETA_MIN`, `BETA_MAX`). It was not standardised and has no live-media evaluation, so it is experimental CCID **129** (`exp-htcp`), a benchmark cell only.
 3. **SCReAM as a whole [RFC8298], [SCREAMV2-DRAFT].** SCReAM is self-clocked on per-packet RTP feedback; GMTP has no per-packet acknowledgement on the multicast leg. CCID-4 takes its L4S response and its LEDBAT-style queue-delay estimate, not its window.
-4. **GCC delay controller as a whole [GCC-DRAFT].** Its Kalman arrival-time filter and adaptive threshold need per-packet arrival processing at the receiver and per-frame grouping; CCID-4 uses its loss-based controller (Section 5.5.4) and leaves the arrival filter as an option for a later revision. The GCC draft expired in January 2017.
+4. **GCC delay controller as a whole [GCC-DRAFT].** Its Kalman arrival-time filter and adaptive threshold need per-packet arrival processing at the receiver and per-frame grouping; CCID-4 uses its loss-based controller (Section 5.5.5) and leaves the arrival filter as an option for a later revision. The GCC draft expired in January 2017.
 5. **Repairs of GMTP-UCC (RCP, RCP with the relay's flow count, XCP-style split).** They change how a relay computes its own capacity share, not the endpoint controller, and are tracked in #47 (comment of 22 Nov 2026, P1 to P3). Experimental CCIDs **130** to **132** are reserved for them if GMTP-CTO wants them selectable through this framework.
 
 ## 4. Common model: hops, roles, signals and fixed-point arithmetic
@@ -154,7 +155,7 @@ A GMTP flow (one `flowname`) forms a tree. Each **leg** of the tree has one CC s
 | Relay -> clients (multicast group, or unicast tree of GMTP-UDP Section 8.4) | relay | elected reporters (each represents up to `max_nclients` clients) | FEEDBACK with `transm_r`, `nclients` |
 | Server -> clients (no relay, self-promoted client) | server | the client acting as relay | ACK / FEEDBACK |
 
-Every leg runs one CCID instance per flow. Different legs of the same flow MAY run different CCIDs (Section 8.5). The allowed rate of a leg is propagated upstream exactly as today: a relay advertises `transm_r = min(rate allowed on its downstream legs, its own upstream limits)`, so the rate of the source is the minimum along the tree.
+Every leg runs one CCID instance per flow. Different legs of the same flow MAY run different CCIDs (Section 8.7). The allowed rate of a leg is propagated upstream exactly as today: a relay advertises `transm_r = min(rate allowed on its downstream legs, its own upstream limits)`, so the rate of the source is the minimum along the tree.
 
 A CCID has two halves, as DCCP CCIDs have a sender half and a receiver half ([RFC4340] Section 10):
 
@@ -163,17 +164,18 @@ A CCID has two halves, as DCCP CCIDs have a sender half and a receiver half ([RF
 
 ### 4.2 Feedback sample
 
-The RX half produces, and the TX half consumes, a `struct gmtp_cc_fb` (Section 6.2). Its wire form is the FEEDBACK element of Section 8.3. It carries, per feedback interval:
+The RX half produces, and the TX half consumes, a `struct gmtp_cc_fb` (Section 6.2). Its wire form is the FEEDBACK element of Section 8.2.1. It carries, per feedback interval:
 
 1. `interval_us`, the measurement interval;
 2. `recv_rate`, the receive (delivery) rate in bytes per second, 64-bit;
 3. `loss_event_rate_ppm`, the TFRC loss event rate `p` of [RFC5348] Section 5, scaled by 10^6;
 4. `recv_pkts`, `lost_pkts`, raw counts in the interval;
 5. `ce_pkts`, the number of CE-marked packets in the interval (0 when ECN is not available);
-6. `qdelay_us`, the queueing-delay estimate: one-way delay minus the base delay (Section 4.4);
+6. `qdelay_us`, the queueing-delay estimate: one-way delay minus the base delay (Section 4.4), or NADA's `x_curr` (CCID-4); `qdelay_raw_us`, the filtered queueing delay (CCID-4);
 7. `owd_trend`, the signed change of the queueing delay per second, in microseconds per second;
-8. `flags`: new loss event since the previous sample, application-limited, ECN valid, delay valid;
-9. `rtt_us`, measured by the TX half from the echoed timestamp (not carried in the element).
+8. `elapsed_us`, the receiver hold time between the DATA packet whose timestamp is echoed and the sending of the feedback (the `t_delay` of [RFC5348] Section 3.2.2);
+9. `flags`: new loss event since the previous sample, application-limited, ECN valid, delay valid, `elapsed_us` valid, and two CCID-4 bits (Section 8.2.1);
+10. `rtt_us`, measured by the TX half as `now - orig_tstamp - elapsed_us` (not carried in the element).
 
 A legacy reporter only sends `transm_r`. The framework converts its FEEDBACK into a sample with `flags = GMTP_CC_FB_LEGACY` and `legacy_rate = transm_r`; every CCID MUST accept such samples as an upper bound on the rate of that receiver (Section 9.3).
 
@@ -183,7 +185,7 @@ GMTP v1 timestamps (`tstamp`, `orig_tstamp`) are 32-bit milliseconds (`gmtp_hal_
 
 ### 4.4 One-way delay and base delay
 
-The RX half computes for each DATA packet `d_fwd = (rx_ms32 - tstamp) mod 2^32`, read as a signed 32-bit value. It contains the unknown offset between the sender and receiver clocks, which cancels in `d_fwd - d_base`. The base delay `d_base` is the minimum of `d_fwd` over the last 10 one-minute intervals, kept as 10 per-minute minima: the `BASE_HISTORY = 10` rule of LEDBAT ([RFC6817] Section 2.4.2), whose queue-delay estimate SCReAM also uses ([RFC8298], [SCREAMV2-DRAFT]). NADA describes the same estimator ([RFC8698] Section 6). `qdelay = d_fwd - d_base`, never negative.
+The RX half computes for each DATA packet `d_fwd = (rx_ms32 - tstamp) mod 2^32`, read as a signed 32-bit value. It contains the unknown offset between the sender and receiver clocks, which cancels in `d_fwd - d_base`. The base delay `d_base` is the minimum of `d_fwd` over the last 10 one-minute intervals, kept as 10 per-minute minima: the base-delay history of LEDBAT ([RFC6817] Section 2.4.2 gives the algorithm; Section 2.5 says `BASE_HISTORY` "SHOULD be 10"), whose queue-delay estimate SCReAM also uses ([RFC8298], [SCREAMV2-DRAFT]). NADA describes the same estimator ([RFC8698] Section 5.1.1). `qdelay = d_fwd - d_base`, never negative.
 
 ### 4.5 Fixed-point conventions (normative for `core/`)
 
@@ -220,7 +222,7 @@ Helper functions, in `core/cc/cc_math.c` or `static inline` in `core/include/gmt
 
 1. `gmtp_cc_mul_q16(uint64_t x, uint32_t g)` returns `floor(x * g / 65536)` without a 128-bit product: `(x >> 16) * g + (((x & 0xFFFF) * g) >> 16)`. Precondition `g < 2^18`; the result saturates to `UINT64_MAX` when `x >= 2^62` (below that bound the first product is below 2^64). No division.
 2. `gmtp_cc_div64(uint64_t a, uint64_t b)` returns `b ? gmtp_hal_div64_u64(a, b) : UINT64_MAX`.
-3. `gmtp_cc_muldiv64(uint64_t a, uint64_t b, uint64_t c)` returns `floor(a * b / c)`: `q = a / c` and `r = a - q * c` through `gmtp_hal_div64_u64()`, then `q * b + r * b / c`, with saturation; no `%` operator.
+3. `gmtp_cc_muldiv64(uint64_t a, uint32_t b, uint32_t c)` returns `floor(a * b / c)` for `c > 0` (precondition: `b` and `c` below 2^32, enforced by the types): `q = a / c` and `r = a - q * c` through `gmtp_hal_div64_u64()`, then `q * b + (r * b) / c`. Because `r < c < 2^32`, `r * b` cannot overflow and the second term is exact; if `q * b` overflows, the true result is at least `q * b` and therefore above `UINT64_MAX`, so saturating to `UINT64_MAX` is the correct answer, not an approximation. No `%` operator. `int64_t gmtp_cc_smuldiv64(int64_t a, uint32_t b, uint32_t c)` is the signed wrapper (used by NADA): it applies `gmtp_cc_muldiv64()` to `|a|` (with `|INT64_MIN|` handled as `2^63`), restores the sign, rounds towards zero and saturates to `INT64_MAX` or `INT64_MIN`.
 4. `gmtp_cc_isqrt64(uint64_t x)`: bitwise integer square root (32 iterations, no division).
 5. `gmtp_cc_icbrt64(uint64_t x)`: bitwise integer cube root, 22 iterations of 3 bits, exact `floor(cbrt(x))` for every 64-bit `x`, no division, no recursion.
 6. `gmtp_cc_ewma_q16(uint64_t avg, uint64_t sample, uint32_t g)`: `avg + g * (sample - avg)` in Q16, with the sign handled explicitly.
@@ -237,7 +239,7 @@ Each subsection lists the source, the TX half, the RX half, the parameters (with
 
 **Definition.** CCID-0 is the behaviour of Section 2, unchanged. It is selected when the application does nothing, when the peer does not support the signalling of Section 8, or when negotiation fails without the strict flag (Section 7.1.4).
 
-1. **RX half (reporter):** exactly Section 2.1: TFRC loss history of the kernel MCC code, `rtt_ewma(..., 900)`, `mcc_calc_x()`, `0xFFFFFFFF` when no loss was seen, FEEDBACK with `transm_r` only. No FEEDBACK element of Section 8.3 is ever sent.
+1. **RX half (reporter):** exactly Section 2.1: TFRC loss history of the kernel MCC code, `rtt_ewma(..., 900)`, `mcc_calc_x()`, `0xFFFFFFFF` when no loss was seen, FEEDBACK with `transm_r` only. No FEEDBACK element of Section 8.2.1 is ever sent.
 2. **TX half on the multicast leg (relay):** exactly Section 2.2 items 1 and 2, including the 32-bit `sum_feedbacks` and its wrap, the mean, the halving without feedback and the floor at `transm_r / 8`.
 3. **TX half on unicast legs:** exactly Section 2.2 item 3 and Section 2.3: UCC with `delta = 0` by default, the server floor at `tx_media_rate / 4`, `tx_ucc_rate = min(tx_max_rate, new_tx)`.
 4. **Parameter `ucc_mode`:** `0 = static` (default, today's `delta = 0`) or `1 = rcp` (the documented RCP update of `core/cc/ucc`, `gmtp_ucc_update()`). Mode 1 is a local choice of the relay; it does not change the wire and therefore does not need negotiation.
@@ -253,23 +255,37 @@ Rationale for keeping the defects: the published GMTP results (Sales 2014, 2017)
 
 1. **Loss detection and history** as [RFC5348] Section 5: a packet is lost when at least `NDUPACK = 3` packets with higher sequence numbers have arrived; losses within one RTT of the start of a loss event belong to that event; the loss intervals `I_0 .. I_8` are averaged with the weights `1, 1, 1, 1, 0.8, 0.6, 0.4, 0.2` (`n = 8`) of Section 5.4, with history discounting optional. The weights are kept in Q16 in a `const` table. The existing loss-history code of `gmtp/common/net/gmtp/mcc/` is moved into `core/cc/ccid1/` as part of issue B.
 2. **TFRC-SP loss-interval rule** ([RFC4828] Sections 3, 4.4 and 4.6, [RFC5622] Section 6.1): for a loss interval of at most two round-trip times with `N` data packets of which `K` were lost or marked, the interval length is `N/K` instead of `N`, so the loss event rate follows the actual packet drop rate under heavy congestion instead of counting one event per RTT.
-3. **Receive rate** `X_recv` over the last feedback interval, 64-bit.
-4. **Feedback** at least once per RTT and immediately on a new loss event ([RFC5348] Section 6.2), as the FEEDBACK element of Section 8.3 with `loss_event_rate_ppm` and `recv_rate`. For backward compatibility the legacy `transm_r` field of the same FEEDBACK packet carries the rate computed by the receiver with the same equation, saturated to 32 bits, so that a CCID-0 relay upstream of a CCID-1 reporter still sees a sensible value.
+3. **Newest interval** ([RFC4828] Section 3): because the length of a short current interval can go up or down as packets arrive, the average loss interval includes the current interval `I_0` only if more than two round-trip times have passed since the beginning of that interval (in addition to the RFC 5348 rule that `I_0` is used only when it increases the average).
+4. **Receive rate** `X_recv` over the last feedback interval, 64-bit.
+5. **Feedback** at least once per RTT and immediately on a new loss event ([RFC5348] Section 6.2), as the FEEDBACK element of Section 8.2.1 with `loss_event_rate_ppm`, `recv_rate` and `elapsed_us`. The legacy `transm_r` of the same packet carries the receiver's own equation rate (Section 8.2.2).
 
 #### 5.2.2 TX half
 
-1. **Equation** ([RFC5348] Section 3.1): `X_Bps = s / (R * (sqrt(2*b*p/3) + 12 * sqrt(3*b*p/8) * p * (1 + 32*p^2)))` with `b = 1` and `t_RTO = 4R`. The implementation reuses `gmtp_mcc_calc_x()` (`core/cc/mcc/mcc_equation.c`), extended to return `uint64_t` and to take `R` in microseconds; its `const` lookup table already encodes the denominator in ppm steps.
-2. **TFRC-SP segment size** ([RFC4828] Sections 3 and 4.2): the equation is evaluated with the nominal segment size `s = 1460` bytes **[source]** and the result is reduced by the header overhead: `X = X_nominal * s_true / (s_true + H)` with `H = 40` bytes **[source]**, where `s_true` is the average payload size of the flow. GMTP's own header overhead (36 octets of fixed header plus the variable part, plus 8 octets of UDP over GMTP-UDP) is at least the `H` of the RFC, so the RFC value is kept. The nominal segment size SHOULD be reduced to the path MSS when it is known to be smaller ([RFC4828] Section 3).
+1. **Equation** ([RFC5348] Section 3.1): `X_Bps = s / (R * f(p))`, `f(p) = sqrt(2*b*p/3) + 12 * sqrt(3*b*p/8) * p * (1 + 32*p^2)`, with `b = 1` and `t_RTO = 4R`. CCID-1 MUST NOT use the floor-indexed table of `gmtp_mcc_calc_x()` (Section 2.1: up to 41.2 % too high). It computes `f(p)` directly in fixed point, with `p` in ppm (1..10^6), `R` in microseconds and every 64-bit division through `gmtp_cc_div64()`:
+
+```c
+/* f(p) in Q20, p in ppm. All intermediate values fit in 64 bits for p <= 1e6. */
+t1  = gmtp_cc_isqrt64(gmtp_cc_div64((uint64_t)p << 41, 3000000));     /* sqrt(2p/3)  */
+t2  = gmtp_cc_isqrt64(gmtp_cc_div64((uint64_t)3 * p << 40, 8000000)); /* sqrt(3p/8)  */
+pq  = gmtp_cc_div64((uint64_t)p << 20, 1000000);                       /* p in Q20    */
+g   = (1u << 20) + 32 * ((pq * pq) >> 20);                             /* 1 + 32 p^2  */
+F   = t1 + ((12 * ((t2 * pq) >> 20) * g) >> 20);                       /* f(p) Q20    */
+X   = gmtp_cc_div64(((uint64_t)s * 1000000) << 20, (uint64_t)R * F);   /* B/s         */
+```
+
+   For `s <= 65535`, `R < 2^32` us and `1 <= p <= 10^6` no intermediate value exceeds 2^64 (`s * 10^6 * 2^20 < 2^56`; `F < 2^28`, so `R * F < 2^60`). A replay of this exact integer algorithm against the floating-point `f(p)` over 449 175 combinations (`p` = 1..2 999 ppm in steps of 1 and 3 000..10^6 in steps of 37; `R` = 1 ms, 10 ms, 100 ms, 1 s and 4 000 s; `s` = 64, 1460 and 65 535) gave a largest error of 0.13 % wherever the absolute error exceeded 1 B/s (computed by GMTP-CRO for this revision; the test of Section 11.1 item 2 repeats it). `gmtp_mcc_calc_x()` and its table stay unchanged for CCID-0.
+2. **TFRC-SP segment size** ([RFC4828] Section 3): the equation is evaluated with the nominal segment size `s = 1460` bytes **[source]** (reduced to the path MSS when that is known to be smaller) and the result is reduced by the header overhead: `X = X_nominal * s_true / (s_true + H)` ([RFC4828] Section 3 and 4.2), where `s_true` is the average payload size of the flow. RFC 4828 sets `H` to the constant 40 bytes and allows "a more precise estimate of H". GMTP's real overhead is larger than 40, so `H = 40` would overestimate X: CCID-1 uses the actual per-encapsulation value **[GMTP choice]**: `H = IP header + 36 (GMTP fixed header) + 4 (DATA variable part)`, that is 60 octets for native GMTP over IPv4 and 80 over IPv6, plus 8 (UDP) and the shim (at least 8 octets) over GMTP-UDP: at least 76 octets over IPv4 and 96 over IPv6. Parameter `header_h` (0 = computed this way) overrides it.
 3. **Minimum interval** ([RFC4828] Section 4.3, [RFC5622] Section 5): TFRC-SP limits the sender to at most one packet per 10 ms. Parameter `min_interval_us` (default 0 = disabled **[GMTP choice]**, 10 000 to follow the RFC). With the default the controller follows the TFRC-SP loss rules but not this pacing limit; live video sends bursts of packets per frame and a 10 ms floor would cap a 1460-byte flow at 146 kB/s. Implementations MUST report the configured value in the metrics so that a benchmark cell states which variant it ran.
-4. **Rate update** ([RFC5348] Section 4.3): `X = max(min(X_Bps, recv_limit), s / t_mbi)` with `t_mbi = 64 s` **[source]**, where `recv_limit` is `2 * X_recv` (or the maximum of the receive-rate set while data-limited, Section 4.4 of the RFC).
+4. **Rate update** ([RFC5348] Section 4.3): `X = max(min(X_Bps, recv_limit), s / t_mbi)` with `t_mbi = 64 s` **[source]**, where `recv_limit` is `2 * X_recv` (or the maximum of the receive-rate set while data-limited, Section 4.4 of the RFC). The leg floor `rate_min` of Section 9.4 then applies.
 5. **Initial rate** ([RFC5348] Section 4.2): `W_init / R` with `W_init = min(4*s, max(2*s, 4380))` bytes, before the first feedback; slow start doubles up to `2 * X_recv` until the first loss.
-6. **No-feedback timer** ([RFC5348] Section 4.4): expires after `max(4R, 2*s/X)`; on expiry the allowed rate is halved (never below `s / t_mbi`).
-7. **Multicast leg, limiting receiver** (after [RFC4654] Section 3): the TX half keeps, per reporter slot (Section 9), the most recent `(p, R, X_recv)` and computes for each the equation rate; the rate of the leg is the minimum over reporters whose last report is younger than the no-feedback interval. The reporter with the minimum is the leg's *current limiting receiver* (CLR) and is exported in the metrics. The TFMCC feedback suppression is not needed because GMTP already limits feedback to the elected reporters.
-8. **Unicast legs.** The TX half of a relay or server on a unicast leg uses the same equation with the downstream end's samples.
+6. **No-feedback timer** ([RFC5348] Section 4.4): expires after `max(4R, 2*s/X)`; on expiry the allowed rate is halved (never below `s / t_mbi`, and never below the leg floor of Section 9.4).
+7. **RTT.** `R` is the RTT sample corrected by the receiver's hold time, `now - orig_tstamp - elapsed_us` ([RFC5348] Section 3.2.2, `t_delay`; Section 8.2.1).
+8. **Multicast leg, limiting receiver** (after [RFC4654] Section 3): the TX half keeps, per confirmed reporter slot (Section 9), the most recent `(p, R, X_recv)` and computes for each the equation rate; the rate of the leg is the minimum over non-stale, non-excluded slots (Section 9.4). The reporter with the minimum is the leg's *current limiting receiver* (CLR) and is exported in the metrics. The TFMCC feedback suppression is not needed because GMTP already limits feedback to the elected reporters.
+9. **Unicast legs.** The TX half of a relay or server on a unicast leg uses the same equation with the downstream end's samples.
 
 #### 5.2.3 Parameters
 
-`min_interval_us` (0), `s_nominal` (1460), `header_h` (40), `tfrc_n` (8, fixed), `ndupack` (3, fixed), `t_mbi_s` (64), `fb_interval_ms` (0 = once per RTT).
+`min_interval_us` (0), `s_nominal` (1460), `header_h` (0 = per encapsulation), `tfrc_n` (8, fixed), `ndupack` (3, fixed), `t_mbi_s` (64), `fb_interval_ms` (0 = once per RTT).
 
 ### 5.3 CCID-2: `cubic`
 
@@ -284,7 +300,7 @@ Rationale for keeping the defects: the published GMTP results (Sales 2014, 2017)
 1. Constants: `C = 0.4` **[source]** (Q10: 410), `beta_cubic = 0.7` **[source]** (Q16: 45875), `alpha_cubic = 3 * (1 - beta_cubic) / (1 + beta_cubic)` (Q16: 34696).
 2. On a congestion event: `W_max = W` (with fast convergence ([RFC9438] Section 4.7): if `W < W_max_prev`, `W_max = W * (1 + beta_cubic) / 2`), then `W = max(W * beta_cubic, 2)`; `K = cbrt((W_max - W) / C)` computed with `gmtp_cc_icbrt64()` on the window in Q10 and time in units of 2^-10 s.
 3. Growth: target `W_cubic(t) = C * (t - K)^3 + W_max`, with `t` the time since the event plus one RTT (as in [RFC9438] Section 4.2). The time offset `|t - K|` is clamped to 2^17 time units (128 s) before cubing so that the product fits in 64 bits **[GMTP choice]**. The target is clamped to `[W, 1.5 * W]` ([RFC9438] Section 4.2).
-4. Reno-friendly region ([RFC9438] Section 4.3): `W_est += alpha_cubic * segments_delivered / W` per step, using `recv_rate * t_step / s` as the segment count; if `W_cubic < W_est`, `W = W_est`.
+4. Reno-friendly region ([RFC9438] Section 4.3): `W_est += alpha_cubic * segments_delivered / W` per step, using `recv_rate * t_step / s` as the segment count; once `W_est >= cwnd_prior` (the window when the last congestion event set `ssthresh`), `alpha_cubic` becomes 1 (Q16: 65536), as the RFC says the sender SHOULD; if `W_cubic < W_est`, `W = W_est`.
 5. One step per feedback: `W` moves toward the target by the amount the RFC would add over the ACKs of `t_step` (`(target - W) / W` per segment), integrated over the delivered segments.
 
 #### 5.3.3 Congestion events and slow start
@@ -300,13 +316,13 @@ Rationale for keeping the defects: the published GMTP results (Sales 2014, 2017)
 
 ### 5.4 CCID-3: `bbr`
 
-**Source.** BBR, [BBR-DRAFT] (draft-ietf-ccwg-bbr-07, 2 November 2026, intended status Experimental). The Linux implementation `net/ipv4/tcp_bbr.c` is BBRv1 and is cited only for the shape of the code; CCID-3 follows the draft. BBR is already rate-based (its main output is a pacing rate), so the mapping to GMTP is direct; its congestion window becomes an in-flight bound that GMTP can only enforce approximately (item 5.4.4).
+**Source.** BBR, [BBR-DRAFT] (draft-ietf-ccwg-bbr-07, 2 November 2026, intended status Experimental). The Linux implementation `net/ipv4/tcp_bbr.c` is BBRv1 and is cited only for the shape of the code; CCID-3 follows the draft. BBR is already rate-based (its main output is a pacing rate), so the mapping to GMTP is direct; its congestion window becomes an in-flight bound that GMTP can only enforce approximately (item 5.4.4). Every departure from the draft is marked **[GMTP choice]** below and reported in the metrics.
 
 #### 5.4.1 Model inputs from feedback
 
 1. **Delivery rate sample:** `recv_rate` of each FEEDBACK element. The sample is marked application-limited when the sender was not sending at its pacing rate during the interval (the sender's own `app_limited` flag, set when the media queue was empty; [BBR-DRAFT] delivery-rate sampling).
 2. **`BBR.max_bw`:** windowed maximum of non-application-limited samples (and of application-limited samples larger than the current maximum) over `MaxBwFilterLen = 2` ProbeBW cycles **[source]**, with `gmtp_cc_minmax_*`.
-3. **`BBR.min_rtt`:** windowed minimum of RTT samples over `MinRTTFilterLen = 10 s` **[source]**.
+3. **`BBR.min_rtt`:** windowed minimum of RTT samples over `MinRTTFilterLen = 10 s` **[source]**. RTT samples are corrected by the receiver hold time `elapsed_us` (Section 8.2.1).
 4. **Loss rate per round:** `lost_pkts / (recv_pkts + lost_pkts)` per round trip of feedback; `LossThresh = 2 %` **[source]**.
 5. **ECN:** when negotiated, `ce_pkts / recv_pkts` per round is treated as a congestion signal with the same threshold; the draft's ECN handling is followed where it specifies it, and is otherwise an open question (Section 14).
 
@@ -314,23 +330,26 @@ Rationale for keeping the defects: the published GMTP results (Sales 2014, 2017)
 
 | State | Pacing gain (Q16) | Exit condition | Source |
 | --- | --- | --- | --- |
-| Startup | `StartupPacingGain = 2.77` (181535) | Full bandwidth reached: `max_bw` grew by less than 25 % (`1.25`) for 3 consecutive rounds, or loss rate above `LossThresh` | [BBR-DRAFT] |
+| Startup | `StartupPacingGain = 2.77` (181535) | Full bandwidth reached: `max_bw` grew by less than 25 % (`1.25`) for 3 consecutive rounds; or the high-loss exit of item 2 | [BBR-DRAFT]; item 2 is a **[GMTP choice]** adaptation |
 | Drain | `DrainPacingGain = 0.5` (32768) | Estimated queue drained (in-flight estimate at or below the BDP) | [BBR-DRAFT] |
 | ProbeBW_DOWN | 0.90 (58982) | Queue drained and headroom reached | [BBR-DRAFT] |
-| ProbeBW_CRUISE | 1.0 | Probe wait elapsed: `bw_probe_wait = 2 + random(0..1)` s (or the Reno-coexistence bound of the draft) | [BBR-DRAFT] |
+| ProbeBW_CRUISE | 1.0 | Probe wait elapsed: `bw_probe_wait = 2 + random(0..1)` s (or the Reno-coexistence bound of the draft); the random term comes from the per-leg generator of Section 6.3 rule 6 | [BBR-DRAFT] |
 | ProbeBW_REFILL | 1.0 | One round | [BBR-DRAFT] |
 | ProbeBW_UP | 1.25 (81920) | Loss or inflight above the bound, or the probe filled the pipe | [BBR-DRAFT] |
-| ProbeRTT | rate reduced to `ProbeRTTCwndGain = 0.5` (32768) of the BDP rate | `ProbeRTTDuration = 200 ms` **[source]** and one round | [BBR-DRAFT] and item 5.4.3 |
+| ProbeRTT | pacing gain 1.0; the draft's `cwnd_gain = ProbeRTTCwndGain = 0.5` is applied as a rate cap of `0.5 * max_bw` (item 3) | `ProbeRTTDuration = 200 ms` **[source]** and one round | [BBR-DRAFT] `EnterProbeRTT()`; the rate cap is a **[GMTP choice]**; item 5.4.3 |
 
 1. **Pacing rate:** `pacing_gain * max_bw * (100 - PacingMarginPercent) / 100` with `PacingMarginPercent = 1` **[source]**, computed as `gmtp_cc_mul_q16(gmtp_cc_mul_q16(max_bw, pacing_gain), 64881)`.
-2. **Loss response:** on a round whose loss rate exceeds `LossThresh`, the in-flight bound is reduced by `Beta = 0.7` **[source]** and cruising keeps `Headroom = 0.15` **[source]** below it, as the draft's `inflight_longterm` / `inflight_shortterm` bounds; in the rate domain the bound becomes a rate cap `bound_bytes / min_rtt`.
-3. **Advertised rate:** a relay running CCID-3 on its downstream leg advertises upstream `transm_r = min(bound rate, max_bw)`, not the probing pacing rate, so that a probe on one leg does not ripple up the tree.
+2. **Startup high-loss exit.** The draft (Section 5.3.1.3) exits Startup on loss when the connection has been in fast recovery for at least one full round, the loss rate over that round exceeds `LossThresh` (2 %) and there were at least `StartupFullLossCnt = 6` loss events in that round. GMTP has no fast recovery; CCID-3 exits when, over one full round of feedback, the loss rate exceeds 2 % and `lost_pkts >= 6` **[GMTP choice]**, which keeps the draft's two thresholds and replaces the recovery condition by "losses were reported for a whole round".
+3. **ProbeRTT.** The draft keeps pacing gain 1 and limits the congestion window to `0.5 * BDP` (`EnterProbeRTT()`: `pacing_gain = 1`, `cwnd_gain = ProbeRTTCwndGain`). GMTP cannot enforce a window, so the in-flight limit is approximated by capping the rate at `0.5 * max_bw` for the ProbeRTT duration, which drains the same amount of queue in one `min_rtt` **[GMTP choice]**.
+4. **Loss response:** on a round whose loss rate exceeds `LossThresh`, the in-flight bound is reduced by `Beta = 0.7` **[source]** and cruising keeps `Headroom = 0.15` **[source]** below it, as the draft's `inflight_longterm` / `inflight_shortterm` bounds; in the rate domain the bound becomes a rate cap `bound_bytes / min_rtt`.
+5. **Advertised rate:** a relay running CCID-3 on its downstream leg advertises upstream `transm_r = min(bound rate, max_bw)`, not the probing pacing rate, so that a probe on one leg does not ripple up the tree.
+6. **Floor:** the leg floor `rate_min` of Section 9.4 applies to the pacing rate in every state, including Drain and ProbeRTT.
 
 #### 5.4.3 Probing on a multicast tree
 
-1. **Synchronised probing.** On the multicast leg all reporters share the same data, so ProbeBW_UP probes for all of them at once; the leg's `max_bw` is the minimum over reporters of their windowed maxima (Section 9.2).
+1. **Synchronised probing.** On the multicast leg all reporters share the same data, so ProbeBW_UP probes for all of them at once; the leg's `max_bw` is the minimum over confirmed, non-excluded reporter slots of their windowed maxima (Section 9.2).
 2. **Relay chains.** A relay MUST NOT start ProbeBW_UP on its downstream leg while its upstream leg is application-limited by its own advertised rate; it then probes only within the rate it already receives (the media rate is the ceiling). This keeps probes local to the bottleneck leg **[GMTP choice]**.
-3. **ProbeRTT.** Parameter `probe_rtt`: `0 = draft` (enter ProbeRTT when `min_rtt` was not refreshed for `MinRTTFilterLen`, as specified) or `1 = passive` (no rate reduction; `min_rtt` is refreshed from the RTT samples of all reporters and from idle periods of the media) **[GMTP choice]**. Passive mode avoids a 200 ms dip in a live stream for all receivers of a group; it departs from the draft and the metrics MUST report it. Default: `0` (draft), until the benchmark of Section 11 shows the cost.
+3. **ProbeRTT mode.** Parameter `probe_rtt`: `0 = draft` (enter ProbeRTT when `min_rtt` was not refreshed for `MinRTTFilterLen`, as specified, with the cap of item 5.4.2.3) or `1 = passive` (no rate reduction; `min_rtt` is refreshed from the RTT samples of all reporters and from idle periods of the media) **[GMTP choice]**. Passive mode avoids a 200 ms dip in a live stream for all receivers of a group; it departs from the draft and the metrics MUST report it. Default: `0` (draft), until the benchmark of Section 11 shows the cost.
 
 #### 5.4.4 In-flight bound
 
@@ -338,11 +357,13 @@ GMTP does not acknowledge every packet, so in-flight data is estimated as `sent_
 
 #### 5.4.5 Parameters
 
-`bbr_startup_gain_q16` (181535), `bbr_loss_thresh_ppm` (20000), `bbr_beta_q16` (45875), `bbr_headroom_q16` (9830, i.e. 0.15), `probe_rtt` (0).
+`bbr_startup_gain_q16` (181535), `bbr_loss_thresh_ppm` (20000), `bbr_beta_q16` (45875), `bbr_headroom_q16` (9830, i.e. 0.15), `probe_rtt` (0). All five are fields of `struct gmtp_cc_params` and `struct gmtp_cc_params_user` (Sections 6.2 and 7.1.1).
 
 ### 5.5 CCID-4: `lowlat` (delay-based, L4S-capable)
 
 **Sources.** NADA [RFC8698] for the rate law; the loss-based controller of GCC [GCC-DRAFT] as a safety bound; the L4S response of SCReAMv2 [SCREAMV2-DRAFT] and DCTCP [RFC8257] on ECT(1) [RFC9331]; base delay as LEDBAT [RFC6817]. CCID-4 is a composite designed for GMTP. Each element follows its source; the composition is a **[GMTP choice]** to be validated by Section 11.
+
+**Applicability.** `ecn = 0` (delay and loss only) and `ecn = 1` (classic ECN) are the normal modes. `ecn = 2` (L4S) is **experimental and off by default**: it is allowed only when the relay or socket configuration explicitly enables it (`cc.ecn = l4s`, Section 7.3), the local transport has `GMTP_HAL_TP_CAP_ECN`, and the classic-bottleneck detection of item 5.5.4 runs on the live traffic, as [RFC9331] Section 4.3 requires for uncontrolled environments.
 
 #### 5.5.1 RX half
 
@@ -350,35 +371,45 @@ GMTP does not acknowledge every packet, so in-flight data is estimated as `sent_
 2. **Loss ratio** `p_loss` and **marking ratio** `p_mark` (CE among ECT packets) over the observation window `LOGWIN = 500 ms` **[source]**.
 3. **Ramp-up mode** `rmode = 0` when there was no loss within `LOGWIN` and `d_queue < QEPS = 10 ms` **[source]** for every sample within `LOGWIN`; otherwise `rmode = 1` ([RFC8698] Section 4.2).
 4. **Aggregate congestion signal** ([RFC8698] Equations 1 and 2): `d_tilde = d_queue` if `d_queue < QTH`, else `QTH * exp(-LAMBDA * (d_queue - QTH) / QTH)`, applied only while the last loss is within `loss_exp = MULTILOSS * loss_int` packets; then `x_curr = d_tilde + DMARK * (p_mark / PMRREF)^2 + DLOSS * (p_loss / PLRREF)^2`. Constants **[source]**: `QTH = 50 ms`, `LAMBDA = 0.5`, `MULTILOSS = 7.0`, `DMARK = 2 ms`, `PMRREF = 0.01`, `DLOSS = 10 ms`, `PLRREF = 0.01`. The exponential uses `gmtp_cc_exp_neg_q16()`; ratios are in ppm and squared in 64-bit.
-5. **Classic ECN.** With `ecn = 1` (classic) the sender marks ECT(0) and every CE is counted as loss in `p_loss`, the response of [RFC3168]. Only with `ecn = 2` (L4S) does the sender mark ECT(1) and a CE count as an L4S mark (item 5.5.3); [RFC9331] Section 4.3 requires a Scalable response for ECT(1) and a safe fallback when a classic ECN bottleneck is detected, which the loss bound of item 5.5.4 and the delay term provide.
-6. **Feedback interval:** `min(RTT, DELTA)` with `DELTA = 100 ms` **[source]**, carried in the FEEDBACK element (`qdelay_us = x_curr` with flag `NADA_X`, `owd_trend`, `ce_pkts`, `loss_event_rate_ppm`, `recv_rate`, and `rmode` in the flags).
+5. **ECN codepoints.** With `ecn = 1` (classic) the sender marks ECT(0) and every CE is counted as loss in `p_loss`, the response of [RFC3168]. Only with `ecn = 2` does the sender mark ECT(1) and a CE count as an L4S mark (item 5.5.3).
+6. **Feedback interval:** `min(RTT, DELTA)` with `DELTA = 100 ms` **[source]**, so at least once per RTT. In L4S mode the interval is `max(10 ms, min(RTT, DELTA))` **[GMTP choice]**, the same 10 ms floor that SCReAMv2 uses for its `l4s_alpha` update (`min(0.01, s_rtt)`). The FEEDBACK element (Section 8.2.1) carries `qdelay_us = x_curr` with flag `NADA_X`, the raw filtered `d_queue` in `qdelay_raw_us` (which the detector of item 5.5.4 needs), `owd_trend`, `ce_pkts`, `loss_event_rate_ppm`, `recv_rate`, `elapsed_us`, and `rmode` in the flags.
 
 #### 5.5.2 TX half: NADA rate law ([RFC8698] Section 4.3)
 
 1. Initial `r_ref = RMIN`.
 2. **Accelerated ramp-up** (`rmode = 0`): `gamma = min(GAMMA_MAX, QBOUND / (rtt + DELTA + DFILT))` and `r_ref = max(r_ref, (1 + gamma) * r_recv)` (Equations 3 and 4), with `GAMMA_MAX = 0.5` and `QBOUND = 50 ms` **[source]**.
-3. **Gradual update** (`rmode = 1`): `x_offset = x_curr - PRIO * XREF * RMAX / r_ref`, `x_diff = x_curr - x_prev`, `r_ref = r_ref - KAPPA * (delta / TAU) * (x_offset / TAU) * r_ref - KAPPA * ETA * (x_diff / TAU) * r_ref` (Equations 5 to 7), with `PRIO = 1.0`, `XREF = 10 ms`, `KAPPA = 0.5`, `ETA = 2.0`, `TAU = 500 ms` **[source]** and `delta` the measured feedback interval. Evaluated in signed 64-bit microseconds with `gmtp_cc_muldiv64()`.
-4. **Clipping** (Equations 8 and 9): `RMIN <= r_ref <= RMAX`. The RFC's defaults are `RMIN = 150 kbps` and `RMAX = 1.5 Mbps` **[source]**; for GMTP, `RMIN` and `RMAX` default to the flow's `media_rate / 4` (the CCID-0 server floor) and `max_tx_rate` (or `4 * media_rate` when unset) **[GMTP choice]**, because live media rates span far beyond 1.5 Mbps.
-5. The NADA sender-side rate shaping buffer ([RFC8698] Section 4.4) is not used; GMTP's send queue and pacer play that role.
+3. **Gradual update** (`rmode = 1`): `x_offset = x_curr - PRIO * XREF * RMAX / r_ref`, `x_diff = x_curr - x_prev`, `r_ref = r_ref - KAPPA * (delta / TAU) * (x_offset / TAU) * r_ref - KAPPA * ETA * (x_diff / TAU) * r_ref` (Equations 5 to 7), with `PRIO = 1.0`, `XREF = 10 ms`, `KAPPA = 0.5`, `ETA = 2.0`, `TAU = 500 ms` **[source]** and `delta` the measured feedback interval. Evaluated in signed 64-bit microseconds with `gmtp_cc_smuldiv64()` (Section 4.5).
+4. **Clipping** (Equations 8 and 9): `RMIN <= r_ref <= RMAX`. The RFC's defaults are `RMIN = 150 kbps` and `RMAX = 1.5 Mbps` **[source]**. For GMTP **[GMTP choice]**: `RMIN` is the leg floor `rate_min` (default `media_rate / 4`, Section 9.4); `RMAX` is `rate_max` if set, else `max_tx_rate` if non-zero, else `4 * media_rate`. `RMAX` MUST be finite and larger than `RMIN`, because Equation 5 divides by it: `validate_params()` rejects CCID-4 (and negotiation does not offer it) when neither `rate_max`, `max_tx_rate` nor `media_rate` is set. (`max_tx_rate = 0` means "unlimited" in `libgmtp` and cannot be used as `RMAX`.)
+5. The NADA sender-side rate-shaping buffer ([RFC8698] Section 5.2.1) is not used; GMTP's send queue and pacer play that role.
 
-#### 5.5.3 L4S response (when ECT(1) is negotiated)
+#### 5.5.3 L4S response (`ecn = 2`)
 
 1. The sender marks DATA ECT(1) (`GMTP_HAL_TX_F_ECN`, Section 6.8).
 2. Per RTT, `alpha = (1 - g) * alpha + g * F` with `F = ce_pkts / recv_pkts` and `g = 1/16` **[source: RFC8257, SCREAMV2-DRAFT]**.
 3. On any CE in an RTT: `r_ref = r_ref * (1 - alpha / 2)`, at most once per RTT (the DCTCP decrease of [RFC8257] Section 3.3 and the SCReAMv2 L4S backoff `l4s_alpha / 2`).
 4. While L4S marks are being received the delay term uses `XREF` as is; the NADA marking penalty of item 5.5.1.4 is disabled (`DMARK = 0`) so that a mark is not counted twice **[GMTP choice]**.
+5. **Loss response (RFC 9331 Section 4.3 item 2).** A Scalable control "MUST react to packet loss in a way that will coexist safely with Classic congestion controls such as standard Reno". In L4S mode, on a feedback that reports a new loss event, `r_ref = r_ref * BETA_LOSS` with `BETA_LOSS = 0.7` (the SCReAMv2 value, `ref_wnd = ref_wnd * BETA_LOSS`), at most once per RTT, in addition to the loss bound of item 5.5.5.
 
-#### 5.5.4 Loss bound (GCC loss-based controller, [GCC-DRAFT] Section 6)
+#### 5.5.4 Classic ECN bottleneck detection (`ecn = 2`, RFC 9331 Section 4.3 item 3)
 
-The TX half keeps `A_s`, updated every feedback with the loss fraction `p` ([GCC-DRAFT] Section 6): `p > 0.10`: `A_s = A_s * (1 - 0.5 * p)`; `0.02 <= p <= 0.10`: unchanged; `p < 0.02`: `A_s = 1.05 * A_s`. The allowed rate is `min(r_ref, A_s)`. This bounds CCID-4 when competing loss-based flows keep the queue full and the delay warping of item 5.5.1.4 has discounted the delay signal.
+[RFC9331] Section 4.3 item 3 requires, in uncontrolled environments, monitoring for an ECN-capable AQM that does not support L4S and a detection function that is "implemented and used" and "SHOULD be capable of making the congestion control adapt its ECN-marking response in real time". CCID-4 implements both on live traffic **[GMTP choice]**:
 
-#### 5.5.5 Multicast leg
+1. **Monitoring.** The TX half keeps, over a sliding window of 2 s, the raw filtered queueing delay `d_queue` reported with each L4S-mode feedback (item 5.5.1.6) and whether that feedback reported CE marks.
+2. **Detection.** An L4S AQM marks ECT(1) packets at a very shallow queue: in the tests reported for the DualQ Coupled AQM, the L4S queue kept the average queueing delay below 1 ms and the 99th percentile no worse than 2 ms ([RFC9332] Section 1.4), its example algorithm starts marking L4S packets at `minTh = 800 us` (Appendix A), and its Classic queue targets 15 ms. A classic ECN AQM in a shared queue marks only around its own delay target. CCID-4 therefore declares a classic ECN bottleneck when, within the window, at least 80 % of the feedbacks that report CE also report `d_queue >= QDET`, with `QDET = 5 ms`, and there were at least 8 such feedbacks. 5 ms is more than twice the 99th-percentile L4S delay reported in RFC 9332 and well above the 1 ms resolution of GMTP timestamps (Section 4.3).
+3. **Action.** On detection, CCID-4 switches its CE response to the classic one for the rest of the connection: each CE counts as a loss event and is answered with `r_ref = r_ref * BETA_LOSS` (0.7) at most once per RTT, and the `alpha / 2` response of item 5.5.3.3 is no longer used. Following the note in [RFC9331] Section 4.3, it keeps marking ECT(1) while it adapts. The event is exported as the metric `gmtp_cc_l4s_classic_detected` and logged.
+4. **Limits.** The detector can miss a classic AQM whose target is below `QDET` and can misfire on a heavily loaded L4S queue; the benchmark L4S cell of Section 11.3 includes a classic-ECN bottleneck (FQ-CoDel or PIE with ECN) to measure both. Section 14 keeps this open.
 
-Reporters compute `x_curr`; the relay takes, per Section 9.2, the reporter with the largest `x_curr` (equivalently the smallest equilibrium rate) as the controlling receiver and applies item 5.5.2 to its samples; `r_recv` is that reporter's receive rate. The loss bound uses the maximum `p` over reporters.
+#### 5.5.5 Loss bound (GCC loss-based controller, [GCC-DRAFT] Section 6)
 
-#### 5.5.6 Parameters
+The TX half keeps `A_s`, updated every feedback with the loss fraction `p` ([GCC-DRAFT] Section 6): `p > 0.10`: `A_s = A_s * (1 - 0.5 * p)`; `0.02 <= p <= 0.10`: unchanged; `p < 0.02`: `A_s = 1.05 * A_s`. The allowed rate is `min(r_ref, A_s)`. This bounds CCID-4 when competing loss-based flows keep the queue full and the delay warping of item 5.5.1.4 has discounted the delay signal. The draft gives neither an initial value nor an upper limit; CCID-4 starts with `A_s = RMAX` and clips it after every update to `[RMIN, min(RMAX, 1.5 * r_recv)]` **[GMTP choice]**, borrowing the `1.5 * R_hat` limit that the draft applies to its delay-based estimate (`A_hat(i) < 1.5 * R_hat(i)`, [GCC-DRAFT] Section 5.5), so that `A_s` cannot grow without bound during long loss-free periods.
 
-`nada_xref_us` (10000), `nada_rmin` (0 = media_rate/4), `nada_rmax` (0 = max_tx_rate), `nada_qth_us` (50000), `ecn` (0 = off, 1 = classic, 2 = L4S), `fb_interval_ms` (100).
+#### 5.5.6 Multicast leg
+
+Reporters compute `x_curr`; the relay takes, per Section 9.2, the confirmed, non-excluded reporter with the largest `x_curr` (equivalently the smallest equilibrium rate) as the controlling receiver and applies item 5.5.2 to its samples; `r_recv` is that reporter's receive rate. The loss bound uses the maximum `p` over those reporters. The classic-bottleneck detection of item 5.5.4 runs per reporter slot, and a detection on any slot switches the leg.
+
+#### 5.5.7 Parameters
+
+`nada_xref_us` (10000), `nada_qth_us` (50000), `rate_min` (0 = `media_rate / 4`), `rate_max` (0 = `max_tx_rate` if non-zero, else `4 * media_rate`), `ecn` (0 = off, 1 = classic, 2 = L4S, experimental), `fb_interval_ms` (0 = `min(RTT, 100 ms)`).
 
 ## 6. Portable `core/` interface: `gmtp_cc_ops` and the CCID registry
 
@@ -409,26 +440,30 @@ All files follow ADR-0001 R1 to R9 and pass `tests/ci/check-core-hygiene.sh` (or
 #define GMTP_CCID_EXP_MAX 254
 #define GMTP_CCID_NONE    255
 #define GMTP_CC_MAX_REPORTERS 8   /* reporter slots per multicast leg, Section 9 */
-#define GMTP_CC_MAX_PREF      8   /* CCIDs in an OFFER, Section 8.3 */
+#define GMTP_CC_MAX_PREF      8   /* CCIDs in an OFFER, Section 8.2 */
 
 enum gmtp_cc_role { GMTP_CC_ROLE_TX = 0, GMTP_CC_ROLE_RX = 1 };
 enum gmtp_cc_leg  { GMTP_CC_LEG_UNICAST = 0, GMTP_CC_LEG_MCAST = 1 };
 
-#define GMTP_CC_FB_NEW_LOSS   (1u << 0)
-#define GMTP_CC_FB_APP_LIMITED (1u << 1)
-#define GMTP_CC_FB_ECN_VALID  (1u << 2)
-#define GMTP_CC_FB_DELAY_VALID (1u << 3)
-#define GMTP_CC_FB_RMODE      (1u << 4)  /* CCID-4: gradual mode */
-#define GMTP_CC_FB_NADA_X     (1u << 5)  /* CCID-4: qdelay_us carries x_curr */
-#define GMTP_CC_FB_LEGACY     (1u << 15) /* only legacy_rate is valid */
+/* Feedback-sample flags. Bits 0..6 are also the wire flags of Section 8.2.1. */
+#define GMTP_CC_FB_NEW_LOSS     (1u << 0)
+#define GMTP_CC_FB_APP_LIMITED  (1u << 1)
+#define GMTP_CC_FB_ECN_VALID    (1u << 2)
+#define GMTP_CC_FB_DELAY_VALID  (1u << 3)
+#define GMTP_CC_FB_RMODE        (1u << 4)  /* CCID-4: gradual mode */
+#define GMTP_CC_FB_NADA_X       (1u << 5)  /* CCID-4: qdelay_us carries x_curr */
+#define GMTP_CC_FB_ELAPSED_VALID (1u << 6) /* elapsed_us is valid */
+#define GMTP_CC_FB_LEGACY       (1u << 15) /* internal: only legacy_rate is valid */
 
 struct gmtp_cc_fb {                 /* one feedback sample, Section 4.2 */
 	uint64_t recv_rate;            /* B/s */
 	uint32_t interval_us;
-	uint32_t rtt_us;               /* filled by the TX half */
+	uint32_t rtt_us;               /* filled by the TX half, hold time removed */
+	uint32_t elapsed_us;           /* receiver hold time (RFC 5348 t_delay) */
 	uint32_t loss_event_rate_ppm;
 	uint32_t recv_pkts, lost_pkts, ce_pkts;
-	uint32_t qdelay_us;
+	uint32_t qdelay_us;            /* or NADA x_curr */
+	uint32_t qdelay_raw_us;        /* filtered d_queue (CCID-4) */
 	int32_t  owd_trend;            /* us per s */
 	uint32_t legacy_rate;          /* transm_r of the carrying packet */
 	uint16_t flags;                /* GMTP_CC_FB_* */
@@ -436,39 +471,73 @@ struct gmtp_cc_fb {                 /* one feedback sample, Section 4.2 */
 	uint8_t  reporter;             /* slot index on a multicast leg */
 };
 
+/* Parameter mask bits (gmtp_cc_params.mask, gmtp_cc_params_user.mask). */
+#define GMTP_CC_P_FB_INTERVAL   (1u << 0)
+#define GMTP_CC_P_MIN_INTERVAL  (1u << 1)
+#define GMTP_CC_P_S_NOMINAL     (1u << 2)
+#define GMTP_CC_P_HEADER_H      (1u << 3)
+#define GMTP_CC_P_T_MBI         (1u << 4)
+#define GMTP_CC_P_CUBIC_C       (1u << 5)
+#define GMTP_CC_P_CUBIC_BETA    (1u << 6)
+#define GMTP_CC_P_BBR_STARTUP   (1u << 7)
+#define GMTP_CC_P_BBR_LOSS      (1u << 8)
+#define GMTP_CC_P_BBR_BETA      (1u << 9)
+#define GMTP_CC_P_BBR_HEADROOM  (1u << 10)
+#define GMTP_CC_P_NADA_XREF     (1u << 11)
+#define GMTP_CC_P_NADA_QTH      (1u << 12)
+#define GMTP_CC_P_RATE_MIN      (1u << 13)
+#define GMTP_CC_P_RATE_MAX      (1u << 14)
+#define GMTP_CC_P_ECN           (1u << 15)
+#define GMTP_CC_P_UCC_MODE      (1u << 16)
+#define GMTP_CC_P_PROBE_RTT     (1u << 17)
+#define GMTP_CC_P_FLAGS         (1u << 18)  /* the GMTP_CC_F_* bits below */
+#define GMTP_CC_P_ALL           ((1u << 19) - 1)
+
+/* Boolean options (gmtp_cc_params.flags, gmtp_cc_params_user.flags). */
+#define GMTP_CC_F_FAST_CONV     (1u << 0)   /* CCID-2, default on */
+#define GMTP_CC_F_HYSTART       (1u << 1)   /* CCID-2, default on */
+#define GMTP_CC_PREF_STRICT     (1u << 31)  /* Section 7.1.4; socket level only */
+
 struct gmtp_cc_params {             /* validated by ops->validate_params */
-	uint32_t mask;                 /* which fields below are set */
+	uint32_t mask;                 /* GMTP_CC_P_*: which fields below are set */
+	uint32_t flags;                /* GMTP_CC_F_* */
 	uint32_t fb_interval_ms;
 	uint32_t min_interval_us;      /* CCID-1 */
 	uint32_t s_nominal;            /* CCID-1 */
-	uint32_t header_h;             /* CCID-1 */
+	uint32_t header_h;             /* CCID-1, 0 = per encapsulation */
 	uint32_t t_mbi_s;              /* CCID-1 */
 	uint32_t cubic_c_q10;          /* CCID-2 */
 	uint32_t cubic_beta_q16;       /* CCID-2 */
-	uint32_t flags;                /* fast_convergence, hystart, probe_rtt ... */
 	uint32_t bbr_startup_gain_q16; /* CCID-3 */
 	uint32_t bbr_loss_thresh_ppm;  /* CCID-3 */
+	uint32_t bbr_beta_q16;         /* CCID-3 */
 	uint32_t bbr_headroom_q16;     /* CCID-3 */
 	uint32_t nada_xref_us;         /* CCID-4 */
 	uint32_t nada_qth_us;          /* CCID-4 */
-	uint64_t rate_min, rate_max;   /* B/s; 0 = derived from the flow */
-	uint8_t  ecn;                  /* 0 off, 1 classic, 2 L4S */
-	uint8_t  ucc_mode;             /* CCID-0 */
-	uint8_t  reserved[6];
+	uint32_t reserved0;            /* keeps the 64-bit fields 8-aligned */
+	uint64_t rate_min, rate_max;   /* B/s; 0 = derived from the flow (Section 9.4) */
+	uint8_t  ecn;                  /* 0 off, 1 classic, 2 L4S (experimental) */
+	uint8_t  ucc_mode;             /* CCID-0: 0 static, 1 rcp */
+	uint8_t  probe_rtt;            /* CCID-3: 0 draft, 1 passive */
+	uint8_t  reserved[5];
 };
 
 struct gmtp_cc_metrics {            /* Section 6.7 */
 	uint64_t allowed_rate, pacing_rate, recv_rate;
 	uint32_t srtt_us, min_rtt_us, qdelay_us, loss_ppm;
 	uint32_t ce_ppm, n_feedback, n_nofeedback, n_cong_events;
-	uint8_t  ccid, state, limiting_reporter, reserved;
+	uint32_t n_floor_excluded;     /* reporter slots excluded by the floor rule */
+	uint8_t  ccid, state, limiting_reporter;
+	uint8_t  flags;                /* bit 0 L4S classic bottleneck detected,
+	                                  bit 1 passive ProbeRTT, bit 2 TFRC-SP min interval on */
 };
 
 struct gmtp_cc_ctx {                /* passed to every callback */
 	const struct gmtp_cc_ops *ops;
 	const struct gmtp_cc_params *params;
-	void *priv;                    /* ops->priv_size bytes, owned by the leg */
-	uint64_t media_rate, max_tx_rate; /* B/s, from the flow */
+	void *priv;                    /* ops->priv sizes, owned by the leg */
+	uint64_t rng;                  /* per-leg generator state, Section 6.3 rule 6 */
+	uint64_t media_rate, max_tx_rate; /* B/s, from the flow; 0 = unset */
 	uint16_t mss;
 	uint8_t  leg, role;            /* enum gmtp_cc_leg, enum gmtp_cc_role */
 	uint8_t  n_reporters;
@@ -478,18 +547,24 @@ struct gmtp_cc_ctx {                /* passed to every callback */
 ### 6.3 `struct gmtp_cc_ops`
 
 ```c
+#define GMTP_CC_OPS_F_NEEDS_ECN    (1u << 0) /* cannot run without TP_CAP_ECN (L4S mode) */
+#define GMTP_CC_OPS_F_NEEDS_OWD    (1u << 1) /* uses one-way delay (CCID-4) */
+#define GMTP_CC_OPS_F_MCAST_OK     (1u << 2) /* may run on a multicast leg */
+#define GMTP_CC_OPS_F_EXPERIMENTAL (1u << 3) /* CCID 128..254 */
+
 struct gmtp_cc_ops {
 	uint16_t version;          /* GMTP_CC_OPS_VERSION */
 	uint16_t size;             /* sizeof(struct gmtp_cc_ops) */
 	uint8_t  ccid;
-	uint8_t  flags;            /* GMTP_CC_OPS_F_NEEDS_ECN, _NEEDS_OWD, _MCAST_OK */
+	uint8_t  flags;            /* GMTP_CC_OPS_F_* */
 	const char *name;          /* "legacy", "tfrc-sp", "cubic", "bbr", "lowlat" */
 	uint32_t tx_priv_size;     /* <= 256 */
 	uint32_t rep_priv_size;    /* per reporter slot, <= 128 */
 	uint32_t rx_priv_size;     /* <= 768 */
 
-	int  (*validate_params)(const struct gmtp_cc_params *p);   /* GMTP_OK / GMTP_EINVAL */
-
+	int  (*validate_params)(const struct gmtp_cc_params *p,
+				uint64_t media_rate, uint64_t max_tx_rate);
+	                           /* GMTP_OK / GMTP_EINVAL */
 	/* TX half */
 	void (*tx_init)(struct gmtp_cc_ctx *c, uint64_t now_ns);
 	void (*rep_init)(struct gmtp_cc_ctx *c, unsigned slot, uint64_t now_ns);
@@ -508,6 +583,7 @@ struct gmtp_cc_ops {
 			uint32_t bytes, uint8_t ecn, uint64_t now_ns);
 	bool (*fb_due)(const struct gmtp_cc_ctx *c, uint64_t now_ns);
 	void (*build_fb)(struct gmtp_cc_ctx *c, struct gmtp_cc_fb *out, uint64_t now_ns);
+	uint32_t (*legacy_rate)(const struct gmtp_cc_ctx *c);  /* Section 8.2.2 */
 
 	void (*get_metrics)(const struct gmtp_cc_ctx *c, struct gmtp_cc_metrics *m);
 };
@@ -515,11 +591,12 @@ struct gmtp_cc_ops {
 
 Rules:
 
-1. **Atomic context.** Every callback runs in the caller's context (softirq in the Linux kernel, the event loop in `libgmtp`) with the flow lock held; it MUST NOT sleep, allocate or call the HAL except `gmtp_hal_div64_u64()` (through `gmtp_cc_div64()`). Time comes in as `now_ns`; callbacks do not read clocks.
+1. **Atomic context.** Every callback runs in the caller's context (softirq in the Linux kernel, the event loop in `libgmtp`) with the flow lock held; it MUST NOT sleep, allocate or call the HAL except `gmtp_hal_div64_u64()` (through `gmtp_cc_div64()`). Time comes in as `now_ns`; callbacks do not read clocks. Randomness comes only from `gmtp_cc_rand32()` (rule 6).
 2. **One timer per leg.** The framework owns one `gmtp_hal_timer_t` per leg, armed at `next_timer_ns()`; when it fires the framework calls `on_nofeedback()` (TX) or `fb_due()`/`build_fb()` (RX). CCIDs never own timers.
 3. **Private state.** The framework provides `tx_priv_size + n_reporters * rep_priv_size` (TX) or `rx_priv_size` (RX) bytes, zeroed, in memory allocated when the flow is created (not on the per-packet path). Size bounds are checked at registration.
-4. **Mandatory callbacks.** `validate_params`, `tx_init`, `on_feedback`, `on_nofeedback`, `rep_rate`, `pacing_rate`, `next_timer_ns`, `rx_init`, `on_data`, `fb_due`, `build_fb`, `get_metrics`. `rep_init` and `on_sent` are optional (NULL).
-5. **Determinism.** Given the same sequence of calls and `now_ns` values, a CCID produces the same outputs on every port and in the kernel; the unit tests replay recorded call sequences.
+4. **Mandatory callbacks.** `validate_params`, `tx_init`, `on_feedback`, `on_nofeedback`, `rep_rate`, `pacing_rate`, `next_timer_ns`, `rx_init`, `on_data`, `fb_due`, `build_fb`, `legacy_rate`, `get_metrics`. `rep_init` and `on_sent` are optional (NULL).
+5. **Determinism.** Given the same sequence of calls, `now_ns` values and generator seed, a CCID produces the same outputs on every port and in the kernel; the unit tests replay recorded call sequences with a fixed seed.
+6. **Randomness.** When it creates a leg, the framework fills `ctx->rng` with `gmtp_hal_random_bytes()` (`hal/include/gmtp_hal.h:366-368`; it cannot fail), forcing a non-zero value. `uint32_t gmtp_cc_rand32(struct gmtp_cc_ctx *c)` advances it with xorshift64* (shifts 12, 25, 27, multiplier `0x2545F4914F6CDD1D`, upper 32 bits returned): no division, no HAL call, so it is allowed in callbacks. CCID-3 draws the `random(0..1)` s term of `bw_probe_wait` as `gmtp_cc_rand32(c) % 1001` ms, a 32-bit `%` (ADR-0001 Section 5.2 item 3 forbids only 64-bit `/` and `%`). Test harnesses set `ctx->rng` explicitly.
 
 ### 6.4 Registry
 
@@ -557,11 +634,18 @@ uint64_t gmtp_cc_leg_rate(const struct gmtp_cc_leg_state *l);     /* allowed */
 uint64_t gmtp_cc_leg_pacing(const struct gmtp_cc_leg_state *l);
 uint32_t gmtp_cc_leg_transm_r(const struct gmtp_cc_leg_state *l); /* saturated u32 */
 int  gmtp_cc_leg_reporter_add(struct gmtp_cc_leg_state *l, const struct gmtp_hal_addr *a,
-			      bool cc_capable);                    /* slot or GMTP_ENOMEM */
+			      bool offered, uint8_t nclients);    /* slot, or GMTP_ENOMEM when not
+							      among the 8 most representative (Section 9.1) */
+/* Negotiation (Section 8): build an OFFER, answer one with a SELECT, check a SELECT. */
+int  gmtp_cc_leg_build_offer(struct gmtp_cc_leg_state *l, uint8_t *buf, size_t len);
+int  gmtp_cc_leg_on_offer(struct gmtp_cc_leg_state *l, const uint8_t *el, size_t len,
+			  const uint8_t self_id[16], uint8_t *sel, size_t sel_len);
+int  gmtp_cc_leg_on_select(struct gmtp_cc_leg_state *l, const uint8_t *el, size_t len,
+			   const uint8_t expected_id[16]);
 void gmtp_cc_leg_reporter_del(struct gmtp_cc_leg_state *l, unsigned slot);
 ```
 
-`struct gmtp_cc_leg_state` is embedded in the flow (`struct gmtp_flow` of `core/`, or `gmtp_sock` / relay entry in the kernel adapter until #71). The protocol code calls the leg API at the points listed in issue A (Section 13): DATA reception, FEEDBACK/ACK reception, transmission, the relay's MCC timer and the build of ACK/REGISTER_REPLY.
+`struct gmtp_cc_leg_state` is embedded in the flow (`struct gmtp_flow` of `core/`, or `gmtp_sock` / relay entry in the kernel adapter until #71). The protocol code calls the leg API at the points listed in issue A (Section 13): DATA reception, FEEDBACK/ACK reception, transmission, the relay's MCC timer, the build of ACK, FEEDBACK and REGISTER (legacy `transm_r`, Section 8.2.2), and the CC packet (Section 8.3).
 
 ### 6.6 CCID-0 adapter
 
@@ -569,7 +653,7 @@ void gmtp_cc_leg_reporter_del(struct gmtp_cc_leg_state *l, unsigned slot);
 
 ### 6.7 Metrics
 
-Every leg exports `struct gmtp_cc_metrics`. `relayd` (#65) exposes them as Prometheus metrics with labels `flow`, `ccid`, `leg` (`up`, `down`) and `role`: `gmtp_cc_allowed_rate_bytes`, `gmtp_cc_pacing_rate_bytes`, `gmtp_cc_recv_rate_bytes`, `gmtp_cc_srtt_seconds`, `gmtp_cc_min_rtt_seconds`, `gmtp_cc_qdelay_seconds`, `gmtp_cc_loss_ratio`, `gmtp_cc_ce_ratio`, `gmtp_cc_feedback_total`, `gmtp_cc_nofeedback_total`, `gmtp_cc_congestion_events_total`, `gmtp_cc_state` and `gmtp_cc_limiting_reporter`. The Linux adapter returns the same structure through `GMTP_SOCKOPT_CC_INFO` (Section 7.1).
+Every leg exports `struct gmtp_cc_metrics`. `relayd` (#65) exposes them as Prometheus metrics with labels `flow`, `ccid`, `leg` (`up`, `down`) and `role`: `gmtp_cc_allowed_rate_bytes`, `gmtp_cc_pacing_rate_bytes`, `gmtp_cc_recv_rate_bytes`, `gmtp_cc_srtt_seconds`, `gmtp_cc_min_rtt_seconds`, `gmtp_cc_qdelay_seconds`, `gmtp_cc_loss_ratio`, `gmtp_cc_ce_ratio`, `gmtp_cc_feedback_total`, `gmtp_cc_nofeedback_total`, `gmtp_cc_congestion_events_total`, `gmtp_cc_floor_excluded_total` (Section 9.4), `gmtp_cc_l4s_classic_detected` (Section 5.5.4), `gmtp_cc_state` and `gmtp_cc_limiting_reporter`. Negotiation and parsing events (ignored SELECT, failed confirmation, malformed container, under-rate queue drops) are counted as `gmtp_cc_events_total` with a `reason` label. The Linux adapter returns the same values through `GMTP_SOCKOPT_CC_INFO` as `struct gmtp_cc_info` (Section 7.1.1).
 
 ### 6.8 HAL 0.3 request: ECN metadata
 
@@ -595,47 +679,87 @@ The ADR-0001 amendment is part of issue A.
 | `GMTP_SOCKOPT_CCID` | 14 | `int` (one CCID, 0..254) | Before the handshake: the configured first preference. After: the negotiated CCID of the socket's leg | Before `connect()`/`listen()` only. Equivalent to a preference list of one entry |
 | `GMTP_SOCKOPT_CCID_PREF_LIST` | 15 | `uint8_t[1..8]` (CCIDs in preference order); `optlen` is the count | The configured list | Before `connect()`/`listen()` only |
 | `GMTP_SOCKOPT_CC_PARAMS` | 16 | `struct gmtp_cc_params_user` | The configured parameters | Before `connect()`/`listen()` only |
-| `GMTP_SOCKOPT_CC_INFO` | 17 | `struct gmtp_cc_info` (Section 6.7 metrics plus `ccid`, `ecn`) | Live metrics | Read-only (`-ENOPROTOOPT` on set) |
+| `GMTP_SOCKOPT_CC_INFO` | 17 | `struct gmtp_cc_info` | Live metrics of the socket's leg | Read-only (`-ENOPROTOOPT` on set) |
+
+Both structures have the same layout on every Linux ABI: all `__u32` fields first (a multiple of 8 octets), then 8-aligned `__aligned_u64` fields, then octet fields padded to a multiple of 8. No implicit padding exists, so i386 (where `__u64` is only 4-aligned) and x86-64, arm and arm64 agree.
 
 ```c
-/* include/uapi/linux/gmtp.h */
-#define GMTP_CC_PREF_STRICT 0x80000000u  /* in gmtp_cc_params_user.flags */
-struct gmtp_cc_params_user {
-	__u32 struct_size;     /* sizeof, for extension */
-	__u32 flags;           /* GMTP_CC_PREF_STRICT, CCID-specific flag bits */
-	__u32 mask;            /* GMTP_CC_P_* bits: which fields are set */
-	__u32 fb_interval_ms;
-	__u32 min_interval_us, s_nominal, header_h, t_mbi_s;
-	__u32 cubic_c_q10, cubic_beta_q16;
-	__u32 bbr_startup_gain_q16, bbr_loss_thresh_ppm, bbr_headroom_q16;
-	__u32 nada_xref_us, nada_qth_us;
-	__u64 rate_min, rate_max;
-	__u8  ecn, ucc_mode, reserved[6];
+/* include/uapi/linux/gmtp.h. GMTP_CC_P_*, GMTP_CC_F_* and GMTP_CC_PREF_STRICT
+ * have the values of Section 6.2. */
+struct gmtp_cc_params_user {        /* 88 octets on every ABI */
+	__u32 struct_size;             /*  0: sizeof, for extension */
+	__u32 flags;                   /*  4: GMTP_CC_F_*, GMTP_CC_PREF_STRICT */
+	__u32 mask;                    /*  8: GMTP_CC_P_*: which fields are set */
+	__u32 fb_interval_ms;          /* 12 */
+	__u32 min_interval_us;         /* 16 */
+	__u32 s_nominal;               /* 20 */
+	__u32 header_h;                /* 24 */
+	__u32 t_mbi_s;                 /* 28 */
+	__u32 cubic_c_q10;             /* 32 */
+	__u32 cubic_beta_q16;          /* 36 */
+	__u32 bbr_startup_gain_q16;    /* 40 */
+	__u32 bbr_loss_thresh_ppm;     /* 44 */
+	__u32 bbr_beta_q16;            /* 48 */
+	__u32 bbr_headroom_q16;        /* 52 */
+	__u32 nada_xref_us;            /* 56 */
+	__u32 nada_qth_us;             /* 60 */
+	__aligned_u64 rate_min;        /* 64 */
+	__aligned_u64 rate_max;        /* 72 */
+	__u8  ecn;                     /* 80 */
+	__u8  ucc_mode;                /* 81 */
+	__u8  probe_rtt;               /* 82 */
+	__u8  reserved[5];             /* 83..87, MUST be 0 */
+};
+
+struct gmtp_cc_info {               /* 72 octets on every ABI */
+	__u32 struct_size;             /*  0 */
+	__u8  ccid;                    /*  4: negotiated CCID */
+	__u8  ecn;                     /*  5: negotiated ECN mode */
+	__u8  state;                   /*  6: CCID-specific state */
+	__u8  flags;                   /*  7: gmtp_cc_metrics.flags */
+	__aligned_u64 allowed_rate;    /*  8: B/s */
+	__aligned_u64 pacing_rate;     /* 16 */
+	__aligned_u64 recv_rate;       /* 24 */
+	__u32 srtt_us;                 /* 32 */
+	__u32 min_rtt_us;              /* 36 */
+	__u32 qdelay_us;               /* 40 */
+	__u32 loss_ppm;                /* 44 */
+	__u32 ce_ppm;                  /* 48 */
+	__u32 n_feedback;              /* 52 */
+	__u32 n_nofeedback;            /* 56 */
+	__u32 n_cong_events;           /* 60 */
+	__u32 n_floor_excluded;        /* 64 */
+	__u8  limiting_reporter;       /* 68: 0xFF = none */
+	__u8  reserved[3];             /* 69..71 */
 };
 ```
+
+The header MUST carry `_Static_assert` checks for both sizes and for the offsets of `rate_min` (64), `ecn` (80) and `allowed_rate` (8), and CI MUST compile them for i686, x86-64, arm and arm64 (issue A). This layout was checked with Clang for `i686-linux-gnu`, `x86_64-linux-gnu`, `armv7a-linux-gnueabihf` and `aarch64-linux-gnu`, and with GCC `-m32` (GMTP-CRO, for this revision). The kernel copies `min(optlen, sizeof)` octets, rejects `struct_size` below 88, and requires any octets it does not know to be zero (`-EINVAL` otherwise), so that later versions can append fields.
 
 #### 7.1.2 When they may be set
 
 1. The options may be set only while the socket is in `GMTP_CLOSED`, that is, before `connect()` (client, or server side of a relay leg) and before `listen()` (server). After that, `setsockopt()` returns `-EISCONN`.
 2. `bind()` does not lock the options. A relay or server often binds early and decides the controller later from its configuration; there is no CCID state tied to the local address. **(Deviation from the #47 brief, which lists `bind()`; flagged for review.)**
-3. A listening socket's options are inherited by every child socket created by `accept()`; the negotiated CCID of each child can differ (Section 8.5) and is read with `getsockopt(GMTP_SOCKOPT_CCID)` on the child.
+3. A listening socket's options are inherited by every child socket created by `accept()`; the negotiated CCID of each child can differ (Section 8) and is read with `getsockopt(GMTP_SOCKOPT_CCID)` on the child.
 
 #### 7.1.3 Errors
 
-| Condition | Error |
-| --- | --- |
-| Socket not in `GMTP_CLOSED` | `-EISCONN` |
-| CCID not registered | `-ENOENT` |
-| CCID 128..254 and the caller lacks `CAP_NET_ADMIN` in the socket's network namespace, or the CCID is not in `net.gmtp.cc_allowed` | `-EPERM` |
-| CCID 255, empty or too long list, duplicate entries, `optlen` too short, parameter outside its validated range (`ops->validate_params()`), unknown bits in `mask` | `-EINVAL` |
-| `GMTP_SOCKOPT_CC_INFO` set | `-ENOPROTOOPT` |
+The same conditions give the same error class in the kernel and in `libgmtp` (Section 7.2):
+
+| Condition | Kernel | `libgmtp` |
+| --- | --- | --- |
+| Socket not in `GMTP_CLOSED` (connecting, listening or connected) | `-EISCONN` | `GMTP_EBUSY` |
+| CCID not registered | `-ENOENT` | `GMTP_ENOENT` |
+| CCID registered but not allowed: not in `net.gmtp.cc_allowed` / `cc.allowed`, or experimental (128..254) and the caller lacks `CAP_NET_ADMIN` in the socket's network namespace (kernel only) | `-EPERM` | `GMTP_ENOTSUP` (`libgmtp` has no privilege model and `enum gmtp_err` has no `EPERM`) |
+| CCID 255, empty or too long list, duplicate entries, `optlen` or `struct_size` too short, non-zero reserved octets, parameter outside its validated range (`ops->validate_params()`), unknown bits in `mask` or `flags` | `-EINVAL` | `GMTP_EINVAL` |
+| `GMTP_SOCKOPT_CC_INFO` set | `-ENOPROTOOPT` | `GMTP_EINVAL` |
 
 #### 7.1.4 Defaults and sysctls
 
 1. `net.gmtp.cc_default` (default `0`): the CCID used when the application sets nothing.
 2. `net.gmtp.cc_allowed` (default `"0 1 2 3 4"`): CCIDs that unprivileged sockets may select; CCID-0 is always allowed and cannot be removed. Only `CAP_NET_ADMIN` may write either sysctl.
-3. Unless `GMTP_CC_PREF_STRICT` is set, the kernel appends CCID-0 to the end of every preference list that lacks it, so that negotiation with a legacy peer always succeeds (Section 8.5).
-4. With `GMTP_CC_PREF_STRICT`, if the peer selects nothing in the list (or does not answer with a SELECT), the socket sends RESET with the existing `GMTP_RESET_CODE_MANDATORY_ERROR` and `connect()` fails with `-EOPNOTSUPP` (or the error is reported on the next call for non-blocking sockets).
+3. Unless `GMTP_CC_PREF_STRICT` is set, the kernel appends CCID-0 to the end of every preference list that lacks it, so that negotiation with a legacy peer always succeeds (Section 8).
+4. With `GMTP_CC_PREF_STRICT`, if negotiation does not end with a confirmed CCID from the list (no accepted SELECT after the retransmissions of Section 8.5 item 1, a SELECT with the REJECT flag, or no confirmation), the socket sends RESET with the existing `GMTP_RESET_CODE_MANDATORY_ERROR` and the connection fails with `-EOPNOTSUPP` (reported by `connect()` for blocking sockets, or on the next call for non-blocking ones).
 
 #### 7.1.5 Example
 
@@ -645,7 +769,7 @@ uint8_t pref[] = { GMTP_CCID_LOWLAT, GMTP_CCID_TFRC_SP };   /* CCID-0 appended *
 setsockopt(fd, SOL_GMTP, GMTP_SOCKOPT_FLOWNAME, flow, GMTP_FLOWNAME_LEN);
 setsockopt(fd, SOL_GMTP, GMTP_SOCKOPT_CCID_PREF_LIST, pref, sizeof(pref));
 struct gmtp_cc_params_user p = { .struct_size = sizeof(p), .mask = GMTP_CC_P_ECN,
-				 .ecn = 2 };
+				 .ecn = 1 };                /* classic ECN */
 setsockopt(fd, SOL_GMTP, GMTP_SOCKOPT_CC_PARAMS, &p, sizeof(p));
 connect(fd, (struct sockaddr *)&srv, sizeof(srv));
 int ccid; socklen_t l = sizeof(ccid);
@@ -654,7 +778,7 @@ getsockopt(fd, SOL_GMTP, GMTP_SOCKOPT_CCID, &ccid, &l);    /* 4, 1 or 0 */
 
 ### 7.2 `libgmtp`
 
-`libgmtp` (#64, PR #136 at `24e15e1d`, not yet merged when this document was written; header `lib/libgmtp/include/gmtp/libgmtp.h`) exposes `gmtp_socket *gmtp_socket_new(gmtp_loop *loop)` and `gmtp_setsockopt()` with options `GMTP_SO_FLOWNAME` (1) to `GMTP_SO_UNICAST` (6). This document adds a configuration object passed at creation, so that the controller is fixed before the first packet:
+`libgmtp` (#64) was merged with PR #136 on 2 December 2026 (`main` at `67c9ba237`). Its header `lib/libgmtp/include/gmtp/libgmtp.h` exposes `gmtp_socket *gmtp_socket_new(gmtp_loop *loop)` and `int gmtp_setsockopt(gmtp_socket *s, int opt, const void *val, size_t len)` with options `GMTP_SO_FLOWNAME` (1) to `GMTP_SO_UNICAST` (6), and returns negative `enum gmtp_err` values. This document adds a configuration object passed at creation, so that the controller is fixed before the first packet:
 
 ```c
 typedef struct gmtp_session_config {
@@ -663,24 +787,27 @@ typedef struct gmtp_session_config {
 	uint8_t  ccid_pref[8];           /* GMTP_CCID_* in preference order */
 	uint8_t  n_ccid_pref;            /* 0 = library default (CCID-0) */
 	uint8_t  strict;                 /* as GMTP_CC_PREF_STRICT */
-	uint8_t  ecn;                    /* 0 off, 1 classic, 2 L4S (needs TP_CAP_ECN) */
-	uint8_t  reserved;
+	uint8_t  ecn;                    /* 0 off, 1 classic, 2 L4S (experimental, needs TP_CAP_ECN) */
+	uint8_t  reserved[5];            /* MUST be 0; keeps the pointer 8-aligned */
 	const struct gmtp_cc_params *cc_params; /* NULL = defaults */
-	uint64_t media_rate;             /* B/s, as GMTP_SOCKOPT_MEDIA_RATE */
+	uint64_t media_rate;             /* B/s, 0 = unset */
 	uint64_t max_tx_rate;            /* B/s, 0 = unlimited */
 } gmtp_session_config_t;
 
 void gmtp_session_config_init(gmtp_session_config_t *cfg);   /* fills defaults */
 gmtp_socket *gmtp_socket_new_with_config(gmtp_loop *loop,
-					   const gmtp_session_config_t *cfg,
-					   int *err);
-int gmtp_socket_get_ccid(const gmtp_socket *s);            /* negotiated, or -GMTP_ENOTCONN */
+					 const gmtp_session_config_t *cfg,
+					 int *err);                  /* *err: gmtp_err */
+/* Negotiated CCID (0..254) once the handshake and confirmation are done;
+ * GMTP_ENOTCONN (-6) before that. Never returns a positive error. */
+int gmtp_socket_get_ccid(const gmtp_socket *s);
 int gmtp_socket_get_cc_info(const gmtp_socket *s, struct gmtp_cc_metrics *out);
 ```
 
 1. `gmtp_socket_new(loop)` keeps working and is equivalent to `gmtp_socket_new_with_config(loop, <defaults>, NULL)`.
-2. `gmtp_setsockopt()` gains `GMTP_SO_CCID` (7), `GMTP_SO_CCID_PREF_LIST` (8) and `GMTP_SO_CC_PARAMS` (9), after the last existing `GMTP_SO_*` value (renumbered if #136 changes before it merges), with the same rules as Section 7.1.2 (`GMTP_EBUSY` once the socket has started connecting or listening, `GMTP_ENOENT` for an unknown or disallowed CCID, `GMTP_EINVAL` otherwise).
-3. `struct_size` lets later versions add fields; a library MUST reject a `struct_size` smaller than version 1's and ignore trailing bytes it does not know only when they are zero.
+2. `gmtp_setsockopt()` gains `GMTP_SO_CCID` (7), `GMTP_SO_CCID_PREF_LIST` (8) and `GMTP_SO_CC_PARAMS` (9), right after `GMTP_SO_UNICAST` (6), with the timing rule of Section 7.1.2 and the error mapping of Section 7.1.3.
+3. `struct_size` lets later versions add fields; the library rejects a `struct_size` smaller than version 1's and accepts trailing octets it does not know only when they are zero.
+4. `gmtp_session_config_t` is an in-process structure of a user-space library, not a kernel ABI: it follows the C compiler's layout for the target (it contains a pointer), and `struct_size` is what keeps it extensible.
 
 ### 7.3 `relayd`
 
@@ -689,10 +816,10 @@ int gmtp_socket_get_cc_info(const gmtp_socket *s, struct gmtp_cc_metrics *out);
 | Key | Meaning | Default |
 | --- | --- | --- |
 | `cc.up.prefer` | Preference list offered on the upstream leg (to the server or upstream relay) | `0` |
-| `cc.down.prefer` | Preference list accepted on downstream legs (server priority, Section 8.5) | `0` |
+| `cc.down.prefer` | Preference list for downstream legs: server priority on unicast legs (Section 8.5); its first allowed multicast-capable entry is the CCID of each new multicast leg (Section 8.6) | `0` |
 | `cc.allowed` | CCIDs this relay may run | `0 1 2 3 4` |
-| `cc.ecn` | `off`, `classic`, `l4s` | `off` |
-| `cc.params` | `name=value` list mapped to `gmtp_cc_params` | empty |
+| `cc.ecn` | `off`, `classic`, `l4s` (`l4s` is experimental, Section 5.5.3) | `off` |
+| `cc.params` | `name=value` list mapped to `gmtp_cc_params` (including `rate_min`, Section 9.4) | empty |
 
 ## 8. Handshake negotiation and wire signalling
 
@@ -700,120 +827,222 @@ int gmtp_socket_get_cc_info(const gmtp_socket *s, struct gmtp_cc_metrics *out);
 
 1. **Absent means CCID-0.** A node that receives no CC signalling from its neighbour on a leg runs CCID-0 on that leg. Every GMTP v1 node is therefore a valid CCID-0 peer, and no existing packet layout changes.
 2. **Per hop.** Negotiation is between the two ends of one leg (Section 4.1). A relay negotiates its upstream leg and each downstream leg separately and never forwards CC elements across legs.
-3. **Server priority.** As DCCP's CCID feature ([RFC4340] Sections 6.3.1 and 10), the upstream end (the CC sender: server or upstream relay) chooses: the first CCID in *its own* preference list that also appears in the downstream end's offer and is allowed locally. This keeps the choice with the node that pays for the bandwidth and lets a relay apply one policy to all its clients.
-4. **Never in DATA.** CC elements are never carried in DATA or DATAACK: the native kernel computes the payload offset of DATA from the type and ignores `hdrlen` (`gmtp_data()`, note N10 of `gmtp-over-udp.md`), so an extension there would corrupt the media of every legacy receiver.
-5. **Byte order.** All multi-octet fields of the new elements are in network byte order (big-endian), unlike the little-endian numeric fields of Profile 1 (`gmtp-over-udp.md`, note N1). The elements are new, so they follow the network-order convention of the shim options.
+3. **Server priority on unicast legs, relay policy on multicast legs.** As DCCP's CCID feature ([RFC4340] Sections 6.3.1 and 10), the upstream end (the CC sender: server or upstream relay) chooses on a unicast leg: the first CCID in *its own* preference list that also appears in the downstream end's offer and is allowed locally. On a multicast leg the relay fixes one CCID for the whole leg by policy (Section 8.6).
+4. **Never in DATA or DATAACK.** The native kernel computes the payload offset of DATA from the type and ignores `hdrlen` (`gmtp_data()`, note N10 of `gmtp-over-udp.md`), so any extension there would corrupt the media of every legacy receiver.
+5. **Never in native REQUEST, REQUESTNOTIFY, REGISTER, REGISTER_REPLY or ROUTE_NOTIFY.** Legacy nodes rewrite or reinterpret these packets in place, so an extension there corrupts what they do (GMTP-REV review of PR #137, finding 1; traced in Section 8.3.1). Native negotiation uses a dedicated control packet sent after the existing handshake (Section 8.3); the only CC data in existing native packets is the FEEDBACK element in ACK and FEEDBACK (Section 8.3.4).
+6. **Byte order.** All multi-octet fields of the new elements and of the new packet type are in network byte order (big-endian), unlike the little-endian numeric fields of Profile 1 (`gmtp-over-udp.md`, note N1). The fixed header of the new packet type keeps the Profile 1 encoding.
 
 ### 8.2 Elements
 
-The same element encoding is carried in the native header extension (Section 8.3) and in the GMTP-UDP option (Section 8.4). Each element is `Kind (1 octet), Len (1 octet, total element length including Kind and Len), Value`, except PAD.
+The same element encoding is carried in the native CC packet and ACK/FEEDBACK extension (Section 8.3) and in the GMTP-UDP option (Section 8.4). Each element is `Kind (1 octet), Len (1 octet, total element length including Kind and Len), Value`, except PAD.
 
-| Kind | Name | Len | Value | Allowed in |
-| --- | --- | --- | --- | --- |
-| 0 | PAD | (none, 1 octet) | none; fills to the container's alignment | anywhere (repeatable) |
-| 1 | OFFER | 8 + N | Flags (1 octet: bit 0 = sender can do ECN, bits 7..1 = 0); N (1 octet, 1..8); Nonce (4 octets, random, non-zero); CCID list (N octets, preference order, no duplicates, never 255) | REQUEST, REGISTER |
-| 2 | SELECT | 10 | CCID (1 octet); Flags (1 octet: bit 0 = ECN on, bit 1 = L4S (ECT(1)), bits 7..2 = 0); FB interval (2 octets, ms, 0 = once per RTT); Nonce (4 octets, copied from the OFFER) | REQUESTNOTIFY, REGISTER_REPLY, ROUTE_NOTIFY |
-| 3 | FEEDBACK | 40 | See Section 8.2.1 | ACK, FEEDBACK; only after a successful SELECT on that leg |
-| 4..127 | reserved | | A receiver MUST ignore an unknown element and skip `Len` octets | |
-| 128..255 | experimental | | For experimental CCIDs; ignored when unknown | |
+| Kind | Name | Len | Value | Native GMTP | GMTP over UDP |
+| --- | --- | --- | --- | --- | --- |
+| 0 | PAD | (none, 1 octet) | none; fills to the container's alignment | anywhere (repeatable) | anywhere (repeatable) |
+| 1 | OFFER | 8 + N | Flags (1 octet: bit 0 = sender can do ECN, bit 1 = sender allows L4S, bits 7..2 = 0); N (1 octet, 1..8); Nonce (4 octets, random, non-zero); CCID list (N octets, preference order, no duplicates, never 255) | CC packet, downstream to upstream | REQUEST, REGISTER |
+| 2 | SELECT | 26 | CCID (1 octet); Flags (1 octet: bit 0 = ECN on, bit 1 = L4S (ECT(1)), bit 2 = REJECT (no CCID of the offer is acceptable; CCID then names the leg's CCID or 0), bits 7..3 = 0); FB interval (2 octets, ms, 0 = once per RTT); Nonce (4 octets, copied from the OFFER); Selector id (16 octets: the selector's `relay_id`; 16 zero octets for a server) | CC packet, upstream to downstream | REQUESTNOTIFY, REGISTER_REPLY |
+| 3 | FEEDBACK | 48 | Section 8.2.1 | extension of ACK and FEEDBACK (Section 8.3.4) | ACK, FEEDBACK |
+| 4..127 | reserved | | A receiver MUST ignore an unknown element and skip `Len` octets | | |
+| 128..255 | experimental | | For experimental CCIDs; ignored when unknown | | |
 
-At most one OFFER and one SELECT per packet; FEEDBACK MAY appear once per packet. A malformed element (Len below its minimum, beyond the container, N outside 1..8, duplicate CCIDs, nonce 0, unknown flag bits set) makes the receiver ignore the whole container (not the packet) and count the event in a metric.
+FEEDBACK is sent only after a SELECT was accepted on that leg (or, on a multicast leg, by a reporter whose RX half was configured by a SELECT, Section 8.6). At most one OFFER and one SELECT per container, and at most one FEEDBACK per packet. A malformed element (Len below its minimum, beyond the container, N outside 1..8, duplicate CCIDs, nonce 0, unknown flag bits set) makes the receiver ignore the whole container (not the packet) and count the event in a metric. SELECT is never carried in ROUTE_NOTIFY: ROUTE_NOTIFY travels from downstream to upstream (its ports are swapped and it is sent towards the server: `gmtp-inter/build.c:40-77`, `input-inter.c:470`, `output.c:309-331`), so it cannot carry the upstream end's answer.
 
 #### 8.2.1 FEEDBACK element
 
 | Offset | Size | Field | Meaning (Section 4.2) |
 | --- | --- | --- | --- |
 | 0 | 1 | Kind = 3 | |
-| 1 | 1 | Len = 40 | |
+| 1 | 1 | Len = 48 | |
 | 2 | 1 | CCID | CCID that produced the sample; MUST equal the selected CCID of the leg |
-| 3 | 1 | Flags | bit 0 new loss event, bit 1 application-limited, bit 2 ECN counts valid, bit 3 delay valid, bit 4 `rmode` (CCID-4 gradual mode), bit 5 `qdelay_us` carries NADA `x_curr`, bits 7..6 = 0 |
+| 3 | 1 | Flags | bit 0 new loss event, bit 1 application-limited, bit 2 ECN counts valid, bit 3 delay valid, bit 4 `rmode` (CCID-4 gradual mode), bit 5 `qdelay_us` carries NADA `x_curr`, bit 6 `elapsed_us` valid, bit 7 = 0 |
 | 4 | 4 | interval_us | Measurement interval |
 | 8 | 8 | recv_rate | Bytes per second |
 | 16 | 4 | loss_event_rate_ppm | TFRC `p` x 10^6 |
 | 20 | 4 | recv_pkts | |
 | 24 | 4 | lost_pkts | |
 | 28 | 4 | ce_pkts | |
-| 32 | 4 | qdelay_us | Queueing delay or `x_curr` |
+| 32 | 4 | qdelay_us | Queueing delay, or `x_curr` |
 | 36 | 4 | owd_trend | Signed, microseconds per second |
+| 40 | 4 | elapsed_us | Receiver hold time: from the arrival of the DATA packet whose `tstamp` is echoed in `orig_tstamp` to the sending of this packet (the `t_delay` of [RFC5348] Section 3.2.2, the Elapsed Time of DCCP) |
+| 44 | 4 | qdelay_raw_us | Filtered queueing delay `d_queue` (CCID-4; 0 otherwise) |
 
-The legacy `transm_r` field of the carrying ACK or FEEDBACK packet keeps its CCID-0 meaning (a rate in bytes per second, Section 2), so that a legacy node that reads only the fixed header still gets a usable value.
+The TX half computes the RTT sample as `now - orig_tstamp - elapsed_us` (rounded to the 1 ms resolution of `orig_tstamp`, Section 4.3). Without this correction the RTT seen by the relay (`input-inter.c:602-604`) and by the server (`input.c:640`) includes the time between the last DATA packet and the feedback, which biases BBR's `min_rtt` and CCID-4's estimates upwards.
 
-### 8.3 Native GMTP: header extension
+#### 8.2.2 Legacy `transm_r` in ACK and FEEDBACK
 
-1. **Placement.** The extension starts right after the variable part of the type and, for REGISTER_REPLY and ROUTE_NOTIFY, after the relay list (`36 + variable_len(type) + 20 x nrelays`), and ends at `hdrlen`. The native kernel accepts `hdrlen` larger than the minimum (`gmtp_check_packet()`), and for control types the payload, if any, starts at `hdrlen`.
-2. **Format.** `Magic 0xC7 (1 octet), ExtLen (1 octet: total extension length, a multiple of 4, 4..252), Version = 1 (1 octet), Reserved = 0 (1 octet)`, then elements, then PAD to `ExtLen`.
-3. **Types.** Only REQUEST, REQUESTNOTIFY, REGISTER, REGISTER_REPLY, ROUTE_NOTIFY, ACK and FEEDBACK. Never DATA, DATAACK or any other type.
-4. **Receive.** A receiver that finds `hdrlen` larger than the length its type defines, but no valid magic, version and `ExtLen` exactly filling the gap, MUST ignore the gap (as `gmtp-over-udp.md` Section 5.4 already requires) and treat the packet as carrying no CC signalling.
-5. **Relay lists rewritten in transit.** `gmtp_add_relayid()` (`gmtp/host/net/gmtp/proto.c`) appends a relay entry at the *end* of the packet, after any extension, and adds 20 to `hdrlen`. Therefore:
-   1. A CCID-capable relay that appends itself MUST first remove the extension, append its entry, and then add its own extension (if any) at the end, so that the list stays contiguous.
-   2. A CCID-capable receiver of REGISTER_REPLY or ROUTE_NOTIFY that does not find the extension at `36 + variable_len + 20 x nrelays` MUST search the 20-octet slots `k = nrelays - 1 .. 0` for a valid extension of length `hdrlen - (36 + variable_len + 20 x nrelays)`; if found, a legacy relay appended itself after the extension: the receiver removes the extension from the list, ignores its SELECT (the leg towards that legacy relay is CCID-0) and repairs the list. If none is found, it treats the packet as carrying no CC signalling.
-   3. A *legacy* node downstream of such a legacy relay would read the extension as a relay entry. To bound that risk, a node MUST NOT add an extension to REGISTER_REPLY or ROUTE_NOTIFY unless the OFFER it answers arrived in a REGISTER whose IP source is the node to which it sends the reply (the downstream end registered directly), and the configuration key `cc.native_reply_ext` (default on) allows it. Deployments that mix legacy relays on native paths SHOULD turn it off; the native unicast legs then stay CCID-0 while GMTP-UDP legs negotiate normally. Section 14 records this as an open question.
-6. **Example** (REQUEST, no variable part, `hdrlen` 52, OFFER of CCIDs 3 and 0 with nonce `0x01020304`):
+The fixed-header `transm_r` of every ACK and FEEDBACK keeps a usable CCID-0 meaning (a rate in bytes per second), because CCID-0 relays upstream add it to a 32-bit sum (`input-inter.c:596-600`) and CCIDs 1 to 4 use it as a cap for legacy reporters (Section 9.3). Its value, written by `ops->legacy_rate()`:
+
+| Selected CCID of the RX half | `transm_r` |
+| --- | --- |
+| 0 | Unchanged: Section 2.1, including `0xFFFFFFFF` when no loss was seen |
+| 1 to 4 | If `p > 0`: `min(X_eq, 2 * X_recv)`, with `X_eq` the equation rate of Section 5.2.2 item 1 computed from the receiver's own RTT estimate and `p`; if `p = 0`: `2 * X_recv` (the receive limit of [RFC5348] Section 4.3). Saturated to `0xFFFFFFFE`. `0` when nothing was received in the interval (CCID-0 relays ignore `transm_r = 0`, `input-inter.c:596`) |
+
+Once a non-zero CCID has been selected for its RX half, a node MUST NOT write `0xFFFFFFFF` in `transm_r`, so that a CCID-0 relay upstream never adds the "no limit" value to its 32-bit sum.
+
+### 8.3 Native GMTP: the CC packet
+
+#### 8.3.1 Why not extend the existing handshake packets
+
+Round 1 of this document carried OFFER and SELECT as header extensions of native REQUEST, REGISTER, REGISTER_REPLY and ROUTE_NOTIFY. Legacy nodes break that design (GMTP-REV, finding 1; each step re-checked against `main` at `67c9ba237`):
+
+1. **REGISTER.** A legacy relay builds its upstream REGISTER with `gmtp_inter_make_register()` (`gmtp-inter/build.c:509-540`), which places its `relay_id` at the tail of the header, after whatever extension it copied; a server then reads the extension octets as the relay id (`gmtp/host/net/gmtp/ipv4.c:1050`, `ipv4.c:1119`).
+2. **REGISTER_REPLY and ROUTE_NOTIFY.** `gmtp_add_relayid()` (`gmtp/host/net/gmtp/proto.c:466-496`) appends a relay entry at the end of a REGISTER_REPLY, after any extension, so receivers that read the relay list at its fixed offset read the extension instead. A legacy relay rebuilds ROUTE_NOTIFY with `gmtp_inter_make_route_hdr()` (`gmtp-inter/build.c:40-77`, called at `input-inter.c:285` and `input-inter.c:470`), which copies `36 + 2 + 20 * nrelays` octets and loses or shifts an extension; `gmtp_make_route_notify()` (`output.c:309-331`, copy at `output.c:325`) copies the whole `hdrlen`, so an extension written by the server for the client travels upstream instead.
+3. **Who answered.** A relay answers an intercepted REQUEST with a REQUESTNOTIFY whose IP source is the server's address (`input-inter.c:126-132`: `gmtp_inter_build_and_send_pkt(skb, iph->daddr, iph->saddr, ...)`). The client cannot tell from addresses whether a SELECT came from the relay that will serve it, from the server through a legacy relay, or from a relay further upstream. Only the `relay_id` in REQUESTNOTIFY (`gmtp-inter/build.c:115`, copied from `gmtp_info->relay_id`, `GMTP_RELAY_ID_LEN` = 16) identifies the serving relay.
+
+#### 8.3.2 Packet type
+
+This document allocates a new packet type:
+
+```c
+/* include/uapi/linux/gmtp.h, core/include/gmtp/wire.h */
+	GMTP_PKT_DELEGATE_REPLY,   /* 20 */
+	GMTP_PKT_CC,               /* 21: congestion control negotiation */
+	GMTP_PKT_INVALID,          /* 22 (was 21) */
+
+struct gmtp_hdr_cc {           /* variable part, 4 octets */
+	__u8   version;            /* 1 */
+	__u8   reserved;           /* 0 */
+	__be16 elem_len;           /* octets of elements that follow, incl. PAD */
+};
+```
+
+1. The type field is 5 bits (`__u8 type:5`, `include/uapi/linux/gmtp.h:89`), so 21 fits. `gmtp_packet_hdr_variable_len(GMTP_PKT_CC)` = 4 and `GMTP_WIRE_INVALID` moves with it (`core/include/gmtp/wire.h:58`); `tests/unit/test_kernel_layout.c:41` keeps them equal.
+2. Fixed header: `version` = 1; `type` = 21; `hdrlen` = 36 + 4 + `elem_len`; `relay` = 1 when sent by a relay; `sport`, `dport` and `flowname` those of the connection; `seq` = 0; `server_rtt` = 0; `transm_r` = 0. A CC packet has no payload. `elem_len` is a multiple of 4 (PAD elements fill), so `hdrlen` stays 4-aligned.
+3. Elements: one OFFER (downstream to upstream) or one SELECT (upstream to downstream). Any other element is ignored.
+4. A CC packet is addressed like the ACKs of the same connection: to the connected peer address and port of the sending socket (for a client and a relay, the server's address). A CCID-capable relay intercepts a CC packet for a flow it serves at the same point where it intercepts ACKs, answers it, and does not forward it.
+
+#### 8.3.3 Behaviour of legacy nodes
+
+1. **Legacy server or client:** `gmtp_check_packet()` discards any packet with `type >= GMTP_PKT_INVALID` (`input.c:913-916`) without sending RESET. The CC sender therefore sees no answer and falls back to CCID-0 after its retransmissions (Section 8.5).
+2. **Legacy relay:** `hook_func_pre_routing()` (`gmtp-inter/gmtp-inter.c:189-232`) has no case for type 21; the `default` case (`gmtp-inter.c:227-231`) finds no relay entry for the destination and returns `NF_ACCEPT`, so the packet is forwarded unchanged towards the server. The other hooks (`gmtp-inter.c:277`, `309`, `365`) have no case for it either. No legacy code rewrites the packet.
+
+Negotiation therefore either reaches a CCID-capable node unchanged, or ends in silence and CCID-0.
+
+#### 8.3.4 FEEDBACK in native ACK and FEEDBACK
+
+The FEEDBACK element is carried in native ACK and FEEDBACK as a header extension placed right after the variable part, that is at octet 40 of an ACK (`struct gmtp_hdr_ack`, 4 octets) and at octet 44 of a FEEDBACK (`struct gmtp_hdr_feedback`, 8 octets including padding):
 
 ```
-C7 10 01 00   magic, ExtLen 16, version 1, reserved
-01 0A 00 02   OFFER, Len 10, flags 0 (no ECN), N 2
-01 02 03 04   nonce
-03 00 00 00   CCID 3, CCID 0, PAD, PAD
++--------+--------+--------+--------+
+| Magic  | ExtLen | Version| Rsvd   |   Magic = 0xC7, Version = 1
++--------+--------+--------+--------+
+|  elements ... (one FEEDBACK, PAD)  |
++-----------------------------------+
 ```
 
-### 8.4 GMTP over UDP: option `0x85` "CC"
+1. `ExtLen` counts octets from Magic to the end of the extension and is a multiple of 4. Alignment is relative to the start of the extension (Profile 1 guarantees that the variable part ends on a 4-octet boundary). `hdrlen` = 36 + variable length + `ExtLen`.
+2. A receiver that finds `hdrlen` larger than the type requires, Magic 0xC7 and Version 1 parses the elements; otherwise it ignores the extra octets.
+3. This is safe with legacy nodes. ACK and FEEDBACK carry no payload. `gmtp_check_packet()` accepts `hdrlen` above the minimum (`input.c:920`). A legacy server reads only `orig_tstamp` and `transm_r` (`input.c:629-658`). A legacy relay reads only the fixed fields and then drops ACKs (`input-inter.c:501-541`) or consumes FEEDBACK (`input-inter.c:582-606`); it never forwards or rewrites them.
+4. The extension is sent only after the sender accepted a SELECT on that leg. No other native packet type carries an extension.
 
-GMTP-UDP senders MUST NOT create a header extension (`gmtp-over-udp.md` Section 5.4), so over UDP the elements travel in a shim option:
+### 8.4 GMTP over UDP: option 0x85
 
-1. **Type `0x85`** (skip bit set: a GMTP-UDP node that does not implement this document ignores it, rule O2). Not repeatable.
-2. **Length** = 4 + total length of the elements (at most 255). **Value** = `Version = 1 (1 octet), Reserved = 0 (1 octet)`, then the elements. Elements MUST NOT cross the option's end.
-3. **Allowed in (rule O5):** K=0 with inner type REQUEST, REQUESTNOTIFY, REGISTER, REGISTER_REPLY, ROUTE_NOTIFY, ACK or FEEDBACK; each element additionally obeys the "Allowed in" column of Section 8.2. Never with DATA or DATAACK; never with K=1.
-4. **Per hop.** Like every shim option, `0x85` is not copied by a relay onto its other legs (`gmtp-over-udp.md` Section 7.4); relay lists in the inner packet are unaffected, so the native rules of Section 8.3 item 5 do not apply over UDP.
-5. **Gateways** between native GMTP and GMTP-UDP (`gmtp-over-udp.md` Section 9) terminate CC negotiation on each side, as relays do.
-6. **Example** (REQUEST over UDP offering CCIDs 4, 1, 0 with ECN, nonce `0x0A0B0C0D`):
+On GMTP-UDP legs the elements travel in a shim option, because shim options are per hop and are created and removed by each node (`gmtp-over-udp.md` Section 4.3), so the legacy rewrite hazards of Section 8.3.1 do not apply:
+
+| Field | Value |
+| --- | --- |
+| Option type | `0x85`, skip bit set (a GMTP-UDP node that does not implement this document ignores it, rule O2). Not repeatable. Per hop: not copied by a relay onto its other legs (`gmtp-over-udp.md` Section 7.4) |
+| Length | 4 + length of the elements (Type, Length, Version, Reserved, elements); the shim is padded with PAD1 or PADN as usual |
+| Value | `Version (1 octet) = 1`, `Reserved (1 octet) = 0`, then elements of Section 8.2 |
+| Allowed in | OFFER: REQUEST, REGISTER. SELECT: REQUESTNOTIFY, REGISTER_REPLY. FEEDBACK: ACK, FEEDBACK |
+
+1. Packet type 21 MUST NOT be sent over UDP: Profile 1 rule P3 discards type above 20 (`gmtp-over-udp.md`, vector `NEG-P3-type21`), and the option already reaches every hop.
+2. Selector identity: on GMTP-UDP the SELECT arrives in the REQUESTNOTIFY or REGISTER_REPLY of the node that answers the request at that hop, so the selector id is informational; the receiver still checks the nonce.
+3. **Gateways** (`gmtp-over-udp.md` Section 9) terminate negotiation on each side: they negotiate the native leg with CC packets and the UDP leg with option 0x85, and never translate one into the other. On the native side they never put option content into a native header.
+4. This document amends `gmtp-over-udp.md` (issue A): the option table of Section 4.3 gains the 0x85 row above; O4 gains the element checks of Section 8.2; O5 lists the allowed packet types above; Sections 5.3 and 5.4 note that a native ACK or FEEDBACK may carry the extension of Section 8.3.4, which a gateway removes (setting `hdrlen` exactly) like any other extension; P3 notes that type 21 is the native CC packet and stays invalid over UDP; Section 9 states the gateway rule of item 3.
+
+#### 8.4.1 Examples
+
+OFFER in a REQUEST, preference `[4, 1]` with ECN capability, nonce `0x0A0B0C0D`:
 
 ```
-85 0F 01 00            type 0x85, Length 15, version 1, reserved
-01 0B 01 03            OFFER, Len 11, flags ECN, N 3
-0A 0B 0C 0D            nonce
-04 01 00               CCID 4, CCID 1, CCID 0
-00                     PAD1 (shim alignment)
+85 0E              option 0x85, length 14
+01 00              version 1, reserved
+01 0A 01 02 0A 0B 0C 0D 04 01   OFFER: kind 1, len 10, flags ECN, N 2, nonce, CCIDs 4, 1
+                   (the shim is then padded to a multiple of 4 octets with PAD1 or PADN)
 ```
 
-The amendments to `docs/spec/gmtp-over-udp.md` (a row for `0x85` in the option table of Section 4.3, rules O4 and O5, Section 6.6 and the gateway text of Section 9) are part of implementation issue A, not of this document's PR.
+Native CC packet with the same OFFER (octets 0..3 of the fixed header in the Profile 1 encoding: `version | type << 2` = `0x01 | 0x54` = `0x55`, `hdrlen` = 52 little-endian; the variable part is big-endian):
 
-### 8.5 Procedure
+```
+55 00 34 00 ...    fixed header (36 octets), type 21, hdrlen 52
+01 00 00 0C        gmtp_hdr_cc: version 1, reserved, elem_len 12
+01 0A 01 02 0A 0B 0C 0D 04 01 00 00   OFFER + two PAD
+```
 
-1. **Offer.** A downstream end (client, or relay registering upstream) that has a preference list other than `{0}` adds an OFFER with its list (CCID-0 appended unless strict, Section 7.1.4) and a fresh random nonce to its REQUEST (client to relay or server) or REGISTER (relay to upstream).
-2. **Select.** A CCID-capable upstream end that receives an OFFER chooses by server priority (Section 8.1 item 3) and answers with a SELECT carrying the same nonce in REQUESTNOTIFY (to a client), REGISTER_REPLY (to a registering relay) or ROUTE_NOTIFY. ECN is on only if both ends set the ECN flag and the local transport has `GMTP_HAL_TP_CAP_ECN`; L4S only if the selected CCID uses it and the configuration allows it.
-3. **Nonce check.** The downstream end accepts a SELECT only when its nonce equals the nonce of its own outstanding OFFER and the CCID was in that OFFER. This rejects stale, replayed or off-path answers, and SELECT elements carried over from another packet by a relay that builds replies by copying received headers (the native `gmtp_inter_make_route_hdr()` builds ROUTE_NOTIFY from a REGISTER_REPLY; today it copies only up to the relay list and sets `hdrlen` exactly, so it drops any extension, but the check does not rely on that).
-4. **Confirmation.** The upstream end runs CCID-0 until it receives the first FEEDBACK element of the selected CCID from that downstream end; only then does it switch the leg's TX half to the selected CCID. The downstream end sends that element in the ACK that completes the handshake and in every later ACK and FEEDBACK. If three consecutive ACK or FEEDBACK packets from the downstream end carry no such element, the leg stays CCID-0 for the lifetime of the connection. This also covers a legacy relay in the middle of a native path that forwards the OFFER but not the answers.
-5. **No answer.** An OFFER answered without SELECT means the upstream end is legacy (or chose not to answer): the leg runs CCID-0. With `strict`, the downstream end sends RESET (`GMTP_RESET_CODE_MANDATORY_ERROR`) instead (Section 7.1.4).
-6. **Mixed CCIDs.** Each leg runs the CCID it negotiated. A relay may run CCID-2 upstream and CCID-4 towards its clients; the upstream leg sees the relay's `transm_r`, which is the minimum of what its downstream legs allow (Section 4.1). The multicast leg has one CCID: a relay that serves clients on one channel selects one CCID for the whole leg, from the intersection of its preference list with each client's offer, and falls back to CCID-0 for the leg when a client cannot run it. Section 9.3 says how legacy reporters are folded in.
-7. **Re-negotiation.** There is none. A CCID is fixed for the lifetime of a connection, as in DCCP.
+SELECT answering it from a relay whose `relay_id` is `R[0..15]`, CCID-4 with ECN, feedback once per RTT:
+
+```
+02 1A 04 01 00 00 0A 0B 0C 0D R0 .. R15
+```
+
+### 8.5 Procedure on a unicast leg
+
+1. **Offer.** A downstream end that has a preference list other than `{0}` sends an OFFER with its list (CCID-0 appended unless strict, Section 7.1.4) and a fresh random non-zero nonce, once its own handshake is complete:
+    - native client: in a CC packet, after it received REQUESTNOTIFY and sent its ACK;
+    - native relay registering upstream, or a client that promoted itself to relay (`gmtp_v4_promote_request()`, `gmtp/host/net/gmtp/ipv4.c:1386`): in a CC packet, after it received REGISTER_REPLY;
+    - GMTP-UDP: in option 0x85 of its REQUEST or REGISTER (Section 8.4).
+
+    A native CC packet without an answer is sent again after 1 s, at most 3 times (4 transmissions), then the downstream end gives up: the leg runs CCID-0 (or fails, with `strict`, item 5) **[GMTP choice]**.
+2. **Select.** A CCID-capable upstream end that receives an OFFER chooses by server priority (Section 8.1 item 3) and answers with a SELECT carrying the same nonce and its own `relay_id` (16 zero octets for a server): in a CC packet (native) or in option 0x85 of REQUESTNOTIFY or REGISTER_REPLY (GMTP-UDP). It answers a retransmitted OFFER with the same SELECT. ECN is on only if both ends set the ECN flag and the local transport has `GMTP_HAL_TP_CAP_ECN`; L4S only if the selected CCID uses it and the configuration allows it (Section 5.5.3). With no common CCID it sets REJECT and CCID 0.
+3. **Checks at the downstream end.** It accepts a SELECT only if all hold:
+    - the nonce equals the nonce of its outstanding OFFER, and the CCID was in that OFFER (or is 0 with REJECT);
+    - native only: the selector id equals the expected upstream id. For a client this is the `relay_id` of the REQUESTNOTIFY it received (Section 8.3.1 item 3; all zeros when the server answered). For a registering relay or a self-promoted client it is the nearest upstream entry of the relay list of the REGISTER_REPLY it received, that is the last entry appended by another node, or all zeros when the list has no such entry.
+
+    A SELECT that fails a check is ignored (and counted). This rejects stale, replayed or off-path answers and, on native paths, a SELECT from a node that is not the one that will send the media (for example the server answering through a legacy relay that actually serves the client).
+4. **Confirmation.** The upstream end keeps running CCID-0 on the leg until it receives the first FEEDBACK element whose CCID equals the selected CCID from that downstream end (in an ACK or FEEDBACK, Section 8.3.4 or 8.4); only then does it switch the TX half. The downstream end, once it accepted the SELECT, sends the element in every later ACK and FEEDBACK. If three consecutive ACK or FEEDBACK packets from the downstream end carry no such element, the upstream end keeps CCID-0 on that leg for the lifetime of the connection and counts the event. A legacy relay between the two ends drops ACKs and consumes FEEDBACK (Section 8.3.4 item 3), so confirmation fails and the leg stays CCID-0, which is correct: the legacy relay, not the selector, sends the media.
+5. **No answer.** No accepted SELECT after the retransmissions of item 1 means the upstream end is legacy, or the path holds a legacy relay: the leg runs CCID-0. With `strict`, or on a SELECT with REJECT, the downstream end sends RESET (`GMTP_RESET_CODE_MANDATORY_ERROR`) instead (Section 7.1.4); without `strict`, a REJECT means CCID-0.
+6. **Re-negotiation.** There is none. A CCID is fixed for the lifetime of a connection, as in DCCP.
+
+### 8.6 Procedure on a multicast leg
+
+The media of a channel reaches all clients of a relay as one stream with one rate, so the relay cannot honour different CCIDs for different clients on that leg.
+
+1. **Fixed by policy.** The relay fixes the leg's CCID once, when it creates the leg (first client of the flow on that channel): the first CCID of `cc.down.prefer` that is allowed and has `GMTP_CC_OPS_F_MCAST_OK`. Later clients never change it, whether they join, leave or are legacy.
+2. **Per-client answer.** Every OFFER from a client of that leg is answered with a SELECT naming the leg's CCID. If the OFFER does not contain it, the SELECT sets REJECT. The SELECT configures the client's RX half; it matters only if the client is or becomes a reporter, because non-reporters send no FEEDBACK.
+3. **Rejected clients.** A non-strict client that gets REJECT receives the media normally and, if elected reporter, behaves as a legacy reporter (CCID-0 feedback). A strict client sends RESET with `GMTP_RESET_CODE_MANDATORY_ERROR`, or, when the relay implementation supports per-client rates (for example on the unicast tree of `gmtp-over-udp.md` Section 8.4), the relay MAY instead serve it on a separate leg with its own rate and negotiated CCID.
+4. **Confirmation per reporter slot.** Each reporter slot (Section 9.1) is unconfirmed until the first FEEDBACK element with the leg's CCID arrives from that reporter; an unconfirmed slot, or the slot of a legacy or rejected reporter, is a legacy cap (Section 9.3).
+5. **Late joins and re-election.** A client that joins later gets the SELECT for the existing leg. A client elected reporter later (by `max_nclients` in REQUESTNOTIFY or by ELECT_RESPONSE with `GMTP_ELECT_AUTO`, Section 2.2 item 5) gets a new, unconfirmed slot; its RX half already knows the leg's CCID if it offered.
+
+### 8.7 Mixed CCIDs along a path
+
+Each leg runs the CCID it negotiated. A relay may run CCID-2 upstream and CCID-4 towards its clients; the upstream leg sees the relay's `transm_r`, which is the minimum of what its downstream legs allow (Section 4.1, Section 9.3 item 4).
 
 ## 9. Relay and multicast-tree aggregation
 
 ### 9.1 Reporter slots
 
-On a multicast leg the TX half keeps up to `GMTP_CC_MAX_REPORTERS = 8` reporter slots **[GMTP choice]**, each with `rep_priv_size` bytes of CCID state, the last sample and its arrival time. A slot is created when the relay elects a reporter (ELECT_RESPONSE) and freed when the reporter leaves or times out. The number of reporters a relay elects is unchanged by this document; when it elects more than 8, the framework keeps the 8 with the lowest last-reported rate and treats the others as legacy caps (Section 9.3). A slot is *stale* when its last sample is older than the CCID's no-feedback interval.
+On a multicast leg the TX half keeps up to `GMTP_CC_MAX_REPORTERS = 8` reporter slots **[GMTP choice]**, each with `rep_priv_size` bytes of CCID state, the last sample, its arrival time and a *confirmed* bit (Section 8.6 item 4). A slot is created when a reporter is elected (Section 2.2 item 5) and freed when the reporter leaves or times out. With one reporter per six clients, 8 slots are filled at about 43 clients. The number of reporters a relay elects is unchanged by this document. When more than 8 reporters exist, the framework keeps the 8 most representative: largest `nclients` reported in FEEDBACK first, then earliest election; it does **not** keep the lowest rates, so that a few slow receivers cannot capture all slots. Reporters without a slot are legacy caps (Section 9.3). A slot is *stale* when its last sample is older than the CCID's no-feedback interval.
 
 ### 9.2 Aggregation rule per CCID
 
-CCID-0 keeps the mean of Section 2.2 (bit-for-bit rule). CCIDs 1 to 4 aggregate towards the most constrained receiver, following TFMCC's current limiting receiver [RFC4654]:
+CCID-0 keeps the mean of Section 2.2 (bit-for-bit rule). CCIDs 1 to 4 aggregate towards the most constrained confirmed, non-stale, non-excluded slot (Section 9.4), following TFMCC's current limiting receiver [RFC4654]:
 
 | CCID | Leg rate | Controlling reporter |
 | --- | --- | --- |
 | 0 | `round(sum_feedbacks / nfeedbacks)` every `4 x (server_rtt + clients_rtt)`, halved without reports, floor `transm_r / 8` | none (mean) |
-| 1 | Minimum over non-stale slots of the TFRC rate of each slot (Section 5.2.2 item 7) | The slot with the minimum (CLR) |
+| 1 | Minimum over slots of the TFRC rate of each slot (Section 5.2.2 item 7) | The slot with the minimum (CLR) |
 | 2 | CUBIC on the samples of the slot whose `recv_rate` is lowest; a congestion event in any slot is a congestion event of the leg (at most one per RTT) | Lowest `recv_rate` |
 | 3 | `max_bw` = minimum over slots of each slot's windowed maximum; `min_rtt` = minimum over slots; loss and CE rates per round = maximum over slots | Slot that sets `max_bw` |
 | 4 | NADA on the slot with the largest `x_curr`; loss bound with the maximum loss fraction | Largest `x_curr` |
 
-The controlling reporter is exported as `limiting_reporter` (Section 6.7). Switching the controlling reporter does not reset the controller state.
+In every case the result is then clamped to `[rate_min, rate_max]` (Section 9.4). The controlling reporter is exported as `limiting_reporter` (Section 6.7). Switching the controlling reporter does not reset the controller state.
 
 ### 9.3 Legacy reporters and mixed trees
 
-1. A FEEDBACK without a FEEDBACK element (a legacy reporter, or a CCID-capable reporter before confirmation) yields a sample with `GMTP_CC_FB_LEGACY` and `legacy_rate = transm_r` (Section 4.2).
-2. For CCIDs 1 to 4 a legacy sample is an **upper bound**: the leg rate is `min(CCID rate, min over legacy samples younger than the no-feedback interval of legacy_rate)`. The value `0xFFFFFFFF` ("no loss seen") imposes no bound. Legacy samples never feed the CCID's model.
-3. When it elects reporters, a relay SHOULD prefer clients that offered the leg's CCID (it knows from their REQUEST), so that the model is fed by capable reporters; when none is available the leg is effectively capped by the legacy rates.
-4. **Upstream propagation.** Whatever the CCIDs, a relay advertises upstream `transm_r = min(rep_rate() of every downstream leg, its own configured limits)`, saturated to 32 bits, and in the FEEDBACK element of its upstream leg (if any) the samples measured on that upstream leg. The upstream leg's controller therefore reacts to its own path and is capped by the tree below it, which is the behaviour of today's `transm_r` chain.
+1. A FEEDBACK without a FEEDBACK element (a legacy or rejected reporter, a reporter without a slot, or a CCID-capable reporter before confirmation) yields a sample with `GMTP_CC_FB_LEGACY` and `legacy_rate = transm_r` (Section 4.2).
+2. For CCIDs 1 to 4 a legacy sample is an **upper bound**: the leg rate is `min(CCID rate, min over legacy samples younger than the no-feedback interval of legacy_rate)`, and the floor of Section 9.4 still applies. The value `0xFFFFFFFF` ("no loss seen", only ever sent by CCID-0 receivers, Section 8.2.2) imposes no bound. Legacy samples never feed the CCID's model.
+3. When it elects reporters, a relay SHOULD prefer clients that offered the leg's CCID (it knows from their OFFER), so that the model is fed by capable reporters; when none is available the leg is effectively capped by the legacy rates.
+4. **Upstream propagation.** Whatever the CCIDs, a relay advertises upstream `transm_r = min(rep_rate() of every downstream leg, its own configured limits)`, written as in Section 8.2.2, and in the FEEDBACK element of its upstream leg (if confirmed) the samples measured on that upstream leg. The upstream leg's controller therefore reacts to its own path and is capped by the tree below it, which is the behaviour of today's `transm_r` chain.
+
+### 9.4 Leg floor and under-rate behaviour
+
+Aggregating towards the slowest receiver lets one receiver, or an attacker posing as one, drive the rate of a whole leg towards zero; TFMCC warns that a very low calculated rate "might render it useless" for the other receivers ([RFC4654] Section 6). GMTP bounds this as follows.
+
+1. **Floor.** Every leg running CCID 1 to 4 has a floor `rate_min`, by default `media_rate / 4` **[GMTP choice]**: the same floor that the server applies today (`input.c:645-651`), so a CCID never asks the server for less than it would accept. CCID-0 keeps its own floor, `transm_r / 8` (`mcc-inter.c:78-79`). `rate_min` is configurable (`gmtp_cc_params.rate_min`, validated in Section 6.3) and is never 0 for CCIDs 1 to 4.
+2. **Exclusion.** A slot whose own rate stays below `rate_min` for longer than `8 x srtt` (at least 2 s) **[GMTP choice]** is *excluded*: it stops taking part in the aggregation of Section 9.2, keeps being measured, and returns once its rate is at or above `rate_min` for the same time. Excluded slots are counted in `n_floor_excluded` and `gmtp_cc_floor_excluded_total` (Section 6.7). If every slot is excluded the leg runs at `rate_min`.
+3. **What happens to the slow receiver.** The relay MAY move an excluded reporter's clients to another relay with DELEGATE, or serve them on a separate leg where its implementation supports per-client rates. Otherwise they keep receiving the leg's rate and lose what their path cannot carry.
+4. **Under-rate queue.** When the leg's media arrives faster than the leg's allowed rate (for example, the server sends at `rate_min` while the relay's leg rate is lower, or the upstream rate rises before the leg rate does), a relay running CCID 1 to 4 holds the excess in a bounded per-leg queue of at most 500 ms of media at `media_rate` **[GMTP choice]** and, when it is full, drops from the head (the oldest packets, which are the least useful for live media). This replaces, for these CCIDs, CCID-0's `gmtp_inter_mcc_delay()` (`mcc-inter.c:13-37`), which only delays the forwarding path and never bounds the backlog. Dropped packets are counted.
 
 ## 10. Shared structures for upstreaming (Linux)
 
@@ -854,21 +1083,28 @@ The controlling reporter is exported as `limiting_reporter` (Section 6.7). Switc
 
 ### 11.1 Unit tests (`tests/core/cc/`, run in CI on every port's toolchain)
 
-1. **Math helpers:** `gmtp_cc_isqrt64`, `gmtp_cc_icbrt64` (exhaustive over boundaries `2^k - 1`, `2^k`, cubes and their neighbours, `UINT64_MAX`), `gmtp_cc_mul_q16` (saturation at `2^62`), `gmtp_cc_muldiv64`, `gmtp_cc_exp_neg_q16`, min/max filter window expiry.
-2. **Wire:** every element of Section 8.2 encoded and decoded; the examples of Sections 8.3 and 8.4 as byte vectors; every malformed case of Section 8.2 (a negative vector each); the native relay-list repair of Section 8.3 item 5 with 0, 1 and 2 legacy appends; a GMTP-UDP datagram with option `0x85` fed to a parser that does not know it (must be ignored, rule O2).
-3. **Negotiation:** offer/select matrices (capable/legacy on each side, strict and non-strict, ECN with and without `GMTP_HAL_TP_CAP_ECN`), nonce mismatch, confirmation timeout of Section 8.5 item 4.
-4. **CCID-0 golden traces:** recorded `transm_r` sequences of Section 5.1 item 5, including the 32-bit wrap with a `0xFFFFFFFF` reporter.
-5. **Per-CCID reference traces:** each CCID is replayed against a floating-point reference model written in Python from the cited source (kept in `tests/core/cc/ref/`), on synthetic feedback sequences (step changes of capacity, random loss 0.1 % to 10 %, RTT 1 ms to 500 ms, CE fractions, delay ramps).
-6. **Hygiene:** `tests/ci/check-core-hygiene.sh` (R1 to R9) on all new files; a build with `-ffreestanding -nostdlib` and a 32-bit target (no `__udivdi3`).
+1. **Math helpers:** `gmtp_cc_isqrt64`, `gmtp_cc_icbrt64` (exhaustive over boundaries `2^k - 1`, `2^k`, cubes and their neighbours, `UINT64_MAX`), `gmtp_cc_mul_q16` (saturation at `2^62`), `gmtp_cc_muldiv64` and `gmtp_cc_smuldiv64` (at and around their preconditions, saturation, negative operands), `gmtp_cc_exp_neg_q16`, `gmtp_cc_rand32` (fixed seed, known sequence), min/max filter window expiry.
+2. **TFRC equation:** the fixed-point `f(p)` of Section 5.2.2 item 1 against the floating-point equation over the grid of Section 11.2.
+3. **Wire:** every element of Section 8.2 encoded and decoded; the examples of Section 8.4.1 as byte vectors; every malformed case of Section 8.2 (a negative vector each); the CC packet of Section 8.3.2 and the ACK/FEEDBACK extension of Section 8.3.4 (alignment, wrong magic or version ignored); a GMTP-UDP datagram with option `0x85` fed to a parser that does not know it (must be ignored, rule O2); a type-21 datagram over UDP (discarded, rule P3).
+4. **Legacy safety (negative vectors for the three cases of Section 8.3.1):** a compliant sender never emits CC data in native REQUEST, REQUESTNOTIFY, REGISTER, REGISTER_REPLY or ROUTE_NOTIFY (checked on every packet built by the harness); a CC packet passes a model of the legacy relay hooks unchanged and is discarded by a model of legacy `gmtp_check_packet()`; an ACK and a FEEDBACK with the extension are processed by models of the legacy server and relay exactly as without it.
+5. **Negotiation:** offer/select matrices (capable/legacy on each side, strict and non-strict, ECN with and without `GMTP_HAL_TP_CAP_ECN`), nonce mismatch, wrong selector id (server answering through a legacy relay; relay list with 0, 1 and 2 entries), retransmission and give-up of Section 8.5 item 1, confirmation and its timeout (Section 8.5 item 4), multicast leg with mixed, rejected, late and re-elected reporters (Section 8.6).
+6. **ABI:** the `_Static_assert` checks of Section 7.1.1 compiled for i686, x86-64, arm and arm64.
+7. **Aggregation:** slot choice by representativeness, floor exclusion and return, under-rate queue bound and head drop (Section 9).
+8. **L4S detector:** synthetic CE sequences with `d_queue` below and above `QDET` (Section 5.5.4): detection, release, and no detection on an L4S-only trace.
+9. **CCID-0 golden traces:** recorded `transm_r` sequences of Section 5.1 item 5, including the 32-bit wrap with a `0xFFFFFFFF` reporter.
+10. **Per-CCID reference traces:** each CCID is replayed against a floating-point reference model written in Python from the cited source (kept in `tests/core/cc/ref/`), on synthetic feedback sequences (step changes of capacity, random loss 0.1 % to 10 %, RTT 1 ms to 500 ms, CE fractions, delay ramps).
+11. **Hygiene:** `tests/ci/check-core-hygiene.sh` (R1 to R9) on all new files; a build with `-ffreestanding -nostdlib` and a 32-bit target (no `__udivdi3`).
 
-### 11.2 Accuracy bounds for 11.1 item 5 [GMTP choice]
+### 11.2 Accuracy bounds for 11.1 items 2 and 10 [GMTP choice]
 
 | Quantity | Bound against the floating-point model |
 | --- | --- |
-| TFRC equation rate (CCID-1) | 1 % relative, for `p` in [10^-4, 0.5] and RTT in [1 ms, 1 s] (the table step of `mcc_calc_x()` dominates) |
+| TFRC equation rate (CCID-1) | `max(0.2 % relative, 1 B/s)` for `p` in [10^-6, 1], RTT in [1 ms, 4000 s] and `s` in [64, 65535] octets. A replay of the fixed-point formula of Section 5.2.2 item 1 over 449 175 combinations of that range (grid in Section 5.2.2 item 1) gave a largest relative error of 0.13 % wherever the absolute error exceeded 1 B/s (GMTP-CRO, for this revision) |
 | CUBIC window after 1000 steps (CCID-2) | 0.5 % relative |
-| BBR pacing rate and state sequence (CCID-3) | identical state sequence; 0.1 % relative rate |
+| BBR pacing rate and state sequence (CCID-3) | identical state sequence with the same `ctx->rng` seed; 0.1 % relative rate |
 | NADA `r_ref` after 1000 steps (CCID-4) | 1 % relative; `exp` table error below 0.1 % absolute |
+
+CCID-0 is not held to these bounds: it keeps the table of `mcc_calc_x()` bit for bit (Section 2.1).
 
 ### 11.3 Benchmark (with #37 and #40)
 
@@ -877,7 +1113,7 @@ The controlling reporter is exported as `limiting_reporter` (Section 6.7). Switc
 **Scenarios.** The #37 set: A1/A2 (binary-tree fairness, convergence and scale), B1 (reduced GÉANT, flash crowd and churn), C1 to C4 (RTT and loss heterogeneity, pure flash crowd, relay-chain depth, asymmetric access); plus three cells that the CCIDs need:
 
 1. **Bufferbloat:** a bottleneck with a 500 ms drop-tail buffer, alone and with one competing TCP CUBIC flow.
-2. **L4S:** a DualPI2 bottleneck (Linux `sch_dualpi2`, [RFC9332]; coupling factor `k = 2` and classic target 15 ms, the RFC defaults) with CCID-4 in L4S mode against a classic TCP CUBIC flow, and ECN disabled on the path as a negative control.
+2. **L4S:** a DualPI2 bottleneck (Linux `sch_dualpi2`, [RFC9332]; coupling factor `k = 2` and classic target 15 ms, the RFC defaults) with CCID-4 in L4S mode against a classic TCP CUBIC flow; a classic ECN bottleneck (FQ-CoDel or PIE with ECN) to test the detector of Section 5.5.4; and ECN disabled on the path as a negative control.
 3. **High bandwidth-delay:** a 1 Gbit/s, 150 ms RTT relay trunk carrying 20 flows.
 
 **Metrics (from #37 and Section 6.7).** Per receiver: goodput, loss, one-way and queueing delay (median, p95, p99), stall count and duration at a 1 s and a 200 ms playout buffer, startup time; per tree: Jain fairness index between flows and against TCP, convergence time after a step, control overhead (#45), CPU per Gbit/s at the relay. Each cell runs at least 10 seeds; results are reported with 95 % confidence intervals.
@@ -886,11 +1122,12 @@ The controlling reporter is exported as `limiting_reporter` (Section 6.7). Switc
 
 ## 12. Security considerations
 
-1. **Negotiation tampering.** An on-path attacker can strip an OFFER or a SELECT and force CCID-0, which is no worse than today. The nonce of Section 8.5 item 3 stops blind off-path injection of SELECT elements, but not an on-path attacker; integrity of control packets is the job of the authentication work of the GMTP security issues, not of this document.
+1. **Negotiation tampering.** An on-path attacker can drop a CC packet, an OFFER or a SELECT and force CCID-0, which is no worse than today. The nonce and the selector-id check of Section 8.5 item 3 stop blind off-path injection of SELECT elements, but not an on-path attacker; integrity of control packets is the job of the authentication work of the GMTP security issues, not of this document.
 2. **Lying feedback.** A reporter can report a higher rate or a lower loss than it saw, as with any receiver-driven controller (TFRC has the same exposure, [RFC5348] Section 10). Minimum aggregation (Section 9.2) means a lying receiver cannot raise the rate above what the *other* reporters allow, only fail to lower it for itself; relays SHOULD cross-check reported `recv_rate` against the rate they actually sent and ignore samples above it. DCCP CCID 3 and 4 relied on ECN nonce verification ([RFC5622] Section 9); the ECN nonce (RFC 3540) was reclassified as Historic by [RFC8311], so this document does not use it, and the ECT(1) codepoint it used is the L4S identifier [RFC9331].
-3. **Resource use.** Per-flow state is bounded by the sizes of Section 6.3; experimental CCIDs require `CAP_NET_ADMIN` (Section 7.1.3); a node that receives more than one OFFER per connection uses the first.
-4. **Aggressive controllers.** CCID-2 and CCID-3 can take more than a TCP-friendly share on some paths; operators enable them through `cc_allowed`. TFRC-SP is Experimental ([RFC4828]) and BBR is an Experimental-track draft ([BBR-DRAFT]); the UDP guidelines ([RFC8085] Section 3.1) require congestion control for UDP traffic, which every CCID provides.
-5. **Network privacy.** CC elements carry rates and delays of the path, already observable by on-path devices from packet timing; no identifiers are added.
+3. **Rate collapse by a slow or lying receiver.** The opposite lie is worse for a tree: TFMCC notes that a receiver can claim "a very low calculated rate", which "will reduce the rate of the multicast session and might render it useless" ([RFC4654] Section 6). Minimum aggregation is exposed to this. The floor `rate_min`, the exclusion of slots below it, the choice of slots by representativeness rather than by lowest rate, and the bounded under-rate queue (Section 9.4) bound the damage to the floor; a relay can additionally move such a reporter's clients away (DELEGATE).
+4. **Resource use.** Per-flow state is bounded by the sizes of Section 6.3 and by `GMTP_CC_MAX_REPORTERS`; experimental CCIDs require `CAP_NET_ADMIN` (Section 7.1.3); a node answers at most one OFFER per connection (retransmissions get the same SELECT), and a downstream end sends at most 4 CC packets per connection.
+5. **Aggressive controllers.** CCID-2 and CCID-3 can take more than a TCP-friendly share on some paths; operators enable them through `cc_allowed`. TFRC-SP is Experimental ([RFC4828]) and BBR is an Experimental-track draft ([BBR-DRAFT]); the L4S mode of CCID-4 is experimental and off by default (Section 5.5.3). The UDP guidelines ([RFC8085] Section 3.1) require congestion control for UDP traffic, which every CCID provides.
+6. **Network privacy.** CC elements carry rates and delays of the path, already observable by on-path devices from packet timing. The only identifier added is the selector's `relay_id` in SELECT, which the same relay already sends in REQUESTNOTIFY.
 
 ## 13. Implementation plan
 
@@ -898,27 +1135,28 @@ The work is split into six issues, children of #47 (and of the #37 epic through 
 
 | Issue | Title | Content | Depends on |
 | --- | --- | --- | --- |
-| A | CC framework, CCID-0 migration, socket options, `libgmtp` config and negotiation | Sections 6, 7, 8, 9 and 5.1; HAL 0.3 amendment of ADR-0001; amendments of `gmtp-over-udp.md` (option `0x85`); golden traces | #61, #64 (PR #136), #65 |
-| B | CCID-1 `tfrc-sp` | Section 5.2; move loss history to `core/` | A |
-| C | CCID-2 `cubic` | Section 5.3 | A |
-| D | CCID-3 `bbr` | Section 5.4 | A |
-| E | CCID-4 `lowlat` | Section 5.5; HAL 0.3 ECN in the UDP and kernel adapters | A |
-| F | Comparative benchmark of CCIDs | Section 11.3, with #37 and #40 | B to E |
+| A (#138) | CC framework, CCID-0 migration, socket options, `libgmtp` config and negotiation | Sections 6, 7, 8, 9 and 5.1: `GMTP_PKT_CC` = 21, the ACK/FEEDBACK extension, option `0x85`, the fixed-layout UAPI structures, error mapping, legacy `transm_r`, reporter slots, floor and under-rate queue; HAL 0.3 amendment of ADR-0001; amendments of `gmtp-over-udp.md` (Section 8.4 item 4); golden traces | #61, #64 (PR #136, merged), #65 |
+| B (#139) | CCID-1 `tfrc-sp` | Section 5.2, including the direct fixed-point `f(p)`; move loss history to `core/` | A |
+| C (#140) | CCID-2 `cubic` | Section 5.3 | A |
+| D (#141) | CCID-3 `bbr` | Section 5.4 | A |
+| E (#142) | CCID-4 `lowlat` | Section 5.5, including the classic-bottleneck detector of Section 5.5.4; HAL 0.3 ECN in the UDP and kernel adapters | A |
+| F (#143) | Comparative benchmark of CCIDs | Section 11.3, with #37 and #40 | B to E |
 
 ## 14. Open questions
 
 1. **Timestamp resolution.** 1 ms timestamps limit BBR's `min_rtt` and CCID-4's delay estimate on short paths (Section 4.3). A microsecond timestamp element in ACK/FEEDBACK (not in DATA) could be added as element kind 4 after the benchmark.
-2. **Native REGISTER_REPLY extension** (Section 8.3 item 5). Is the "direct registration" check enough, or should native unicast legs negotiate only over a new control type? Decision for GMTP-CTO and GMTP-REV.
+2. **Native negotiation (resolved in Draft 2).** Round 1 asked whether native unicast legs should negotiate in REGISTER_REPLY extensions or over a new control type. GMTP-REV showed that legacy rewrites break the extensions (Section 8.3.1); Draft 2 uses the CC packet `GMTP_PKT_CC` = 21 with the selector id and FEEDBACK confirmation (Sections 8.3 and 8.5).
 3. **Default of `probe_rtt`** for CCID-3 (Section 5.4.3).
 4. **CCID-1 minimum interval default** (Section 5.2.2 item 3).
 5. **BBR and ECN** (Section 5.4.1 item 5): follow the draft as it evolves.
-6. **Reporter slot count** (8) and the choice of the controlling reporter for CCID-2.
+6. **Reporter slots:** the slot count (8), the representativeness order of Section 9.1, the floor default `media_rate / 4` and the exclusion time of Section 9.4, and the choice of the controlling reporter for CCID-2.
 7. **CCID-4 composition:** whether to add the GCC arrival-time filter (Section 3.3 item 4) after the benchmark.
-8. **Bind lock:** the #47 brief lists `bind()` among the calls after which the options are locked; Section 7.1.2 deliberately locks only at `connect()`/`listen()`. To confirm with Leandro.
+8. **L4S classic-bottleneck detector** (Section 5.5.4): its thresholds and its limits, to be measured in the L4S cell of Section 11.3.
+9. **Bind lock:** the #47 brief lists `bind()` among the calls after which the options are locked; Section 7.1.2 deliberately locks only at `connect()`/`listen()`. To confirm with Leandro.
 
 ## 15. References
 
-All URLs were fetched on 2 December 2026 (HTTP 200). Linux sources are cited at the `master` branch of the mainline tree mirror on GitHub; the line numbers in Section 2 refer to this repository at `1ac4a244f`.
+All URLs were fetched on 2 December 2026 (HTTP 200). Linux sources are cited at the `master` branch of the mainline tree mirror on GitHub; the line numbers in this document refer to this repository at `67c9ba237`.
 
 ### 15.1 Normative
 
@@ -953,10 +1191,10 @@ All URLs were fetched on 2 December 2026 (HTTP 200). Linux sources are cited at 
 - [RFC8085] Eggert, L., Fairhurst, G. and G. Shepherd, "UDP Usage Guidelines", BCP 145, RFC 8085, March 2017.
 - [RFC9743] Duke, M., Ed. and G. Fairhurst, Ed., "Specifying New Congestion Control Algorithms", BCP 133, RFC 9743, March 2025.
 - [HTCP-DRAFT] Leith, D., "H-TCP: TCP Congestion Control for High Bandwidth-Delay Product Paths", draft-leith-tcp-htcp-06 (expired), April 2008.
-- [LEITH-HTCP] Leith, D. and R. Shorten, "H-TCP: TCP for high-speed and long-distance networks", Hamilton Institute.
+- [LEITH-HTCP] Leith, D. and R. Shorten, "H-TCP: TCP for high-speed and long-distance networks", Proc. 2nd International Workshop on Protocols for Fast Long-Distance Networks (PFLDnet 2004), Argonne, February 2004.
 - [TCP7] Linux man-pages, "tcp(7)".
 - [TC-FQ] Linux man-pages (iproute2), "tc-fq(8)".
-- [LWN-DCCP] LWN.net, "Removing DCCP", article 1017099.
+- [LWN-DCCP] LWN.net, "net: Retire DCCP socket.", patch posting, article 1017099.
 - [LINUX-TCP-H] Linux, `include/net/tcp.h` (`struct tcp_congestion_ops`).
 - [LINUX-TCP-CONG] Linux, `net/ipv4/tcp_cong.c`.
 - [LINUX-CUBIC] Linux, `net/ipv4/tcp_cubic.c`.
