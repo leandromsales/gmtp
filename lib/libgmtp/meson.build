@@ -32,6 +32,7 @@ core_src = files(
   '../../core/cc/ccid0/ccid0.c',
   '../../core/cc/ccid1/ccid1.c',
   '../../core/cc/ccid2/ccid2.c',
+  '../../core/cc/ccid3/ccid3.c',
   '../../hal/userspace/gmtp_hal_libc.c',
   'src/libgmtp.c',
   'src/loop.c',

@@ -672,6 +672,9 @@ static int run_named(const char *name)
 	if (strcmp(name, "ccid2-negotiate") == 0)
 		return print_rc(name, run_ccid_negotiate("127.0.0.1",
 							 GMTP_CCID_CUBIC));
+	if (strcmp(name, "ccid3-negotiate") == 0)
+		return print_rc(name, run_ccid_negotiate("127.0.0.1",
+							 GMTP_CCID_BBR));
 	if (strcmp(name, "loopback-v4") == 0)
 		return print_rc(name, run_loopback("127.0.0.1"));
 	if (strcmp(name, "loopback-v6") == 0)
@@ -728,6 +731,10 @@ int main(int argc, char **argv)
 
 	rc = run_ccid_negotiate("127.0.0.1", GMTP_CCID_CUBIC);
 	if (print_rc("ccid2-negotiate", rc) == 1)
+		any_fail = 1;
+
+	rc = run_ccid_negotiate("127.0.0.1", GMTP_CCID_BBR);
+	if (print_rc("ccid3-negotiate", rc) == 1)
 		any_fail = 1;
 
 	rc = run_loopback("::1");
