@@ -2,5 +2,8 @@
 # Non-RT baseline: preemption model chosen on the kernel command line
 # (preempt=full and preempt=lazy for the comparison runs; on x86 the
 # Linux 7.3 tree offers PREEMPT and PREEMPT_LAZY, not PREEMPT_VOLUNTARY).
+# EXPERT is set here as well as in preempt-rt.fragment, so that EXPERT (and
+# the options it unhides) is not a difference between K3 and K4 or K1 and K2.
+CONFIG_EXPERT=y
 CONFIG_PREEMPT_DYNAMIC=y
 # CONFIG_PREEMPT_RT is not set

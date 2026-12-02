@@ -4,8 +4,8 @@
 | --- | --- |
 | Status | **Planned** (validation). No real-time claim is made until the runs in this plan pass |
 | Strategy | The existing in-kernel GMTP, built with `CONFIG_PREEMPT_RT` |
-| Code | `gmtp/` (unchanged), `os/linux/rt/configs/` (Kconfig fragments added with this document) |
-| Tested versions | Kernel tree: `linux/host/linux-net-next-latest` (net-next, Linux 7.3.0-rc5, snapshot `45ad84d2800e` used to check the fragments). GMTP: `main` at `1b37d38fa` |
+| Code | `gmtp/` (unchanged), `os/linux/rt/configs/` (Kconfig fragments), `os/linux/rt/scripts/merge-configs.sh` (builds K1 to K4 and checks the merge), `os/linux/rt/audit/count-live.py` (static audit counts) |
+| Tested versions | Kernel tree: `linux/host/linux-net-next-latest` (net-next, Linux 7.3.0-rc5, snapshot `45ad84d2800e` used to check the fragments). GMTP: `main` at `1b37d38fa`. Tools to be pinned and recorded with every result: rt-tests `v2.11` (commit `711978b9a377f97d4b04e8e1a4a91ef412942ebc`), `rtla` built from the same kernel tree as the kernel under test (section 6.1) |
 | Roles | GMTP-CRO owns this method; GMTP-CTO runs the builds, tests and CI job and fills section 9 |
 | Issues | [#73](https://github.com/leandromsales/gmtp/issues/73) (validation and CI), depends on [#71](https://github.com/leandromsales/gmtp/issues/71); docs [#75](https://github.com/leandromsales/gmtp/issues/75); related bug [#54](https://github.com/leandromsales/gmtp/issues/54) |
 | Last verified | 2026-12-02 (America/Maceio, UTC-3) by GMTP-CRO (method and fragments only; no run yet) |
@@ -15,7 +15,7 @@ All sources were opened on 2026-12-02. Statements marked **[assessment]** are en
 ## 1. Background
 
 1. Linux 6.12 (17 November 2024) "includes realtime support (PREEMPT_RT)": "It is possible now to configure a Linux build to compile a kernel with realtime capabilities", with "lower latencies (possibly at the expense of throughput)" [L1]. The kernel documentation has a real-time section for developers [L2][L3].
-2. In the 7.3 tree that GMTP targets, `PREEMPT_RT` "depends on EXPERT && ARCH_SUPPORTS_RT", and `ARCH_SUPPORTS_RT` is selected by arm, arm64, loongarch, riscv and x86 (checked in `kernel/Kconfig.preempt` and `arch/*/Kconfig` of snapshot `45ad84d2800e`). `PREEMPT_RT` is a separate option, not one of the "Preemption Model" choices; on x86 the model choices are `PREEMPT` and `PREEMPT_LAZY` (`PREEMPT_VOLUNTARY` depends on `!ARCH_HAS_PREEMPT_LAZY`).
+2. In the 7.3 tree that GMTP targets, `PREEMPT_RT` "depends on EXPERT && ARCH_SUPPORTS_RT && !COMPILE_TEST" (`kernel/Kconfig.preempt:94`), and `ARCH_SUPPORTS_RT` is selected by arm, arm64, loongarch, riscv and x86 (checked in `kernel/Kconfig.preempt` and `arch/*/Kconfig` of snapshot `45ad84d2800e`). `PREEMPT_RT` is a separate option, not one of the "Preemption Model" choices; on x86 the model choices are `PREEMPT` and `PREEMPT_LAZY` (`PREEMPT_VOLUNTARY` depends on `!ARCH_HAS_PREEMPT_LAZY`).
 3. What changes for kernel code [L4]:
    1. "On a PREEMPT_RT kernel spinlock_t is mapped to a separate implementation based on rt_mutex": preemption is not disabled, and `_irq`/`_irqsave` suffixes "do not affect the CPU's interrupt disabled state".
    2. "The soft interrupt related suffix (_bh()) still disables softirq handlers."
@@ -25,68 +25,157 @@ All sources were opened on 2026-12-02. Statements marked **[assessment]** are en
 
 ## 2. Static audit (input to the runtime tests)
 
-Counts from `git grep -c` over `gmtp/common` and `gmtp/host` at `1b37d38fa` (both trees are counted, so shared files appear twice):
+**Scope.** `gmtp/common` plus the three host-only regular files `gmtp/host/net/gmtp/{gmtp.h,ipv4.c,proto.c}` at `1b37d38fa`. Every other entry under `gmtp/host` is a symlink (git mode 120000) into `gmtp/common`; `git grep` reads the link text, not the target, so a symlink is never a second copy and nothing is counted twice. Shared files are counted once.
 
-| Pattern | Count | RT relevance |
+**Method.** Plain `git grep` also matches commented-out code, so the numbers below come from a script that reads each regular `.c`/`.h` file with `git show`, skips symlinks, blanks `/* */` and `//` comments and counts the lines that still match:
+
+```sh
+python3 os/linux/rt/audit/count-live.py --rev 1b37d38fa            # the counts below
+python3 os/linux/rt/audit/count-live.py --rev 1b37d38fa --list     # file:line of every hit
+git grep -n -F 'spin_lock_bh' 1b37d38fa -- gmtp/common gmtp/host   # raw hits, comments included
+```
+
+The script reads 38 regular files (35 in `gmtp/common`, 3 in `gmtp/host`) and skips 39 symlinks. Differences from raw `git grep` counts are commented-out code: `spin_lock_bh` at `minisocks.c:122-123` (a "FIXME" note), `bh_lock_sock(nsk)` at `ipv4.c:508` (inside a commented block), four `setup_timer` lines and the `schedule_timeout` mention in the comment of `gmtp-inter.h:188`.
+
+| Pattern | Live count | RT relevance |
 | --- | --- | --- |
 | `preempt_disable` | 0 | none found |
 | `local_irq_save`, `local_irq_disable` | 0 | none found |
 | `raw_spin_lock` | 0 | none found |
 | `spin_lock(`, `spin_lock_irqsave` | 0 | none found |
-| `spin_lock_bh`, `bh_lock_sock` | 14 | become sleeping locks on RT; must never be taken from hard-IRQ context or with preemption disabled |
-| `local_bh_disable` | 4 | BH sections are preemptible on RT; check that no per-CPU state relies on them for exclusion |
-| `GFP_ATOMIC` | 47 | allowed, but each one must be in a context that really cannot sleep; on RT the allocator itself may sleep inside `spin_lock_bh` sections **[assessment]** |
-| `timer_setup`, `hrtimer_*` | 10 | timer callbacks run in softirq context, which is a preemptible thread on RT |
-| `schedule_timeout`, `msleep`, `mutex_lock` | 4 | candidates for "sleeping in atomic context" |
+| `spin_lock_bh` | 4 (`gmtp-inter.c:69`, `hash/hash_client.c:62,105,145`) | become sleeping locks on RT; must never be taken from hard-IRQ context or with preemption disabled |
+| `bh_lock_sock` | 7 (`timer.c:105,228,289,334`, host `ipv4.c:261,438`, host `proto.c:737`) | same; `spin_lock_bh` + `bh_lock_sock` = 11, which is the figure in #73 |
+| `lock_sock` (substring, includes the 7 `bh_lock_sock`) | 25 | process-context socket lock; may sleep, which is fine in process context |
+| `local_bh_disable` | 4 | BH sections are preemptible on RT; per-CPU data would have to be checked, and there is none (next row) |
+| per-CPU data (`DEFINE_PER_CPU`, `this_cpu_*`, `per_cpu(`) | 0 | no per-CPU state relies on BH sections for exclusion; the only `per_cpu(softnet_data, i)` (`gmtp-inter.c:148`) is inside a commented-out block |
+| `GFP_ATOMIC` | 47 (42 in `gmtp/common`, 5 in the host-only files) | the RT allocator uses sleeping locks internally, which is "generally not a problem" because RT moves most such contexts into threads; what stays problematic is allocating or freeing while preemption or interrupts are **explicitly** disabled [L3]. GMTP has 0 such sections (rows above), so a `GFP_ATOMIC` call inside a `spin_lock_bh` section is acceptable on RT, and one in a sleepable context is only conservative **[assessment]**. The first pass in #73 reported 40; I could not reproduce that number with any scope (42 + 5 = 47), so this figure supersedes it |
+| `timer_setup` | 6 (`gmtp-inter.c:457`, `hash-inter.c:116,171,176`, `ucc.c:281`, `timer.c:349`) | timer callbacks run in softirq context, a preemptible thread on RT; matches #73 |
+| `hrtimer_*` | 0 | none found |
+| `mod_timer` / `sk_reset_timer` | 7 / 7 | arming sites for the timers above |
+| `schedule_timeout` | 3 (`gmtp-inter.h:195`, `gmtp-inter/ucc.c:284`, `output.c:735`) | candidates for "sleeping in atomic context", see below |
+| `msleep`, `mutex_lock` | 0 | none found |
 | `rcu_read_lock` | 5 | on RT, RCU readers are preemptible; sleeping inside them is still a bug |
+| `nf_register_net_hook` | 5 (`gmtp-inter.c:397,403,409,415`, host `ipv4.c:1468`) | the relay path runs inside these hooks, and `nf_hook()` holds `rcu_read_lock()` (`include/linux/netfilter.h:249` in the 7.3 snapshot) |
+| `schedule_work` | 1 (`input.c:262`) | the #55 channel-join deferral, with `kmalloc(GFP_ATOMIC)` at `input.c:253` |
+
+Reconciliation with the first pass in #73: 0 / 0 / 0 for the first three rows, 11 for `spin_lock_bh` plus `bh_lock_sock`, and 6 timer set-ups reproduce exactly. `GFP_ATOMIC` is 47, not 40 (above).
 
 Specific candidates to watch under `DEBUG_ATOMIC_SLEEP` (to be confirmed or cleared by the runs, not claims of bugs):
 
-1. `gmtp/common/net/gmtp/gmtp-inter/gmtp-inter.h:190` `gmtp_inter_wait_ms()` loops on `schedule_timeout(1L)` and is called from `gmtp-inter/mcc-inter.c:35`; its own comment says hook functions are atomic.
-2. `gmtp/common/net/gmtp/gmtp-inter/ucc.c:284` calls `schedule_timeout(delay2)` on the relay forwarding path.
+1. `gmtp/common/net/gmtp/gmtp-inter/gmtp-inter.h:190` `gmtp_inter_wait_ms()` loops on `schedule_timeout(1L)` without ever setting a task state, so the call enters the scheduler without sleeping (`kernel/time/sleep_timeout.c`, "`TASK_RUNNING` - the scheduler is called, but the task does not sleep at all"). It is called from `gmtp-inter/mcc-inter.c:35` on the hook path; its own comment says hook functions are atomic.
+2. `gmtp/common/net/gmtp/gmtp-inter/ucc.c:284` calls `schedule_timeout(delay2)` right after arming `delay_cc_timer`. `gmtp_inter_delay_cc()` is reached from the hook path (`output-inter.c:184` through `ucc.congestion_control`) **and** from the timer callback `gmtp_inter_xmit_timer()` (`ucc.c:220`), which runs in timer softirq.
 3. The client channel-join path that produced `BUG: scheduling while atomic` in [#54](https://github.com/leandromsales/gmtp/issues/54) (fixed by PR #55); the RT runs must show it does not reappear in another form.
+
+Expected-safe, listed so that it is not flagged: `output.c:735` `gmtp_wait_for_delay()` ("to delay the send time in process context") calls `prepare_to_wait` and `release_sock` before `schedule_timeout`.
 
 ## 3. Build matrix
 
-Each build is `x86_64_defconfig` plus fragments from `os/linux/rt/configs/`, merged with `scripts/kconfig/merge_config.sh` and finalised with `make olddefconfig`. The four non-GMTP combinations below were merged on 2026-12-02 against snapshot `45ad84d2800e` and the listed options were confirmed in the resulting `.config` (the GMTP options need the patched tree from `linux/checkout-trees.sh` and are confirmed by GMTP-CTO).
+Each build is `x86_64_defconfig` plus fragments from `os/linux/rt/configs/`, merged with `scripts/kconfig/merge_config.sh` and finalised with `make olddefconfig`. `os/linux/rt/scripts/merge-configs.sh KERNEL_TREE OUT_DIR` does this for all four builds, fails if any option requested by a fragment is missing from the final `.config`, and writes the two `diffconfig` reports required below. The four combinations were merged on 2026-12-02 against snapshot `45ad84d2800e`, with the `net/Kconfig` hunk of `linux/patches/host-linux-net-next-latest/registration.diff` and the GMTP Kconfig files in place, and the options listed were confirmed in the resulting `.config`.
 
 | ID | Purpose | Fragments | Key options confirmed |
 | --- | --- | --- | --- |
-| K1 `rt-debug` | Correctness on RT | `gmtp`, `preempt-rt`, `debug-locking` | `PREEMPT_RT=y`, `PROVE_LOCKING=y`, `PROVE_RAW_LOCK_NESTING=y`, `DEBUG_ATOMIC_SLEEP=y`, `DEBUG_PREEMPT=y`, `DEBUG_OBJECTS_TIMERS=y`, `KASAN=y`, `KASAN_INLINE=y`, `PREEMPT_RT_NEEDS_BH_LOCK` unset |
-| K2 `dyn-debug` | Correctness baseline (non-RT) | `gmtp`, `preempt-dynamic`, `debug-locking` | as K1 but `PREEMPT_RT` unset, `PREEMPT_DYNAMIC=y` |
-| K3 `rt-perf` | Latency and throughput on RT | `gmtp`, `preempt-rt`, `latency-tracing` | `PREEMPT_RT=y`, no lock debugging, no KASAN, `TIMERLAT_TRACER=y`, `OSNOISE_TRACER=y` |
-| K4 `dyn-perf` | Latency and throughput baseline | `gmtp`, `preempt-dynamic`, `latency-tracing` | `PREEMPT_DYNAMIC=y`, booted with `preempt=full` and with `preempt=lazy` |
+| K1 `rt-debug` | Correctness on RT | `gmtp`, `preempt-rt`, `debug-locking` | `PREEMPT_RT=y`, `PREEMPT_LAZY=y` (choice default), `PREEMPT_DYNAMIC=y`, `RCU_BOOST=y`, `EXPERT=y`, `HZ=1000`, `PROVE_LOCKING=y`, `PROVE_RAW_LOCK_NESTING=y`, `PROVE_RCU=y`, `DEBUG_ATOMIC_SLEEP=y`, `DEBUG_PREEMPT=y`, `DEBUG_OBJECTS_TIMERS=y`, `DEBUG_OBJECTS_WORK=y`, `SOFTLOCKUP_DETECTOR=y`, `DETECT_HUNG_TASK=y`, `WQ_WATCHDOG=y`, `KASAN=y`, `KASAN_INLINE=y`, `PREEMPT_RT_NEEDS_BH_LOCK` unset |
+| K2 `dyn-debug` | Correctness baseline (non-RT) | `gmtp`, `preempt-dynamic`, `debug-locking` | as K1, but `PREEMPT_RT` unset and `RCU_BOOST` unset; `PREEMPT_LAZY=y`, `PREEMPT_DYNAMIC=y`, `EXPERT=y` as in K1 |
+| K3 `rt-perf` | Latency and throughput on RT | `gmtp`, `preempt-rt`, `latency-tracing` | `PREEMPT_RT=y`, `PREEMPT_LAZY=y`, `PREEMPT_DYNAMIC=y`, `RCU_BOOST=y`, `EXPERT=y`, `HZ=1000`, no lock debugging, no KASAN, `TIMERLAT_TRACER=y`, `OSNOISE_TRACER=y` |
+| K4 `dyn-perf` | Latency and throughput baseline | `gmtp`, `preempt-dynamic`, `latency-tracing` | as K3 but `PREEMPT_RT` unset and `RCU_BOOST` unset |
+
+`GMTP` is a `tristate`; every build sets `CONFIG_GMTP=y` (built in), as `linux/build-host-kernel.sh` does today. `GMTP_INTER` has no `depends on NETFILTER` in `gmtp/common/net/gmtp/gmtp-inter/Kconfig`, although the code calls `nf_register_net_hook`; `gmtp.fragment` forces `CONFIG_NETFILTER=y`, and the missing dependency is a note for #71 (not changed here).
+
+### 3.1 Preemption mode is part of the treatment
+
+In the 7.3 tree the "Preemption Model" choice defaults to `PREEMPT_LAZY if ARCH_HAS_PREEMPT_LAZY` (`kernel/Kconfig.preempt`) and `PREEMPT_DYNAMIC` is on by default on x86, so an RT kernel booted without parameters runs in **lazy** mode, and `preempt=full` and `preempt=lazy` are accepted on RT builds as well (`sched_dynamic_mode()` in `kernel/sched/core.c`). Therefore:
+
+1. Every run boots with an explicit `preempt=full` or `preempt=lazy`. K3 is run in both modes, and **each K3 mode is compared only with the K4 run of the same mode** (K3 `full` against K4 `full`, K3 `lazy` against K4 `lazy`). K1 is run in both modes and K2 in both modes for the correctness runs.
+2. Every run records the `Dynamic Preempt:` line of the boot log and the content of `/sys/kernel/debug/sched/preempt`, and the value of `CONFIG_HZ` (1000 in all four builds; relevant because `gmtp-inter/mcc-inter.c:29-35` computes `final_delay` in jiffies but passes it to `gmtp_inter_wait_ms()`, which treats it as milliseconds; the two are equal only at `HZ=1000`, a note for #71).
+
+### 3.2 Configuration differences other than the preemption model
+
+`PREEMPT_RT` changes more than the preemption model through Kconfig dependencies. `diffconfig` between the merged configurations (2026-12-02) shows, for K4 to K3 and for K2 to K1 alike:
+
+1. Turned on or changed by RT: `PREEMPT_RT`, `RCU_BOOST=y` with `RCU_BOOST_DELAY=500`, `COMPACT_UNEVICTABLE_DEFAULT` 1 to 0.
+2. Turned off on RT builds: `SOFTIRQ_ON_OWN_STACK`, `TRANSPARENT_HUGEPAGE`, `SCHED_PROXY_EXEC` (each has `!PREEMPT_RT` in its Kconfig definition) and `NET_RX_BUSY_POLL` (`default y if !PREEMPT_RT || (PREEMPT_RT && !NETCONSOLE)`; `x86_64_defconfig` sets `NETCONSOLE=y`), which matters for network throughput; also `QUEUED_RWLOCKS`, `NUMA_BALANCING`, `IO_URING_ZCRX`, `DRM_I915` and its helpers and a few more, which follow from the `diffconfig` output and were not analysed one by one. K2 to K1 additionally loses `DEBUG_MUTEXES`, `DEBUG_RWSEMS` and `DETECT_HUNG_TASK_BLOCKER`.
+3. `EXPERT=y` is set in both `preempt-rt.fragment` and `preempt-dynamic.fragment`, so it is no longer a difference.
+
+These changes are part of the "PREEMPT_RT" treatment: a latency or throughput difference between K3 and K4 is a difference between the two configurations as a whole, not only the preemption model **[assessment]**. Section 9 requires the two `diffconfig` reports to be committed with the results.
 
 Rules:
 
 1. Debug options change timing; K1 and K2 results are never used for latency or throughput numbers. Lockdep [L12] and KASAN [L13] are the reference documents for interpreting their reports.
 2. All four builds come from the same kernel commit and the same GMTP commit; both SHAs are recorded with every result.
-3. The exact `.config` of every build is committed next to its results (section 9), as the issue requires.
+3. The exact `.config` of every build and the two `diffconfig` reports are committed next to its results (section 9), as the issue requires.
 
 ## 4. Test environment
 
-1. QEMU/KVM guests, using the existing W-VM topology from `app/vm-wendell/` (server, relay router running GMTP-Inter, two client guests) and the socket smoke test `app/tests/gmtp_socket_smoke.c`.
-2. Guests pinned to dedicated host CPUs where the host allows it; the host kernel, QEMU version and CPU model are recorded.
-3. **Claim limit.** Latency measured inside a VM includes host scheduling and virtualisation effects. Results support only **relative** statements (K3 versus K4 on the same host), never absolute real-time guarantees for bare metal **[assessment]**.
+1. QEMU/KVM guests, using the existing W-VM topology from `app/vm-wendell/` (server, relay router running GMTP-Inter, two client guests) and the socket smoke test `app/tests/gmtp_socket_smoke.c`. `run-wvm.sh` boots the guests with `quiet panic=5`; the validation runs must override this (section 5.2).
+2. **Host controls for section 6 (mandatory).**
+   1. Every guest vCPU is pinned to its own dedicated host CPU, and no other workload runs on the host or on those CPUs during a run; the host load average (`/proc/loadavg`) is recorded before and after each run.
+   2. A `host.json` is committed with the results and records: host kernel (`uname -a`) and preemption model, `/proc/cmdline` (for `isolcpus`, `nohz_full`, `rcu_nocbs`), CPU model, CPU frequency governor, SMT state (`/sys/devices/system/cpu/smt/active`), KVM halt-polling (`/sys/module/kvm/parameters/halt_poll_ns`), QEMU version, the QEMU command lines of all guests (`-smp`, `-cpu`, memory) and the pinning map.
+   3. Section 6 is never run on shared GitHub-hosted runners (section 7.4).
+3. **Claim limit.** Latency measured inside a VM includes host scheduling, KVM exits and halt-polling effects, and host noise can hide even relative differences. Results support only **relative** statements about K3 versus K4 on the same host **[assessment]**. No document, commit message, release note or issue may use the words "hard real-time", "RT-capable", "deterministic" or "bounded latency" for GMTP on the basis of VM data. Only a run on bare metal, on an isolated and tuned host, could support an absolute claim, and that is outside this plan.
 
 ## 5. Correctness tests (K1 and K2)
 
+### 5.1 Procedure
+
 1. Boot, load GMTP, run `gmtp_socket_smoke`.
-2. Run the W-VM scenarios used for #54 (A, B and C, including C at 2 Mbit/s and the stress variant with the client start stagger cut to 2 ms), at least 10 trials each.
-3. After every trial, collect `dmesg` from every guest and scan it for:
-   1. `possible circular locking dependency`, `inconsistent lock state`, `possible recursive locking`;
-   2. `BUG: sleeping function called from invalid context`, `BUG: scheduling while atomic`, `Invalid wait context`;
-   3. `BUG: KASAN:`, `WARNING: ... at net/gmtp/`, `rcu: INFO: rcu_preempt detected stalls` and `rcu_sched` stall messages;
-   4. `ODEBUG:` (debug objects, timers).
-4. **Pass:** zero matches of 3.1 to 3.4 across all trials of K1 and K2, and every trial delivers to all clients (same success criterion as the campaign). Known noise lines (for example the `gmtp_set_state` REQUESTING warning described in #54) are listed explicitly in the report with a reason, never silently filtered.
-5. Lockdep stops after the first report. A run that reports must be fixed and **re-run from the start**; a pass is only a full clean run.
+2. Run the W-VM scenarios used for #54 (A, B and C, including C at 2 Mbit/s and the stress variant with the client start stagger cut to 2 ms), at least 10 trials each, on K1 and K2, each with `preempt=full` and with `preempt=lazy` (section 3.1).
+3. After every trial, collect the full kernel log of every guest (section 5.2), read `/proc/sys/kernel/tainted` of every guest, and scan the log with the patterns of section 5.3.
+
+### 5.2 Log collection
+
+1. Guests boot **without** `quiet`, with `loglevel=7`, `panic_on_warn=0` (warnings must not stop the run, so that all of them are collected) and a serial console captured to a file on the host, so that a panic message survives the reboot. The scan reads the complete serial log and `dmesg`, not the quiet console.
+2. A panic, an oops or a reboot during a trial counts as a **failed trial**, never as noise.
+3. `/proc/sys/kernel/tainted` is read at boot (it must be 0 before the test) and after every trial; any non-zero value after the trial fails it. Decode the value with the kernel's tainted-kernels documentation.
+
+### 5.3 Log patterns
+
+A trial fails if any pattern of groups 1 to 5 matches in any guest.
+
+1. Locking: `possible circular locking dependency`, `inconsistent lock state`, `possible recursive locking`, `Invalid wait context`, `BUG: spinlock`, `DEBUG_LOCKS_WARN_ON`.
+2. Sleeping or scheduling in atomic context: `BUG: sleeping function called from invalid context`, `BUG: scheduling while atomic`, `BUG: scheduling in a non-blocking section`, `Illegal context switch in RCU`.
+3. RCU: `Voluntary context switch within RCU read-side critical section!`, `suspicious RCU usage`, `rcu: INFO: rcu_preempt detected stalls`, `rcu_sched` stall messages.
+4. Lockups and hangs: `watchdog: BUG: soft lockup`, `blocked for more than` (hung task), `BUG: workqueue lockup`.
+5. Memory and objects: `BUG: KASAN:`, `ODEBUG:`.
+6. Generic warnings: `WARNING: CPU:` with `------------[ cut here ]------------`. A warning counts **against GMTP** when its call trace contains a symbol starting with `gmtp_` or the path `net/gmtp/`; every other match is listed as noise **with a reason** in the report and never silently filtered (a warning that cannot be attributed is treated as a failure until it is).
+
+Known noise lines (for example the `gmtp_set_state` REQUESTING warning described in #54) are listed explicitly in the report with a reason.
+
+### 5.4 Expected signatures per candidate
+
+The same code is expected to be reported differently on the two builds, so the pass rule must cover both. On PREEMPT_RT the softirq count is tracked in `current->softirq_disable_cnt`, not in `preempt_count` (`include/linux/preempt.h`), so a schedule inside a BH section does not print `BUG: scheduling while atomic`; the RT `__local_bh_disable_ip()` takes `rcu_read_lock()` (`kernel/softirq.c`), and `nf_hook()` holds `rcu_read_lock()`; PREEMPT_RCU then warns at the context switch (`kernel/rcu/tree_plugin.h`). This table is derived from code reading, not from a run **[assessment]**; the runs confirm or correct it.
+
+| Candidate (section 2) | K2 (non-RT) expected signature | K1 (RT) expected signature |
+| --- | --- | --- |
+| 1. `gmtp_inter_wait_ms()` on the hook path | `BUG: scheduling while atomic` | `Voluntary context switch within RCU read-side critical section!` (and possibly `suspicious RCU usage` or a soft-lockup report while it spins) |
+| 2. `ucc.c:284` from the hook path | `BUG: scheduling while atomic` | `Voluntary context switch within RCU read-side critical section!` |
+| 2. `ucc.c:284` from the timer callback (`ucc.c:220`) | `BUG: scheduling while atomic` | `Voluntary context switch within RCU read-side critical section!` (timer softirq runs in a BH section) |
+| 3. #54 channel-join path (`input.c:262`) | none expected after PR #55; `BUG: scheduling while atomic` if it regresses | none expected; `BUG: sleeping function called from invalid context` or `Invalid wait context` if it regresses |
+| `output.c:735` (expected-safe) | none | none |
+
+A K1 run that is silent where K2 reports a candidate is **not** evidence that the candidate is safe on RT; a candidate is cleared only when the signature of its own build is absent **and** its code path was exercised (the relay must be shown to have forwarded packets through the hook path and the timer path of candidates 1 and 2 during the trial).
+
+### 5.5 Pass rule
+
+1. **Pass:** zero matches of groups 1 to 5 of section 5.3, no GMTP-attributed match of group 6, `tainted == 0` after every trial, no panic or reboot, across all trials of K1 and K2 in both preemption modes, and every trial delivers to all clients (same success criterion as the campaign).
+2. Lockdep stops after the first report. A run that reports must be fixed and **re-run from the start**; a pass is only a full clean run.
 
 ## 6. Latency and throughput tests (K3 and K4)
 
+This section is a protocol meant to be fixed before the first measurement: the endpoints, the sample size, the tests, the randomisation and the validity rules below are decided now, and the commit that carries it is the pre-registration. Any change after the first run is recorded as a deviation in section 9.
+
 ### 6.1 Tools
 
-1. `cyclictest` from rt-tests [L5][L6]: `cyclictest --mlockall --smp --priority=95 --interval=200 --distance=0 --duration=10m --histogram=1000 --quiet` (options as defined in the rt-tests sources).
-2. `rtla timerlat hist` [L7][L8] for per-CPU IRQ and thread latency, with the same duration; `rtla osnoise` [L9] when a latency outlier needs to be attributed.
+1. `cyclictest` from rt-tests, pinned to the release tag `v2.11` (commit `711978b9a377f97d4b04e8e1a4a91ef412942ebc`); the output of `cyclictest --version` is recorded. The long options below are defined in `src/cyclictest/cyclictest.c` of that tag (`priority` at line 1167, `histogram`, `histfile`, `json`, `smp`, `mlockall`) and documented in its manual page [L6]:
+
+   ```sh
+   cyclictest --mlockall --smp --priority=95 --interval=200 --distance=0 \
+     --duration=10m --histogram=10000 --histfile=RUN/cyclictest.hist \
+     --json=RUN/cyclictest.json --quiet
+   ```
+
+   `--histogram=10000` tracks latencies up to 10 000 µs; samples above it are counted in the histogram overflow, which is reported with every run.
+2. `rtla timerlat hist` [L7][L8] for per-CPU IRQ and thread latency: `rtla timerlat hist --duration 10m --bucket-size 1 --entries 10000`, output saved to the run directory; `rtla osnoise` [L9] only to attribute an outlier. `rtla` is built from `tools/tracing/rtla` of the **same kernel tree** (same commit) as the kernel under test; its version is recorded.
+3. **`cyclictest` and `rtla` never run in the same run**: two measurement tools at real-time priority interfere. `cyclictest` runs are the primary experiment; `rtla timerlat hist` runs are separate runs, in condition C1 only (section 6.4).
 
 ### 6.2 Conditions
 
@@ -94,26 +183,38 @@ Rules:
 | --- | --- |
 | C0 | Idle (only the measurement tool) |
 | C1 | GMTP relay forwarding one stream at the campaign rate (2 Mbit/s) to two client guests |
-| C2 | GMTP relay forwarding the highest rate the K4 build sustains without loss, determined once before the comparison and then fixed |
+| C2 | GMTP relay forwarding the highest rate the **K4 build of the same preemption mode** sustains without loss, determined once before the comparison and then fixed |
 
-### 6.3 Metrics
+C2 is asymmetric by design: its rate is tuned to the baseline, so K3 is tested at a load that K4 just sustains. The question C2 answers is whether the RT build keeps up with that load; its **delivery and throughput results are descriptive only** and are not gated (section 6.5). Its latency results are still primary comparisons (section 6.4).
 
-1. Scheduling latency: maximum, 99th and 99.99th percentile per run (from the histogram).
-2. GMTP: receiver goodput, delivery ratio, loss, inter-arrival jitter at the clients, relay CPU utilisation.
+### 6.3 Run procedure and metrics
 
-### 6.4 Repetitions and decision rules
+1. One **run** is one fresh boot of one kernel (build and preemption mode), the load of its condition started, a fixed **warm-up of 60 s** (nothing measured, nothing kept), then one measurement of 10 minutes with one tool.
+2. **Primary endpoint** (per run, `cyclictest`): the maximum scheduling latency over **all CPUs**, that is the maximum of the per-CPU maxima (`--smp` starts one thread and one histogram per CPU). **Secondary endpoints** (per run): the 99th and 99.99th percentile of the histograms of all CPUs summed bucket by bucket.
+3. GMTP metrics per run: receiver goodput, delivery ratio, loss, inter-arrival jitter at the clients, relay CPU utilisation.
+4. Every run directory contains: the histogram file, the JSON file, the boot log with the `Dynamic Preempt:` line, `/proc/sys/kernel/tainted`, the host load before and after, and the guest `dmesg`.
 
-1. At least 5 runs of 10 minutes per build and condition (K3, K4 `preempt=full`, K4 `preempt=lazy`; C0 to C2), in randomised order.
-2. Report every run, plus the median and interquartile range of each metric.
-3. A statement such as "PREEMPT_RT lowers worst-case scheduling latency under GMTP load" is allowed only if the median per-run maximum latency of K3 is lower than that of each K4 variant **and** the interquartile ranges do not overlap. Otherwise the report says the difference was not shown.
-4. Throughput is **reported, not gated**: a lower goodput on K3 is the expected trade-off [L1]. A functional regression is gated: the K3 delivery ratio must be within 1 percentage point of K4 in C1.
+### 6.4 Design, sample size and decision rules
+
+1. **Design.** Four arms: K3 `full`, K3 `lazy`, K4 `full`, K4 `lazy`; three conditions C0, C1, C2; **10 `cyclictest` runs per arm and condition** (120 runs, about 11 minutes each including warm-up, so about 22 hours of measurement) plus 10 `rtla timerlat hist` runs per arm in C1 (40 runs, about 7 hours). The order is a randomised complete block design: for each condition, each of the 10 blocks contains the four arms in random order. The pseudo-random seed is chosen once, before the first run, written to `os/linux/rt/results/<date>/seed.txt` and committed with the results.
+2. **Primary comparisons.** Six: K3 against K4 of the same preemption mode, in each of C0, C1 and C2, on the primary endpoint (per-run maximum over all CPUs). Everything else (percentiles, `rtla`, GMTP metrics) is secondary and descriptive; no claim rests on it.
+3. **Inference.** For each primary comparison: the Hodges–Lehmann estimate of the difference of medians (K3 minus K4) with a 95% confidence interval (exact, from the Walsh differences), and an exact two-sided Mann–Whitney test; the six p-values are corrected with Holm's procedure at a family-wise level of 0.05. With 10 runs per arm the smallest exact two-sided p is 2/184 756 (about 1.1 × 10⁻⁵), well below the first Holm threshold 0.05/6 (about 0.0083); with 5 runs it would be 2/252 (about 0.0079), which passes that threshold only if all five runs of one arm lie beyond all five of the other, so the six comparisons would have almost no power.
+4. **Allowed statement.** "PREEMPT_RT lowers worst-case scheduling latency under GMTP load in condition X and preemption mode Y" is allowed only if the Holm-adjusted p of that comparison is below 0.05 **and** the whole 95% interval of the Hodges–Lehmann difference lies below zero. Otherwise the report says the difference was not shown. The statement is scoped to the condition, the mode and the VM set-up (section 4.3). The median and interquartile range of every arm are reported as **descriptive** summaries only; they are not used as a decision rule.
+5. **Invalid runs.** A run is invalid if any of these holds: a kernel warning, BUG, oops, panic or `tainted != 0` appears during the run; the tool exits non-zero or its histogram or JSON file is missing; a measurement thread collected fewer than 90% of the expected samples (duration divided by interval); the host load average before or after the run exceeds the number of pinned vCPUs by more than 0.5 (section 4.2). Every invalid run is kept, listed with its reason in the report, and replaced by one new run at the end of the same block; more than two invalid runs in one arm stop the experiment for investigation. Invalid runs are never dropped silently, and no valid run is excluded for being an outlier.
+6. **Deviations.** Any departure from this section after the first run (number of runs, tool options, exclusions) is listed in section 9 with its reason.
+
+### 6.5 Throughput and the delivery gate
+
+1. Throughput is **reported, not gated**: a lower goodput on K3 is the expected trade-off [L1].
+2. A functional regression is gated in C1 only: for each preemption mode, the **median over the 10 C1 runs** of the K3 delivery ratio must be within 1 percentage point of the K4 median (the per-run ratios are all reported). C0 has no GMTP load, and C2 is descriptive because its rate is tuned to K4 (section 6.2).
 
 ## 7. CI job (GMTP-CTO, issue #73)
 
 1. Runs on standard GitHub-hosted Linux runners, which are free for public repositories [L10]; KVM is usable on them after adding the runner user to the `kvm` group [L11]. No paid or larger runners.
 2. Caches the K1 kernel image keyed on the kernel commit, the GMTP commit and the fragment hashes, and rebuilds only when one of them changes.
-3. Boots K1 in QEMU, runs section 5 steps 1 and 3 with a reduced trial count, and fails on any match of the patterns in section 5.3.
-4. Latency (section 6) is **not** a CI gate: shared runners are too noisy for latency numbers **[assessment]**; CI may run a 60-second `cyclictest` smoke test only to prove the tooling works.
+3. Boots K1 in QEMU, runs section 5.1 steps 1 to 3 with a reduced number of step-2 trials (for example 2 per scenario, in the default preemption mode), reads the full serial log as required by section 5.2, and fails on any match of the patterns in section 5.3, on `tainted != 0`, and on any panic or reboot.
+4. Latency (section 6) is **not** a CI gate and is **never** run on shared runners (section 4.2): they are too noisy for latency numbers **[assessment]**; CI may run a 60-second `cyclictest` smoke test only to prove the tooling works.
+5. **Run time and timeout.** The job runs 4 guests with 2 vCPUs each on a runner that has fewer vCPUs than that, so the guests are oversubscribed. Design budget until GMTP-CTO has measured it **[assessment]**: warm path (kernel image from the cache) at most 20 minutes with `timeout-minutes: 45`; the cold kernel build is a separate job with `timeout-minutes: 120`. A trial that exceeds its own timeout counts as failed. The measured times replace these numbers in section 9.
 
 ## 8. Acceptance (from #73)
 
@@ -123,7 +224,12 @@ Rules:
 
 ## 9. Results
 
-Not run yet. GMTP-CTO fills this section with: kernel and GMTP SHAs, the four `.config` files (committed under `os/linux/rt/results/<date>/`), host description, the dmesg scan summary per trial, and the latency and throughput tables of section 6.
+Not run yet. GMTP-CTO fills this section with, under `os/linux/rt/results/<date>/`:
+
+1. Kernel and GMTP SHAs, the four `.config` files and the two `diffconfig` reports (`diffconfig-K2-K1.txt`, `diffconfig-K4-K3.txt` from `os/linux/rt/scripts/merge-configs.sh`).
+2. `host.json` (section 4.2), the rt-tests version and commit, the `rtla` build commit, the `seed.txt` of section 6.4, `CONFIG_HZ`, and for every run the `Dynamic Preempt:` boot line and `/sys/kernel/debug/sched/preempt`.
+3. The dmesg scan summary per trial and per guest (section 5), including noise lines with reasons, and the measured CI run times (section 7.5).
+4. The latency and throughput tables of section 6, the list of invalid runs with reasons, and the list of deviations from the pre-registered protocol.
 
 ## References
 
@@ -132,7 +238,7 @@ Not run yet. GMTP-CTO fills this section with: kernel and GMTP SHAs, the four `.
 3. [L3] Linux kernel documentation, How realtime kernels differ: <https://docs.kernel.org/core-api/real-time/differences.html>
 4. [L4] Linux kernel documentation, Lock types and their rules: <https://docs.kernel.org/locking/locktypes.html>
 5. [L5] rt-tests repository (cyclictest): <https://git.kernel.org/pub/scm/utils/rt-tests/rt-tests.git/>
-6. [L6] rt-tests, `cyclictest.8` manual page: <https://git.kernel.org/pub/scm/utils/rt-tests/rt-tests.git/tree/src/cyclictest/cyclictest.8>
+6. [L6] rt-tests `v2.11`, `cyclictest.8` manual page (options `--histogram`, `--histfile`, `--json`, `--smp`): <https://git.kernel.org/pub/scm/utils/rt-tests/rt-tests.git/tree/src/cyclictest/cyclictest.8?h=v2.11>
 7. [L7] Linux kernel documentation, rtla-timerlat: <https://docs.kernel.org/tools/rtla/rtla-timerlat.html>
 8. [L8] Linux kernel documentation, Timerlat tracer: <https://docs.kernel.org/trace/timerlat-tracer.html>
 9. [L9] Linux kernel documentation, osnoise tracer: <https://docs.kernel.org/trace/osnoise-tracer.html>
