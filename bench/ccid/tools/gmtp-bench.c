@@ -451,12 +451,13 @@ static int parse_opts(int argc, char **argv, struct opts *o)
 		o->is_send = 0;
 	else
 		return -1;
-	for (i = 2; i < argc; i++) {
+	for (i = 2; i < argc; ) {
 		const char *k = argv[i];
 		const char *v = (i + 1 < argc) ? argv[i + 1] : 0;
 
 		if (arg_eq(k, "--join")) {
 			o->join = 1;
+			i++;
 			continue;
 		}
 		if (!v && k[0] == '-')
@@ -506,7 +507,7 @@ static int parse_opts(int argc, char **argv, struct opts *o)
 			o->out_path = v;
 		else
 			return -1;
-		i++;
+		i += 2;
 	}
 	if (o->port == 0 || o->port > 65535u)
 		return -1;

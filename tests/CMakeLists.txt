@@ -294,12 +294,14 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_executable(gmtp-impair ${REPO_ROOT}/bench/ccid/tools/impair.c)
 endif()
 
-find_package(Python3 COMPONENTS Interpreter)
-if(Python3_Interpreter_FOUND)
-  add_test(NAME ccid_bench.analyze
-           COMMAND ${Python3_EXECUTABLE} ${REPO_ROOT}/bench/ccid/analyze.py --self-test)
-  add_test(NAME ccid_bench.matrix
-           COMMAND ${Python3_EXECUTABLE} ${REPO_ROOT}/bench/ccid/run.py --self-check)
-  set_tests_properties(ccid_bench.analyze ccid_bench.matrix
-                       PROPERTIES TIMEOUT 30 SKIP_RETURN_CODE 77)
+if(NOT WIN32)
+  find_package(Python3 COMPONENTS Interpreter)
+  if(Python3_Interpreter_FOUND)
+    add_test(NAME ccid_bench.analyze
+             COMMAND ${Python3_EXECUTABLE} ${REPO_ROOT}/bench/ccid/analyze.py --self-test)
+    add_test(NAME ccid_bench.matrix
+             COMMAND ${Python3_EXECUTABLE} ${REPO_ROOT}/bench/ccid/run.py --self-check)
+    set_tests_properties(ccid_bench.analyze ccid_bench.matrix
+                         PROPERTIES TIMEOUT 30 SKIP_RETURN_CODE 77)
+  endif()
 endif()
