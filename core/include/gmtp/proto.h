@@ -16,7 +16,11 @@
 #define GMTP_IPPROTO_EXPERIMENTAL  254
 #define GMTP_IPPROTO_UDP            17  /* ORIGIN option: original transport was UDP */
 
-/* The compiled-in default. A GMTP_HAL_TP_IP_RAW transport may still select 254. */
+/* The compiled-in default. A GMTP_HAL_TP_IP_RAW transport may still select 254.
+ * Do not override a previously defined GMTP_IPPROTO (the Linux kernel uses
+ * CONFIG_GMTP_IPPROTO, including the experimental 254 build). */
+#ifndef GMTP_IPPROTO
 #define GMTP_IPPROTO GMTP_IPPROTO_IANA
+#endif
 
 #endif /* GMTP_PROTO_H */

@@ -11,6 +11,7 @@
 
 #include "../gmtp.h"
 #include "hash.h"
+#include "gmtp/hash.h"
 
 int gmtp_build_hashtable(struct gmtp_hashtable *htable,
 		unsigned int size, struct gmtp_hash_ops hash_ops)
@@ -56,7 +57,6 @@ EXPORT_SYMBOL_GPL(kfree_gmtp_hashtable);
 unsigned int gmtp_hashval(struct gmtp_hashtable *table, const __u8 *key)
 {
 	unsigned int hashval;
-	int i;
 
 	if(unlikely(table == NULL))
 		return -EINVAL;
@@ -64,10 +64,8 @@ unsigned int gmtp_hashval(struct gmtp_hashtable *table, const __u8 *key)
 	if(unlikely(key == NULL))
 		return -ENOKEY;
 
-	hashval = 0;
-	for(i = 0; i < GMTP_HASH_KEY_LEN; ++i)
-		hashval = key[i] + (hashval << 5) - hashval;
-
+	/* Shared FNV-1a from core/util/hash.c (#71); bucket is still % size. */
+	hashval = gmtp_hash_bytes(key, GMTP_HASH_KEY_LEN);
 	return hashval % table->size;
 }
 

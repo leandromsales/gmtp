@@ -2,7 +2,7 @@ menu "GMTP-Inter Configuration"
 
 config GMTP_INTER
 	bool "Activate GMTP-Inter"
-	depends on GMTP
+	depends on GMTP && NETFILTER
 	default y
 	help
 	  Enable GMTP-Inter.

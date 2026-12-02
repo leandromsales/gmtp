@@ -20,8 +20,11 @@ with no variable sub-header. Their layouts stay undefined until issue #23 is
 decided; a default GMTP-UDP endpoint treats types 2, 11, 12 and 13 as
 unimplemented (rule P7).
 
-The Linux kernel still builds from `gmtp/` as before. Consuming this core
-from `net/gmtp` (no duplicate copy) is issue #71.
+The Linux kernel module (`net/gmtp`) compiles these sources through the
+HAL adapter in `os/linux/kernel/` (`-DGMTP_HAL_ENV_LINUX_KERNEL`, issue #71).
+`gmtp.sh --apply` symlinks `core/`, `hal/include/gmtp_hal.h` and that
+adapter into the host and NUSE trees. The MCC equation used by the kernel
+is this copy (`mcc_calc_x()` is a wrapper in `os/linux/kernel/gmtp_core_compat.c`).
 
 ## IPv6 (#63)
 

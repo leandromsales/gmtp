@@ -10,7 +10,7 @@ This directory is the GMTP implementation that the repository tracks. The kernel
 
 The directory layout under `host/` and `ns3/` is the kernel-relative path. `host/net/gmtp/ipv4.c` is the file the host kernel builds as `net/gmtp/ipv4.c`.
 
-`gmtp.sh --apply` creates one relative symlink per file in both kernel trees. `gmtp.sh --remove` deletes those symlinks and leaves this directory in place. The script refuses to replace a regular file or a symlink that points somewhere else.
+`gmtp.sh --apply` creates one relative symlink per file in both kernel trees. `gmtp.sh --remove` deletes those symlinks and leaves this directory in place. It also links `core/`, `hal/include/gmtp_hal.h` and `os/linux/kernel/` into `net/gmtp` so the kernel build consumes the shared core (issue #71). The script refuses to replace a regular file or a symlink that points somewhere else.
 
 Read and apply `.cursor/rules/about-gmpt-source-code.mdc` before editing here. From this file the copy inside this repository is `../.cursor/rules/about-gmpt-source-code.mdc`; when the repository is nested in the thesis workspace the workspace copy is `../../.cursor/rules/about-gmpt-source-code.mdc`. The rule applies inside Cursor and outside it.
 

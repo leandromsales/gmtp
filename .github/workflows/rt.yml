@@ -57,7 +57,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: out/rt-K1/arch/x86/boot/bzImage
-          key: rt-K1-${{ hashFiles('linux/checkout-trees.sh', 'linux/patches/host-linux-net-next-latest/**', 'gmtp/common/**', 'gmtp/host/**', 'os/linux/rt/configs/**', 'ci/kernel/gmtp.fragment', 'ci/kernel-build.sh') }}
+          key: rt-K1-${{ hashFiles('linux/checkout-trees.sh', 'linux/patches/host-linux-net-next-latest/**', 'gmtp/common/**', 'gmtp/host/**', 'core/**', 'hal/**', 'os/linux/kernel/**', 'os/linux/rt/configs/**', 'ci/kernel/gmtp.fragment', 'ci/kernel-build.sh') }}
       - name: Build K1
         if: steps.k1.outputs.cache-hit != 'true'
         run: OUT="$PWD/out/rt-K1" bash os/linux/rt/build.sh K1 --jobs "$(nproc)"
