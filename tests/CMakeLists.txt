@@ -177,3 +177,27 @@ target_link_libraries(fuzz_udp_standalone PRIVATE gmtp_core)
 add_test(NAME fuzz.udp_standalone
          COMMAND fuzz_udp_standalone -runs=${GMTP_FUZZ_RUNS} -seed=1
                  ${GMTP_VECTORS})
+
+# libgmtp (#64): portable userspace library over UDP Profile 1.
+# Built for every hosted runner (Linux, Windows, macOS, FreeBSD, Android
+# NDK compile-only). Loopback tests skip (77) when IPv6 or multicast is
+# unavailable. Kernel interop via the UDP gateway is issue #65.
+set(GMTP_LIBGMTP_ROOT ${REPO_ROOT}/lib/libgmtp)
+set(GMTP_REPO_ROOT ${REPO_ROOT})
+set(GMTP_LIBGMTP_SHARED OFF)
+set(GMTP_LIBGMTP_EXAMPLES ON)
+add_subdirectory(${GMTP_LIBGMTP_ROOT} ${CMAKE_CURRENT_BINARY_DIR}/libgmtp)
+
+find_package(Threads REQUIRED)
+add_executable(test_libgmtp unit/test_libgmtp.c)
+target_include_directories(test_libgmtp PRIVATE harness ${GMTP_LIBGMTP_ROOT}/include)
+target_link_libraries(test_libgmtp PRIVATE gmtp Threads::Threads)
+add_test(NAME libgmtp.api COMMAND test_libgmtp api)
+add_test(NAME libgmtp.loopback_v4 COMMAND test_libgmtp loopback-v4)
+add_test(NAME libgmtp.loopback_v6 COMMAND test_libgmtp loopback-v6)
+add_test(NAME libgmtp.mcast_v4 COMMAND test_libgmtp mcast-v4)
+add_test(NAME libgmtp.ipv6_only_netns COMMAND test_libgmtp ipv6-only-netns)
+set_tests_properties(
+  libgmtp.api libgmtp.loopback_v4 libgmtp.loopback_v6
+  libgmtp.mcast_v4 libgmtp.ipv6_only_netns
+  PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)

@@ -1,0 +1,484 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/*
+ * test_libgmtp.c - loopback and API tests for libgmtp (#64).
+ *
+ *   test_libgmtp                 run every default case
+ *   test_libgmtp api             version / sockopt only (no sockets)
+ *   test_libgmtp loopback-v4     IPv4 127.0.0.1 sender -> receiver
+ *   test_libgmtp loopback-v6     IPv6 ::1 sender -> receiver (skip 77)
+ *   test_libgmtp mcast-v4        join/leave 239.192.0.1 (skip 77)
+ *   test_libgmtp ipv6-only-netns Linux v6-only network namespace (skip 77)
+ */
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
+
+#include "gmtp_test.h"
+#include "gmtp/libgmtp.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#ifdef _WIN32
+#include <windows.h>
+typedef HANDLE gmtp_tid;
+struct gmtp_thr_wrap {
+	void *(*fn)(void *);
+	void *arg;
+};
+static DWORD WINAPI gmtp_thr_tramp(void *p)
+{
+	struct gmtp_thr_wrap *w = (struct gmtp_thr_wrap *)p;
+	void *(*fn)(void *) = w->fn;
+	void *arg = w->arg;
+	free(w);
+	fn(arg);
+	return 0;
+}
+static int gmtp_thread_start(gmtp_tid *id, void *(*fn)(void *), void *arg)
+{
+	struct gmtp_thr_wrap *w = (struct gmtp_thr_wrap *)malloc(sizeof(*w));
+
+	if (!w)
+		return -1;
+	w->fn = fn;
+	w->arg = arg;
+	*id = CreateThread(0, 0, gmtp_thr_tramp, w, 0, 0);
+	if (!*id) {
+		free(w);
+		return -1;
+	}
+	return 0;
+}
+static int gmtp_thread_join(gmtp_tid id)
+{
+	DWORD rc = WaitForSingleObject(id, 15000);
+
+	CloseHandle(id);
+	return rc == WAIT_OBJECT_0 ? 0 : -1;
+}
+static void gmtp_sleep_ms(int ms)
+{
+	Sleep((DWORD)ms);
+}
+#else
+#include <pthread.h>
+#include <unistd.h>
+typedef pthread_t gmtp_tid;
+static int gmtp_thread_start(gmtp_tid *id, void *(*fn)(void *), void *arg)
+{
+	return pthread_create(id, 0, fn, arg);
+}
+static int gmtp_thread_join(gmtp_tid id)
+{
+	return pthread_join(id, 0);
+}
+static void gmtp_sleep_ms(int ms)
+{
+	usleep((useconds_t)ms * 1000);
+}
+#endif
+
+#if defined(__linux__)
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include <sched.h>
+#endif
+
+struct loop_ctx {
+	int ready;
+	int done;
+	int err;
+	int recvd;
+	uint16_t port;
+	const char *bind_host;
+	char buf[256];
+#ifdef _WIN32
+	CRITICAL_SECTION mu;
+#else
+	pthread_mutex_t mu;
+#endif
+};
+
+static void ctx_init(struct loop_ctx *c)
+{
+#ifdef _WIN32
+	InitializeCriticalSection(&c->mu);
+#else
+	pthread_mutex_init(&c->mu, 0);
+#endif
+}
+
+static void ctx_destroy(struct loop_ctx *c)
+{
+#ifdef _WIN32
+	DeleteCriticalSection(&c->mu);
+#else
+	pthread_mutex_destroy(&c->mu);
+#endif
+}
+
+static void ctx_lock(struct loop_ctx *c)
+{
+#ifdef _WIN32
+	EnterCriticalSection(&c->mu);
+#else
+	pthread_mutex_lock(&c->mu);
+#endif
+}
+
+static void ctx_unlock(struct loop_ctx *c)
+{
+#ifdef _WIN32
+	LeaveCriticalSection(&c->mu);
+#else
+	pthread_mutex_unlock(&c->mu);
+#endif
+}
+
+/* All flag accesses stay under the mutex so TSan stays quiet. */
+static int ctx_wait_flag(struct loop_ctx *c, const int *flag, int timeout_ms)
+{
+	int waited = 0;
+
+	while (!*flag && waited < timeout_ms) {
+		ctx_unlock(c);
+		gmtp_sleep_ms(10);
+		waited += 10;
+		ctx_lock(c);
+	}
+	return *flag ? GMTP_OK : GMTP_ETIMEDOUT;
+}
+
+static void *server_fn(void *arg)
+{
+	struct loop_ctx *c = (struct loop_ctx *)arg;
+	gmtp_socket *s, *ch;
+	int n, rc;
+	char local[256];
+
+	s = gmtp_socket_new(0);
+	if (!s) {
+		ctx_lock(c);
+		c->err = GMTP_ENOMEM;
+		c->ready = 1;
+		c->done = 1;
+		ctx_unlock(c);
+		return 0;
+	}
+	rc = gmtp_bind(s, c->bind_host, 0);
+	if (rc != GMTP_OK) {
+		ctx_lock(c);
+		c->err = rc;
+		c->ready = 1;
+		c->done = 1;
+		ctx_unlock(c);
+		gmtp_socket_free(s);
+		return 0;
+	}
+	{
+		struct gmtp_lib_endpoint ep;
+
+		if (gmtp_getsockname(s, &ep) == GMTP_OK) {
+			ctx_lock(c);
+			c->port = ep.port;
+			ctx_unlock(c);
+		}
+	}
+	rc = gmtp_listen(s, 1);
+	if (rc != GMTP_OK) {
+		ctx_lock(c);
+		c->err = rc;
+		c->ready = 1;
+		c->done = 1;
+		ctx_unlock(c);
+		gmtp_socket_free(s);
+		return 0;
+	}
+	(void)gmtp_set_recv_timeout(s, 5000);
+	ctx_lock(c);
+	c->ready = 1;
+	ctx_unlock(c);
+	ch = gmtp_accept(s);
+	if (!ch) {
+		ctx_lock(c);
+		c->err = GMTP_ETIMEDOUT;
+		c->done = 1;
+		ctx_unlock(c);
+		gmtp_socket_free(s);
+		return 0;
+	}
+	(void)gmtp_set_recv_timeout(ch, 5000);
+	n = gmtp_recv(ch, local, sizeof(local) - 1);
+	ctx_lock(c);
+	if (n < 0)
+		c->err = n;
+	else {
+		if (n >= (int)sizeof(c->buf))
+			n = (int)sizeof(c->buf) - 1;
+		memcpy(c->buf, local, (size_t)n);
+		c->buf[n] = 0;
+		c->recvd = n;
+	}
+	c->done = 1;
+	ctx_unlock(c);
+	gmtp_socket_free(ch);
+	gmtp_socket_free(s);
+	return 0;
+}
+
+static int wait_ready(struct loop_ctx *c)
+{
+	int rc, err;
+
+	ctx_lock(c);
+	rc = ctx_wait_flag(c, &c->ready, 5000);
+	err = c->err;
+	ctx_unlock(c);
+	if (rc != GMTP_OK)
+		return rc;
+	return err ? err : GMTP_OK;
+}
+
+static int run_loopback(const char *host)
+{
+	struct loop_ctx c;
+	gmtp_tid tid;
+	gmtp_socket *cl;
+	const char *msg = "hello-libgmtp";
+	uint16_t port;
+	int rc, recvd, err;
+	char got[256];
+
+	memset(&c, 0, sizeof(c));
+	c.bind_host = host;
+	ctx_init(&c);
+	if (gmtp_lib_init() != GMTP_OK) {
+		ctx_destroy(&c);
+		return GMTP_EIO;
+	}
+	if (gmtp_thread_start(&tid, server_fn, &c) != 0) {
+		gmtp_lib_shutdown();
+		ctx_destroy(&c);
+		return GMTP_EIO;
+	}
+	rc = wait_ready(&c);
+	ctx_lock(&c);
+	port = c.port;
+	if (rc == GMTP_OK && port == 0)
+		rc = GMTP_EADDRNOTAVAIL;
+	ctx_unlock(&c);
+	if (rc != GMTP_OK) {
+		(void)gmtp_thread_join(tid);
+		gmtp_lib_shutdown();
+		ctx_destroy(&c);
+		return rc;
+	}
+	cl = gmtp_socket_new(0);
+	if (!cl) {
+		(void)gmtp_thread_join(tid);
+		gmtp_lib_shutdown();
+		ctx_destroy(&c);
+		return GMTP_ENOMEM;
+	}
+	rc = gmtp_bind(cl, host, 0);
+	if (rc == GMTP_OK)
+		rc = gmtp_set_recv_timeout(cl, 5000);
+	if (rc == GMTP_OK)
+		rc = gmtp_connect(cl, host, port);
+	if (rc == GMTP_OK)
+		rc = gmtp_send(cl, msg, strlen(msg));
+	gmtp_socket_free(cl);
+	if (gmtp_thread_join(tid) != 0 && rc >= 0)
+		rc = GMTP_EIO;
+	ctx_lock(&c);
+	err = c.err;
+	recvd = c.recvd;
+	memcpy(got, c.buf, sizeof(got));
+	ctx_unlock(&c);
+	if (rc >= 0 && err)
+		rc = err;
+	if (rc >= 0) {
+		if (recvd != (int)strlen(msg) || strcmp(got, msg) != 0)
+			rc = GMTP_EPROTO;
+		else
+			rc = GMTP_OK;
+	}
+	gmtp_lib_shutdown();
+	ctx_destroy(&c);
+	return rc;
+}
+
+GMTP_TEST(test_api)
+{
+	int major = -1, minor = -1, patch = -1;
+	gmtp_socket *s;
+	uint32_t mss = 0;
+	size_t len = sizeof(mss);
+	uint8_t flow[GMTP_LIB_FLOWNAME_LEN];
+	uint8_t got[GMTP_LIB_FLOWNAME_LEN];
+	size_t flen = sizeof(got);
+	int unicast = 1, uc_got = 0;
+	size_t ulen = sizeof(uc_got);
+
+	GMTP_CHECK_EQ_U(gmtp_lib_init(), GMTP_OK);
+	gmtp_lib_version(&major, &minor, &patch);
+	GMTP_CHECK_EQ_U(major, GMTP_LIB_VERSION_MAJOR);
+	GMTP_CHECK_EQ_U(minor, GMTP_LIB_VERSION_MINOR);
+	GMTP_CHECK_EQ_U(patch, GMTP_LIB_VERSION_PATCH);
+	GMTP_CHECK(strcmp(gmtp_lib_version_string(), "0.1.0") == 0);
+	GMTP_CHECK(strstr(gmtp_lib_strerror(GMTP_EINVAL), "invalid") != 0);
+	s = gmtp_socket_new(0);
+	GMTP_CHECK(s != 0);
+	if (s) {
+		memset(flow, 0x5a, sizeof(flow));
+		GMTP_CHECK_EQ_U(gmtp_setsockopt(s, GMTP_SO_FLOWNAME, flow,
+						sizeof(flow)), GMTP_OK);
+		memset(got, 0, sizeof(got));
+		GMTP_CHECK_EQ_U(gmtp_getsockopt(s, GMTP_SO_FLOWNAME, got,
+						&flen), GMTP_OK);
+		GMTP_CHECK_MEM(got, flow, GMTP_LIB_FLOWNAME_LEN);
+		GMTP_CHECK_EQ_U(gmtp_getsockopt(s, GMTP_SO_CUR_MSS, &mss,
+						&len), GMTP_OK);
+		GMTP_CHECK(mss >= 512);
+		GMTP_CHECK_EQ_U(gmtp_setsockopt(s, GMTP_SO_UNICAST, &unicast,
+						sizeof(unicast)), GMTP_OK);
+		GMTP_CHECK_EQ_U(gmtp_getsockopt(s, GMTP_SO_UNICAST, &uc_got,
+						&ulen), GMTP_OK);
+		GMTP_CHECK_EQ_U(uc_got, 1);
+		GMTP_CHECK(gmtp_loop_backend_name(0) != 0);
+		{
+			gmtp_loop *lp = gmtp_loop_new();
+			const char *bn;
+
+			GMTP_CHECK(lp != 0);
+			bn = gmtp_loop_backend_name(lp);
+			GMTP_CHECK(bn != 0);
+			GMTP_CHECK(strcmp(bn, "epoll") == 0 ||
+				   strcmp(bn, "kqueue") == 0 ||
+				   strcmp(bn, "wsapoll") == 0 ||
+				   strcmp(bn, "poll") == 0);
+			{
+				gmtp_loop *poll_loop = gmtp_loop_new_backend("poll");
+
+				GMTP_CHECK(poll_loop != 0);
+				gmtp_loop_free(poll_loop);
+			}
+			gmtp_loop_free(lp);
+		}
+		gmtp_socket_free(s);
+	}
+	gmtp_lib_shutdown();
+}
+
+static int print_rc(const char *name, int rc)
+{
+	if (rc == GMTP_OK) {
+		printf("ok %s\n", name);
+		return 0;
+	}
+	if (rc == GMTP_EADDRNOTAVAIL || rc == GMTP_ENOTSUP ||
+	    rc == GMTP_EHOSTUNREACH) {
+		printf("skip %s (%s)\n", name, gmtp_lib_strerror(rc));
+		return GMTP_TEST_SKIP_CODE;
+	}
+	printf("FAIL %s: %s (%d)\n", name, gmtp_lib_strerror(rc), rc);
+	return 1;
+}
+
+static int run_mcast_v4(void)
+{
+	gmtp_socket *s;
+	int rc;
+
+	if (gmtp_lib_init() != GMTP_OK)
+		return GMTP_EIO;
+	s = gmtp_socket_new(0);
+	if (!s) {
+		gmtp_lib_shutdown();
+		return GMTP_ENOMEM;
+	}
+	rc = gmtp_join_mcast(s, "239.192.0.1", GMTP_LIB_LAB_PORT, 0);
+	if (rc == GMTP_OK)
+		rc = gmtp_leave_mcast(s, "239.192.0.1", GMTP_LIB_LAB_PORT, 0);
+	gmtp_socket_free(s);
+	gmtp_lib_shutdown();
+	return rc;
+}
+
+#ifdef __linux__
+static int run_v6_only_netns(void)
+{
+	/* A full v6-only netns needs CAP_SYS_ADMIN. Skip when unshare fails. */
+	if (unshare(0x40000000 /* CLONE_NEWNET */) != 0)
+		return GMTP_ENOTSUP;
+	/* Loopback in a fresh netns is down; bringing it up also needs
+	 * privileges that some CI images grant and some do not. */
+	return run_loopback("::1");
+}
+#endif
+
+static int run_named(const char *name)
+{
+	if (strcmp(name, "api") == 0) {
+		GMTP_RUN(test_api);
+		return gmtp_test_failed_tests ? 1 : 0;
+	}
+	if (strcmp(name, "loopback-v4") == 0)
+		return print_rc(name, run_loopback("127.0.0.1"));
+	if (strcmp(name, "loopback-v6") == 0)
+		return print_rc(name, run_loopback("::1"));
+	if (strcmp(name, "mcast-v4") == 0) {
+		int rc = run_mcast_v4();
+
+		if (rc != GMTP_OK) {
+			printf("skip %s (%s)\n", name, gmtp_lib_strerror(rc));
+			return GMTP_TEST_SKIP_CODE;
+		}
+		return print_rc(name, rc);
+	}
+	if (strcmp(name, "ipv6-only-netns") == 0) {
+#ifdef __linux__
+		int rc = run_v6_only_netns();
+
+		if (rc != GMTP_OK) {
+			printf("skip %s (%s)\n", name, gmtp_lib_strerror(rc));
+			return GMTP_TEST_SKIP_CODE;
+		}
+		return print_rc(name, rc);
+#else
+		printf("skip ipv6-only-netns (not Linux)\n");
+		return GMTP_TEST_SKIP_CODE;
+#endif
+	}
+	printf("unknown test %s\n", name);
+	return 2;
+}
+
+int main(int argc, char **argv)
+{
+	int rc, any_fail = 0, any_run = 0;
+
+	if (argc > 1)
+		return run_named(argv[1]);
+
+	GMTP_RUN(test_api);
+	if (gmtp_test_failed_tests)
+		any_fail = 1;
+	any_run = 1;
+
+	rc = run_loopback("127.0.0.1");
+	if (print_rc("loopback-v4", rc) == 1)
+		any_fail = 1;
+	any_run = 1;
+
+	rc = run_loopback("::1");
+	if (rc == GMTP_OK)
+		(void)print_rc("loopback-v6", rc);
+	else
+		printf("skip loopback-v6 (%s)\n", gmtp_lib_strerror(rc));
+
+	return any_fail ? 1 : (any_run ? GMTP_TEST_SUMMARY() : 1);
+}

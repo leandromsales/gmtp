@@ -44,6 +44,20 @@ MSVC or ClangCL; the kernel layout test reports "skipped" there.
 prints how the kernel struct differs from the wire (see
 `vectors/README.md`).
 
+## libgmtp (#64)
+
+`test_libgmtp` (linked against `lib/libgmtp`) runs as part of this
+CMake project on every hosted runner:
+
+- `libgmtp.api` — version, sockopts, error strings
+- `libgmtp.loopback_v4` — live 127.0.0.1 REQUEST/REQUESTNOTIFY/DATA
+- `libgmtp.loopback_v6` — the same over ::1 (skipped when IPv6 is down)
+- `libgmtp.mcast_v4` — join/leave 239.192.0.1 (skipped when unsupported)
+- `libgmtp.ipv6_only_netns` — Linux-only; skipped without `CLONE_NEWNET`
+
+Kernel interop through the UDP gateway is issue #65. See
+[`docs/platforms/libgmtp.md`](../docs/platforms/libgmtp.md).
+
 ## Scope and what waits on other issues
 
 - The harness is self-contained instead of Unity/CMocka so it needs no
