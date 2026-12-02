@@ -10,7 +10,7 @@ Load the GMTP kernel modules before running the socket or GStreamer programs. Se
 
 - Linux with `gmtp.ko` and `gmtp_ipv4.ko` installed. Relay nodes also load `gmtp-inter`.
 - Python 2 for `app/python`. The scripts use Python 2 `print` statements and the `md5` module.
-- GStreamer built from `tools/gstreamer` when building `gst-plugin-gmtp`. Follow `tools/AGENTS.md` before that build.
+- GStreamer 1.20 or newer with development files for `gst-plugin-gmtp` (distribution packages, or a build from `tools/gstreamer` following `tools/AGENTS.md`).
 - ns-3 Direct Code Execution for `app/ns-3-dce`. Follow `docs/setup-instructions/AGENTS.md` for the DCE revision. The helper scripts call `./waf` in `linux/ns3/linux-net-next-nuse-latest/tools/testing/libos/buildtop/source/ns-3-dce`.
 
 ## Python sockets
@@ -71,38 +71,33 @@ Arguments are packet size `s` in bytes (default 203), RTT in microseconds (divid
 
 Client logs are text files in `python/logs/`. `python/results/result_analysis.R` summarizes reception rate. Generated results under `python/results/` are gitignored.
 
-## GStreamer plugin
+## GStreamer plugin and demo
 
 `gstreamer/gst-plugin-gmtp` registers four elements:
 
 | Element | Direction |
 | --- | --- |
-| `gmtpserversink` | Send media on a GMTP server socket |
+| `gmtpserversink` | Send media on a GMTP server socket to every client |
 | `gmtpclientsrc` | Receive media on a GMTP client socket |
 | `gmtpserversrc` | Read from a GMTP server socket into a pipeline |
 | `gmtpclientsink` | Write a pipeline into a GMTP client socket |
 
-Build GStreamer from `tools/gstreamer` first (`tools/AGENTS.md`). Then point this plugin at that prefix:
+Build against the distribution GStreamer (1.20 or newer) or a prefix from
+`tools/gstreamer`:
 
 ```sh
-export GMTP_ROOT="$(pwd)"
-export PKG_CONFIG_PATH="$GMTP_ROOT/tools/gstreamer/prefix/lib/pkgconfig"
-export LD_LIBRARY_PATH="$GMTP_ROOT/tools/gstreamer/prefix/lib"
 cd app/gstreamer/gst-plugin-gmtp
-./autogen.sh && ./configure --prefix="$GMTP_ROOT/tools/gstreamer/prefix" && make
+./autogen.sh && make
+export GST_PLUGIN_PATH=$PWD/src/.libs
+gst-inspect-1.0 gmtp
 ```
 
-Serve and play an MP3:
-
-```sh
-gst-launch-1.0 --gst-plugin-path=$PWD/src -v \
-  filesrc location=~/audiofile.mp3 ! mpegaudioparse ! gmtpserversink port=12345
-
-gst-launch-1.0 --gst-plugin-path=<plugin-src> -v \
-  gmtpclientsrc host=10.10.0.101 port=12345 ! decodebin ! audioconvert ! pulsesink
-```
-
-More pipelines are in `gstreamer/gst-plugin-gmtp/README.md`.
+Element properties (`flowname`, `max-tx-rate`, `chunk-size`, `caps`,
+`idle-timeout`, ...) and pipelines are in
+`gstreamer/gst-plugin-gmtp/README.md`. `gstreamer/demo/` streams an H.264 +
+AAC MPEG-TS clip from a server to clients, directly or through a GMTP
+relay, in QEMU guests that boot a GMTP kernel, and verifies what the
+clients received (`gstreamer/demo/README.md`).
 
 ## ns-3 DCE scenarios
 

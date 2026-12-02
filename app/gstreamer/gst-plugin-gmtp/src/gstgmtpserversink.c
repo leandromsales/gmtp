@@ -1,269 +1,166 @@
-/* GStreamer
- * Copyright (C) <2007> Leandro Melo de Sales <leandroal@gmail.com>
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/*
+ * gmtpserversink: serve a pipeline to GMTP clients.
  *
- * This library is free software; you can redistribute it and/or
- * modify it under the terms of the GNU Library General Public
- * License as published by the Free Software Foundation; either
- * version 2 of the License, or (at your option) any later version.
+ * Copyright (C) 2007-2026 Leandro Melo de Sales <leandroal@gmail.com>
  *
- * This library is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
- * Library General Public License for more details.
- *
- * You should have received a copy of the GNU Library General Public
- * License along with this library; if not, write to the
- * Free Software Foundation, Inc., 51 Franklin St, Fifth Floor,
- * Boston, MA 02110-1301, USA.
+ * This program is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU Affero General Public License version 3 as
+ * published by the Free Software Foundation. See COPYING.AGPL-3.0 at the
+ * root of the repository.
  */
 
 /**
  * SECTION:element-gmtpserversink
- * @see_also: gmtpclientsink, gmtpclientsrc, gmtpserversrc
  *
- * This element wait for connections from clients and send data to them.
- * <ulink url="http://www.linuxfoundation.org/en/Net:GMTP">GMTP</ulink> (Datagram
- * Congestion Control Protocol) is a Transport Layer protocol like
- * TCP and UDP.
+ * Listens on a GMTP socket (SOCK_GMTP, IPPROTO_GMTP 254) and sends every
+ * buffer to each accepted client, split into datagrams of at most
+ * chunk-size bytes (default 1316 = 7 MPEG-TS packets; never above 1400 or
+ * the socket MSS). Sends happen on the streaming thread with the buffer
+ * mapped for the duration of the call, so no buffer outlives render().
+ * A client whose send fails is closed and dropped; the stream goes on.
  *
- * <refsect2>
- * <title>Example pipeline</title>
- * <para>
  * |[
- * gst-launch -v gmtpclientsrc host=localhost port=9011 ccid=2 ! decodebin ! alsasink
- * ]| Client
- * |[
- * gst-launch -v filesrc location=music.mp3 ! mp3parse ! gmtpserversink port=9011 ccid=2
- * ]| Server
- *
- * This example pipeline will send a MP3 stream to the client using GMTP.
- * The client will decode the MP3 and play it. Run the server pipeline
- * first than the client pipeline. If you want, you can run more than one gmtpclientsrc
- * to connect to the same server (see wait-connections property at gmtpserversink).
- * </para>
- * </refsect2>
+ * gst-launch-1.0 videotestsrc is-live=true ! x264enc tune=zerolatency !
+ *     mpegtsmux ! gmtpserversink port=5001 flowname=1234567812345678
+ * ]|
  */
-
 
 #ifdef HAVE_CONFIG_H
 #include "config.h"
 #endif
 
+#include <errno.h>
 #include "gstgmtpserversink.h"
-#include "gstgmtp.h"
-#include <fcntl.h>
 
-/* signals */
+GST_DEBUG_CATEGORY_STATIC (gmtpserversink_debug);
+#define GST_CAT_DEFAULT gmtpserversink_debug
+
+enum
+{
+  PROP_PORT = GMTP_PROP_LAST_COMMON,
+  PROP_CLOSED,
+  PROP_WAIT_CONNECTIONS,
+  PROP_CHUNK_SIZE,
+  PROP_MIN_CLIENTS,
+  PROP_BYTES_SENT,
+  PROP_PACKETS_SENT,
+  PROP_NUM_CLIENTS
+};
+
 enum
 {
   SIGNAL_CONNECTED,
   LAST_SIGNAL
 };
-
-/* properties */
-enum
-{
-  PROP_0,
-  PROP_PORT,
-  PROP_CLIENT_SOCK_FD,
- /* PROP_CCID,*/
-  PROP_CLOSED,
-  PROP_WAIT_CONNECTIONS
-};
-
-static pthread_t accept_thread_id;
-
-static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-static gboolean gst_gmtp_server_sink_stop (GstBaseSink * bsink);
-
-GST_DEBUG_CATEGORY_STATIC (gmtpserversink_debug);
+static guint signals[LAST_SIGNAL];
 
 static GstStaticPadTemplate sinktemplate = GST_STATIC_PAD_TEMPLATE ("sink",
-    GST_PAD_SINK,
-    GST_PAD_ALWAYS,
-    GST_STATIC_CAPS_ANY);
+    GST_PAD_SINK, GST_PAD_ALWAYS, GST_STATIC_CAPS_ANY);
 
-#define gst_gmtp_server_sink_parent_class parent_class
 G_DEFINE_TYPE (GstGMTPServerSink, gst_gmtp_server_sink, GST_TYPE_BASE_SINK);
 
-static guint gst_gmtp_server_sink_signals[LAST_SIGNAL] = { 0 };
-
-/*
- * Create a new client with the socket and the MTU
- *
- * @param element - the gstgmtpserversink instance
- * @param socket - the client socket
- * @return the client
- */
-static Client *
-gst_gmtp_server_create_client (GstElement * element, int socket)
+static void
+client_free (GstGMTPClient * c)
 {
-  Client *client = (Client *) g_malloc (sizeof (Client));
-  client->socket = socket;
-  client->pksize = gst_gmtp_get_max_packet_size (element, client->socket);
-  client->flow_status = GST_FLOW_OK;
-
-  GST_INFO ("Creating a new client with fd %d and MTU %d.",
-      client->socket, client->pksize);
-
-  /* the socket is connected */
-  g_signal_emit (element, gst_gmtp_server_sink_signals[SIGNAL_CONNECTED], 0,
-      socket);
-
-  return client;
-}
-
-/*
- * Wait connections of new clients
- *
- * @param arg - the gstgmtpserversink instance
- */
-static void *
-gst_gmtp_server_accept_new_clients (void *arg)
-{
-  GstGMTPServerSink *sink = (GstGMTPServerSink *) arg;
-  int newsockfd;
-  Client *client;
-
-  while (1) {
-    newsockfd =
-        gst_gmtp_server_wait_connections (GST_ELEMENT (sink), sink->sock_fd);
-
-    client = gst_gmtp_server_create_client (GST_ELEMENT (sink), newsockfd);
-
-    pthread_mutex_lock (&lock);
-    sink->clients = g_list_append (sink->clients, client);
-    pthread_mutex_unlock (&lock);
-  }
-
-  return NULL;
-}
-
-/*
- * Send the buffer to a client
- *
- * @param arg - the client
- */
-static void *
-gst_gmtp_server_send_buffer (void *arg)
-{
-  Client *client = (Client *) arg;
-  GstGMTPServerSink *sink = client->server;
-  GstBuffer *buf = client->buf;
-  int client_sock_fd = client->socket;
-  int pksize = client->pksize;
-
-  if (gst_gmtp_send_buffer (GST_ELEMENT (sink), buf, client_sock_fd,
-          pksize) == GST_FLOW_ERROR) {
-    client->flow_status = GST_FLOW_ERROR;
-  }
-  return NULL;
-}
-
-/* Remove clients with problems to send.
- *
- * @param arg - the gstgmtpserversink instance
- */
-static void *
-gst_gmtp_server_delete_dead_clients (void *arg)
-{
-  GstGMTPServerSink *sink = (GstGMTPServerSink *) arg;
-  GList *tmp = NULL;
-  GList *l;
-
-  pthread_mutex_lock (&lock);
-  for (l = sink->clients; l != NULL; l = l->next) {
-    Client *client = (Client *) l->data;
-
-    if (client->flow_status == GST_FLOW_OK) {
-      tmp = g_list_append (tmp, client);
-    } else {
-      close (client->socket);
-      g_free (client);
-    }
-  }
-  g_list_free (sink->clients);
-  sink->clients = tmp;
-  pthread_mutex_unlock (&lock);
-  return 0;
+  if (c->fd >= 0)
+    close (c->fd);
+  g_free (c);
 }
 
 static void
-gst_gmtp_server_sink_init (GstGMTPServerSink * this)
+add_client (GstGMTPServerSink * sink, int fd)
 {
-  this->port = GMTP_DEFAULT_PORT;
-  this->sock_fd = GMTP_DEFAULT_SOCK_FD;
-  this->client_sock_fd = GMTP_DEFAULT_CLIENT_SOCK_FD;
-  this->closed = GMTP_DEFAULT_CLOSED;
-  /*this->ccid = GMTP_DEFAULT_CCID;*/
-  this->wait_connections = GMTP_DEFAULT_WAIT_CONNECTIONS;
-  this->clients = NULL;
+  GstGMTPClient *c = g_new0 (GstGMTPClient, 1);
+  guint n;
+
+  c->fd = fd;
+  c->mss = gst_gmtp_get_mss (GST_ELEMENT (sink), fd);
+  g_mutex_lock (&sink->lock);
+  sink->clients = g_list_append (sink->clients, c);
+  n = g_list_length (sink->clients);
+  g_cond_broadcast (&sink->cond);
+  g_mutex_unlock (&sink->lock);
+  GST_INFO_OBJECT (sink, "client fd %d joined (MSS %u), %u client(s)", fd,
+      c->mss, n);
+  g_signal_emit (sink, signals[SIGNAL_CONNECTED], 0, fd);
 }
 
-/*
- * Starts the element. If the sockfd property was not the default, this method
- * will wait for a client connection.  If wait-connections property is true, it
- * creates a thread to wait for new client connections.
- *
- * @param bsink - the element
- * @return TRUE if the send operation was successful, FALSE otherwise.
- */
+static gpointer
+accept_loop (gpointer data)
+{
+  GstGMTPServerSink *sink = data;
+
+  while (!g_atomic_int_get (&sink->stopping)) {
+    int fd = gst_gmtp_accept (GST_ELEMENT (sink), sink->sock_fd, 200);
+    if (fd >= 0)
+      add_client (sink, fd);
+  }
+  return NULL;
+}
+
 static gboolean
 gst_gmtp_server_sink_start (GstBaseSink * bsink)
 {
   GstGMTPServerSink *sink = GST_GMTP_SERVER_SINK (bsink);
-  Client *client;
 
-  if ((sink->sock_fd = gst_gmtp_create_new_socket (GST_ELEMENT (sink))) < 0) {
+  sink->bytes_sent = sink->packets_sent = sink->buffers = 0;
+  g_atomic_int_set (&sink->stopping, 0);
+  g_atomic_int_set (&sink->unlock, 0);
+  sink->sock_fd = gst_gmtp_listen (GST_ELEMENT (sink), sink->port,
+      &sink->opts);
+  if (sink->sock_fd < 0)
     return FALSE;
-  }
-  GST_LOG_OBJECT (GST_ELEMENT(sink), "SOCKET CRIADO");
 
-  if (!gst_gmtp_make_address_reusable (GST_ELEMENT (sink), sink->sock_fd)) {
-    return FALSE;
-  }
-
-  /* name the server socket */
-  memset (&sink->server_sin, 0, sizeof (sink->server_sin));
-  sink->server_sin.sin_family = AF_INET;        /* network socket */
-  sink->server_sin.sin_port = htons (sink->port);       /* on port */
-  sink->server_sin.sin_addr.s_addr = htonl (INADDR_ANY);        /* for hosts */
-
-  if (!gst_gmtp_bind_server_socket (GST_ELEMENT (sink), sink->sock_fd,
-          sink->server_sin)) {
-    return FALSE;
+  /* A live source must not lose its first frames before anyone listens:
+   * accept min-clients receivers before the pipeline starts streaming. */
+  while (g_list_length (sink->clients) < sink->min_clients) {
+    int fd = gst_gmtp_accept (GST_ELEMENT (sink), sink->sock_fd, 200);
+    if (g_atomic_int_get (&sink->unlock))
+      break;
+    if (fd >= 0)
+      add_client (sink, fd);
   }
 
- /* if (!gst_gmtp_set_ccid (GST_ELEMENT (sink), sink->sock_fd, sink->ccid)) {
-    return FALSE;
-  }*/
+  if (sink->wait_connections)
+    sink->accept_thread = g_thread_new ("gmtp-accept", accept_loop, sink);
+  return TRUE;
+}
 
-  if (!gst_gmtp_listen_server_socket (GST_ELEMENT (sink), sink->sock_fd)) {
-    return FALSE;
+static gboolean
+gst_gmtp_server_sink_stop (GstBaseSink * bsink)
+{
+  GstGMTPServerSink *sink = GST_GMTP_SERVER_SINK (bsink);
+
+  g_atomic_int_set (&sink->stopping, 1);
+  if (sink->accept_thread) {
+    g_thread_join (sink->accept_thread);
+    sink->accept_thread = NULL;
   }
-
-
-  if (sink->client_sock_fd == GMTP_DEFAULT_CLIENT_SOCK_FD) {
-    sink->client_sock_fd =
-        gst_gmtp_server_wait_connections (GST_ELEMENT (sink), sink->sock_fd);
+  GST_INFO_OBJECT (sink, "stopping: %" G_GUINT64_FORMAT " buffers, %"
+      G_GUINT64_FORMAT " datagrams, %" G_GUINT64_FORMAT " bytes sent",
+      sink->buffers, sink->packets_sent, sink->bytes_sent);
+  g_mutex_lock (&sink->lock);
+  if (sink->closed) {
+    g_list_free_full (sink->clients, (GDestroyNotify) client_free);
+    sink->clients = NULL;
   }
+  g_mutex_unlock (&sink->lock);
+  gst_gmtp_socket_close (GST_ELEMENT (sink), &sink->sock_fd);
+  return TRUE;
+}
 
-  if (sink->client_sock_fd == -1) {
-    return FALSE;
-  }
+static gboolean
+gst_gmtp_server_sink_unlock (GstBaseSink * bsink)
+{
+  g_atomic_int_set (&GST_GMTP_SERVER_SINK (bsink)->unlock, 1);
+  return TRUE;
+}
 
-  client =
-      gst_gmtp_server_create_client (GST_ELEMENT (sink), sink->client_sock_fd);
-  sink->clients = g_list_append (sink->clients, client);
-
-  pthread_mutex_init (&lock, NULL);
-
-  if (sink->wait_connections == TRUE) {
-    pthread_create (&accept_thread_id, NULL, gst_gmtp_server_accept_new_clients,
-        sink);
-    pthread_detach (accept_thread_id);
-  }
-
+static gboolean
+gst_gmtp_server_sink_unlock_stop (GstBaseSink * bsink)
+{
+  g_atomic_int_set (&GST_GMTP_SERVER_SINK (bsink)->unlock, 0);
   return TRUE;
 }
 
@@ -271,81 +168,54 @@ static GstFlowReturn
 gst_gmtp_server_sink_render (GstBaseSink * bsink, GstBuffer * buf)
 {
   GstGMTPServerSink *sink = GST_GMTP_SERVER_SINK (bsink);
+  GstMapInfo map;
+  GList *l, *next;
 
-  pthread_t thread_id;
-  GList *l;
-
-  pthread_mutex_lock (&lock);
-
-  for (l = sink->clients; l != NULL; l = l->next) {
-    Client *client = (Client *) l->data;
-
-    client->buf = buf;
-    client->server = sink;
-
-    /* FIXME: are we really creating a new thread here for every single buffer
-     * and every single client? */
-    if (client->flow_status == GST_FLOW_OK) {
-      pthread_create (&thread_id, NULL, gst_gmtp_server_send_buffer,
-          (void *) client);
-      pthread_detach (thread_id);
-    } else {
-      /* FIXME: what's the point of doing this in a separate thread if it
-       * keeps he global lock anyway while going through all the clients and
-       * waiting for close() to finish? */
-      pthread_create (&thread_id, NULL, gst_gmtp_server_delete_dead_clients,
-          (void *) sink);
-      pthread_detach (thread_id);
-    }
+  if (!gst_buffer_map (buf, &map, GST_MAP_READ)) {
+    GST_ELEMENT_ERROR (sink, RESOURCE, READ, (NULL), ("Could not map buffer"));
+    return GST_FLOW_ERROR;
   }
 
-  pthread_mutex_unlock (&lock);
+  g_mutex_lock (&sink->lock);
+  sink->buffers++;
+  for (l = sink->clients; l != NULL; l = next) {
+    GstGMTPClient *c = l->data;
+    guint64 bytes = 0;
+    gssize pkts;
+
+    next = l->next;
+    pkts = gst_gmtp_send_chunks (GST_ELEMENT (sink), c->fd, map.data,
+        map.size, MIN (sink->chunk_size, c->mss), &bytes);
+    c->bytes += bytes;
+    sink->bytes_sent += bytes;
+    if (pkts < 0) {
+      GST_WARNING_OBJECT (sink, "send to client fd %d failed (%s), dropping "
+          "it after %" G_GUINT64_FORMAT " bytes", c->fd, g_strerror (errno),
+          c->bytes);
+      sink->clients = g_list_delete_link (sink->clients, l);
+      client_free (c);
+      continue;
+    }
+    c->packets += pkts;
+    sink->packets_sent += pkts;
+  }
+  g_mutex_unlock (&sink->lock);
+
+  gst_buffer_unmap (buf, &map);
   return GST_FLOW_OK;
 }
 
-static gboolean
-gst_gmtp_server_sink_stop (GstBaseSink * bsink)
-{
-  GstGMTPServerSink *sink;
-  GList *l;
-
-  sink = GST_GMTP_SERVER_SINK (bsink);
-
-  if (sink->wait_connections == TRUE) {
-    pthread_cancel (accept_thread_id);
-  }
-
-  gst_gmtp_socket_close (GST_ELEMENT (sink), &(sink->sock_fd));
-
-  pthread_mutex_lock (&lock);
-  for (l = sink->clients; l != NULL; l = l->next) {
-    Client *client = (Client *) l->data;
-
-    if (client->socket != GMTP_DEFAULT_CLIENT_SOCK_FD && sink->closed == TRUE) {
-      gst_gmtp_socket_close (GST_ELEMENT (sink), &(client->socket));
-    }
-    g_free (client);
-  }
-  pthread_mutex_unlock (&lock);
-
-  return TRUE;
-}
-
-/*
- * Set the value of a property for the server sink.
- */
 static void
 gst_gmtp_server_sink_set_property (GObject * object, guint prop_id,
     const GValue * value, GParamSpec * pspec)
 {
   GstGMTPServerSink *sink = GST_GMTP_SERVER_SINK (object);
 
+  if (gst_gmtp_sockopts_set_property (&sink->opts, prop_id, value))
+    return;
   switch (prop_id) {
     case PROP_PORT:
       sink->port = g_value_get_int (value);
-      break;
-    case PROP_CLIENT_SOCK_FD:
-      sink->client_sock_fd = g_value_get_int (value);
       break;
     case PROP_CLOSED:
       sink->closed = g_value_get_boolean (value);
@@ -353,11 +223,14 @@ gst_gmtp_server_sink_set_property (GObject * object, guint prop_id,
     case PROP_WAIT_CONNECTIONS:
       sink->wait_connections = g_value_get_boolean (value);
       break;
-    /*case PROP_CCID:
-      sink->ccid = g_value_get_int (value);*/
+    case PROP_CHUNK_SIZE:
+      sink->chunk_size = g_value_get_uint (value);
+      break;
+    case PROP_MIN_CLIENTS:
+      sink->min_clients = g_value_get_uint (value);
       break;
     default:
-      break;
+      G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
   }
 }
 
@@ -367,12 +240,11 @@ gst_gmtp_server_sink_get_property (GObject * object, guint prop_id,
 {
   GstGMTPServerSink *sink = GST_GMTP_SERVER_SINK (object);
 
+  if (gst_gmtp_sockopts_get_property (&sink->opts, prop_id, value))
+    return;
   switch (prop_id) {
     case PROP_PORT:
       g_value_set_int (value, sink->port);
-      break;
-    case PROP_CLIENT_SOCK_FD:
-      g_value_set_int (value, sink->client_sock_fd);
       break;
     case PROP_CLOSED:
       g_value_set_boolean (value, sink->closed);
@@ -380,117 +252,122 @@ gst_gmtp_server_sink_get_property (GObject * object, guint prop_id,
     case PROP_WAIT_CONNECTIONS:
       g_value_set_boolean (value, sink->wait_connections);
       break;
-    /*case PROP_CCID:
-      g_value_set_int (value, sink->ccid);
-      break;*/
+    case PROP_CHUNK_SIZE:
+      g_value_set_uint (value, sink->chunk_size);
+      break;
+    case PROP_MIN_CLIENTS:
+      g_value_set_uint (value, sink->min_clients);
+      break;
+    case PROP_BYTES_SENT:
+      g_mutex_lock (&sink->lock);
+      g_value_set_uint64 (value, sink->bytes_sent);
+      g_mutex_unlock (&sink->lock);
+      break;
+    case PROP_PACKETS_SENT:
+      g_mutex_lock (&sink->lock);
+      g_value_set_uint64 (value, sink->packets_sent);
+      g_mutex_unlock (&sink->lock);
+      break;
+    case PROP_NUM_CLIENTS:
+      g_mutex_lock (&sink->lock);
+      g_value_set_uint (value, g_list_length (sink->clients));
+      g_mutex_unlock (&sink->lock);
+      break;
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
-      break;
   }
 }
 
-static GstCaps *
-gst_gmtp_server_sink_getcaps (GstBaseSink *bsink, GstCaps * filter)
+static void
+gst_gmtp_server_sink_finalize (GObject * object)
 {
-  GstGMTPServerSink *sink;
-  GstCaps *caps = NULL;
+  GstGMTPServerSink *sink = GST_GMTP_SERVER_SINK (object);
 
-  sink = GST_GMTP_SERVER_SINK (bsink);
-
-  caps = (filter ? gst_caps_ref (filter) : gst_caps_new_any ());
-
-  GST_DEBUG_OBJECT (sink, "returning caps %" GST_PTR_FORMAT, caps);
-  g_assert (GST_IS_CAPS (caps));
-  return caps;
+  g_list_free_full (sink->clients, (GDestroyNotify) client_free);
+  gst_gmtp_sockopts_clear (&sink->opts);
+  g_mutex_clear (&sink->lock);
+  g_cond_clear (&sink->cond);
+  G_OBJECT_CLASS (gst_gmtp_server_sink_parent_class)->finalize (object);
 }
 
-static gboolean
-gst_gmtp_server_sink_setcaps (GstBaseSink * bsink, GstCaps * caps)
+static void
+gst_gmtp_server_sink_init (GstGMTPServerSink * sink)
 {
-  GstGMTPServerSink *sink;
-  sink = GST_GMTP_SERVER_SINK (bsink);
-  GST_INFO("CHAMOUT SET CAPS DE SERVER SINK");
-  if ((caps != NULL) && (!gst_caps_is_equal (caps, GST_CAPS_ANY))) {
-    if (!gst_pad_set_caps(bsink->sinkpad, caps)) {
-       GST_ELEMENT_ERROR (sink, CORE, NEGOTIATION, (NULL),
-          ("Error setting caps."));
-      return FALSE;
-    }
-  }
-  return TRUE;
+  sink->port = GMTP_DEFAULT_PORT;
+  sink->sock_fd = -1;
+  sink->closed = GMTP_DEFAULT_CLOSED;
+  sink->wait_connections = GMTP_DEFAULT_WAIT_CONNECTIONS;
+  sink->chunk_size = GMTP_DEFAULT_CHUNK_SIZE;
+  sink->min_clients = GMTP_DEFAULT_MIN_CLIENTS;
+  gst_gmtp_sockopts_init (&sink->opts);
+  g_mutex_init (&sink->lock);
+  g_cond_init (&sink->cond);
+  /* Live network sink: do not drop late buffers, do not wait on the clock
+   * beyond what upstream (e.g. a live source) already paces. */
+  gst_base_sink_set_sync (GST_BASE_SINK (sink), FALSE);
 }
 
 static void
 gst_gmtp_server_sink_class_init (GstGMTPServerSinkClass * klass)
 {
-  GObjectClass *gobject_class;
-  GstBaseSinkClass *gstbasesink_class;
-  GstElementClass *gstelement_class;
-
-  gobject_class = (GObjectClass *) klass;
-  gstbasesink_class = (GstBaseSinkClass *) klass;
-  gstelement_class = (GstElementClass *) klass;
+  GObjectClass *gobject_class = G_OBJECT_CLASS (klass);
+  GstElementClass *element_class = GST_ELEMENT_CLASS (klass);
+  GstBaseSinkClass *bs = GST_BASE_SINK_CLASS (klass);
 
   gobject_class->set_property = gst_gmtp_server_sink_set_property;
   gobject_class->get_property = gst_gmtp_server_sink_get_property;
+  gobject_class->finalize = gst_gmtp_server_sink_finalize;
 
-  gst_element_class_add_pad_template (gstelement_class,
-      gst_static_pad_template_get (&sinktemplate));
-
-  gst_element_class_set_static_metadata (gstelement_class, "GMTP server sink",
-      "Sink/Network",
-      "Send data as a server over the network via GMTP",
-      "E-Phone Team at Federal University of Campina Grande <leandroal@gmail.com>");
-
-  g_object_class_install_property (G_OBJECT_CLASS (klass), PROP_PORT,
-      g_param_spec_int ("port", "Port",
-          "The port to listen to", 0, G_MAXUINT16,
+  gst_gmtp_install_sockopt_properties (gobject_class);
+  g_object_class_install_property (gobject_class, PROP_PORT,
+      g_param_spec_int ("port", "Port", "Port to listen on", 0, 65535,
           GMTP_DEFAULT_PORT, G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
-
-  g_object_class_install_property (gobject_class, PROP_CLIENT_SOCK_FD,
-      g_param_spec_int ("sockfd", "Socket fd",
-          "The client socket file descriptor", -1, G_MAXINT,
-          GMTP_DEFAULT_CLIENT_SOCK_FD,
-          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
-
   g_object_class_install_property (gobject_class, PROP_CLOSED,
       g_param_spec_boolean ("close-socket", "Close",
-          "Close the client sockets at end of stream",
+          "Close the client sockets when the element stops",
           GMTP_DEFAULT_CLOSED, G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
-
-  /*g_object_class_install_property (gobject_class, PROP_CCID,
-      g_param_spec_int ("ccid", "CCID",
-          "The Congestion Control IDentified to be used", 2, G_MAXINT,
-          GMTP_DEFAULT_CCID, G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));*/
-
   g_object_class_install_property (gobject_class, PROP_WAIT_CONNECTIONS,
       g_param_spec_boolean ("wait-connections", "Wait connections",
-          "Wait for many client connections",
+          "Keep accepting new clients while streaming",
           GMTP_DEFAULT_WAIT_CONNECTIONS,
           G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
+  g_object_class_install_property (gobject_class, PROP_CHUNK_SIZE,
+      g_param_spec_uint ("chunk-size", "Chunk size",
+          "Maximum payload per GMTP datagram (capped at 1400 and the MSS)",
+          188, GMTP_MAX_CHUNK_SIZE, GMTP_DEFAULT_CHUNK_SIZE,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
+  g_object_class_install_property (gobject_class, PROP_MIN_CLIENTS,
+      g_param_spec_uint ("min-clients", "Minimum clients",
+          "Clients to accept before streaming starts (0 = start at once)",
+          0, 1024, GMTP_DEFAULT_MIN_CLIENTS,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
+  g_object_class_install_property (gobject_class, PROP_BYTES_SENT,
+      g_param_spec_uint64 ("bytes-sent", "Bytes sent",
+          "Payload bytes sent to all clients", 0, G_MAXUINT64, 0,
+          G_PARAM_READABLE | G_PARAM_STATIC_STRINGS));
+  g_object_class_install_property (gobject_class, PROP_PACKETS_SENT,
+      g_param_spec_uint64 ("packets-sent", "Datagrams sent",
+          "GMTP datagrams sent to all clients", 0, G_MAXUINT64, 0,
+          G_PARAM_READABLE | G_PARAM_STATIC_STRINGS));
+  g_object_class_install_property (gobject_class, PROP_NUM_CLIENTS,
+      g_param_spec_uint ("num-clients", "Clients", "Connected clients", 0,
+          G_MAXUINT, 0, G_PARAM_READABLE | G_PARAM_STATIC_STRINGS));
 
+  signals[SIGNAL_CONNECTED] = g_signal_new ("connected",
+      G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_FIRST, 0, NULL, NULL, NULL,
+      G_TYPE_NONE, 1, G_TYPE_INT);
 
-  /* signals */
-  /**
-   * GstDccpServerSink::connected:
-   * @sink: the gstgmtpserversink element that emitted this signal
-   * @fd: the connected socket file descriptor
-   *
-   * Reports that the element has connected, giving the fd of the socket
-   */
-  gst_gmtp_server_sink_signals[SIGNAL_CONNECTED] =
-      g_signal_new ("connected", G_TYPE_FROM_CLASS (klass),
-      G_SIGNAL_RUN_FIRST,
-      G_STRUCT_OFFSET (GstGMTPServerSinkClass, connected), NULL, NULL,
-      g_cclosure_marshal_generic, G_TYPE_NONE, 1, G_TYPE_INT);
+  gst_element_class_add_static_pad_template (element_class, &sinktemplate);
+  gst_element_class_set_static_metadata (element_class, "GMTP server sink",
+      "Sink/Network", "Send data as a GMTP server to many clients",
+      "Leandro Melo de Sales <leandroal@gmail.com>");
 
-  gstbasesink_class->start = gst_gmtp_server_sink_start;
-  gstbasesink_class->stop = gst_gmtp_server_sink_stop;
-  gstbasesink_class->render = gst_gmtp_server_sink_render;
-//  gstbasesink_class->set_caps = gst_gmtp_server_sink_setcaps;
-  gstbasesink_class->get_caps = gst_gmtp_server_sink_getcaps;
+  bs->start = gst_gmtp_server_sink_start;
+  bs->stop = gst_gmtp_server_sink_stop;
+  bs->render = gst_gmtp_server_sink_render;
+  bs->unlock = gst_gmtp_server_sink_unlock;
+  bs->unlock_stop = gst_gmtp_server_sink_unlock_stop;
 
   GST_DEBUG_CATEGORY_INIT (gmtpserversink_debug, "gmtpserversink", 0,
-      "GMTP Server Sink");
+      "GMTP server sink");
 }
-
