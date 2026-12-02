@@ -1,0 +1,68 @@
+# Documentation build, nav check and link check (issues #69, #113).
+# Runs only on standard GitHub-hosted runners (free for public repositories).
+name: docs
+
+on:
+  pull_request:
+    paths:
+      - "docs/**"
+      - "mkdocs.yml"
+      - "lychee.toml"
+      - ".github/workflows/docs.yml"
+      - ".github/scripts/check-docs-nav.py"
+  push:
+    branches: [main]
+    paths:
+      - "docs/**"
+      - "mkdocs.yml"
+      - "lychee.toml"
+      - ".github/workflows/docs.yml"
+      - ".github/scripts/check-docs-nav.py"
+  schedule:
+    # Weekly: catches external links that rot without a docs change.
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - name: Install MkDocs (pinned, with constraints)
+        run: pip install -r docs/requirements.txt -c docs/constraints.txt
+      - name: Build site (strict)
+        run: mkdocs build --strict
+      - name: Check that new pages are in the nav
+        run: python3 .github/scripts/check-docs-nav.py
+      - name: Upload site artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: gmtp-docs-site
+          path: site-build
+          retention-days: 7
+
+  linkcheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Check links
+        uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2
+        with:
+          args: --config lychee.toml 'docs/**/*.md'
+          fail: true

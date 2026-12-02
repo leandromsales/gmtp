@@ -18,6 +18,7 @@ Read this file, then the `AGENTS.md` next to the directory you change. Before ed
 | `docs/setup-instructions/` | ns-3 and DCE setup guides | `docs/setup-instructions/AGENTS.md` |
 | `site/` | Static 2014 project page | `site/AGENTS.md` |
 | `docs/` | Dissertation, papers, drafts | the PDF or note for that task |
+| `docs/platforms/`, `mkdocs.yml` | Multi-OS support matrix, platform document template, guide for adding a platform, documentation site config (#69). Build output goes to the gitignored `site-build/`, never to `site/` | `docs/platforms/CONTRIBUTING.md` |
 
 GMTP kernel edits go in `gmtp/common/net/gmtp` when both kernels can build the file, and in `gmtp/host/net/gmtp` or `gmtp/ns3/net/gmtp` when a tree already has its own copy. `gmtp/gmtp.sh --apply` symlinks the host and ns-3 paths into `linux/host/linux-net-next-latest` and `linux/ns3/linux-net-next-nuse-latest`. `gmtp/gmtp.sh --remove` deletes those kernel symlinks. Forking a common file is defined in `.cursor/rules/about-gmpt-source-code.mdc`. Both trees were ported from `linux/host/old/linux-5.4.21/net/gmtp`. Do not implement the protocol inside `tools/gstreamer`. Do not clone Linus Torvalds's `linux.git`. Do not replace the ns-3 library with LKL.
 
