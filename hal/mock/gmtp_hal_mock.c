@@ -999,6 +999,9 @@ static int mock_tx(void *vtp, gmtp_hal_pkt_t *pkt,
 	}
 	if (meta->dir != GMTP_HAL_TX_DIR_ROUTE && !meta->ref_pkt)
 		violation("tx: dir != ROUTE without ref_pkt");
+	if ((meta->flags & GMTP_HAL_TX_F_L2_DST) &&
+	    (meta->l2_len == 0 || meta->l2_len > GMTP_HAL_LLADDR_MAX))
+		violation("tx: L2_DST with a bad address length");
 	if (tp->tx_err || tp->ntx == GMTP_MOCK_TX_MAX) {
 		gmtp_hal_pkt_free(pkt);   /* consumed on error too */
 		return tp->tx_err ? tp->tx_err : GMTP_EAGAIN;
@@ -1093,14 +1096,24 @@ static void check_rewrite(const struct gmtp_hal_hook_out *out,
 			  const struct gmtp_hal_hook_meta *meta)
 {
 	const uint32_t known = GMTP_HAL_RW_DST_ADDR | GMTP_HAL_RW_TTL |
-			       GMTP_HAL_RW_ENCAP_DPORT | GMTP_HAL_RW_L2;
+			       GMTP_HAL_RW_ENCAP_DPORT | GMTP_HAL_RW_L2 |
+			       GMTP_HAL_RW_SRC_ADDR | GMTP_HAL_RW_OIF;
 
 	if (out->rewrite & ~known)
 		violation("H5: unknown rewrite flag");
 	if ((out->rewrite & GMTP_HAL_RW_L2) &&
 	    (!(meta->valid & GMTP_HAL_HM_V_L2) ||
-	     out->l2 > GMTP_HAL_L2_SWAP))
+	     out->l2 > GMTP_HAL_L2_SET_DST))
 		violation("H5: L2 rewrite without a link-layer header");
+	if ((out->rewrite & GMTP_HAL_RW_L2) &&
+	    out->l2 == GMTP_HAL_L2_SET_DST &&
+	    (out->l2_len == 0 || out->l2_len > GMTP_HAL_LLADDR_MAX))
+		violation("H5: L2_SET_DST with a bad address length");
+	if ((out->rewrite & GMTP_HAL_RW_SRC_ADDR) &&
+	    out->src.family != meta->src.family)
+		violation("H5: rewritten source of another family");
+	if ((out->rewrite & GMTP_HAL_RW_OIF) && out->ifindex_out == 0)
+		violation("H5: output interface rewrite to ifindex 0");
 	if ((out->rewrite & GMTP_HAL_RW_ENCAP_DPORT) &&
 	    !(meta->valid & GMTP_HAL_HM_V_ENCAP))
 		violation("H5: encap port rewrite on a non-UDP packet");
@@ -1117,49 +1130,68 @@ enum gmtp_hal_verdict gmtp_mock_tp_run_hooks(struct gmtp_mock_tp *tp,
 	unsigned int n = tp->nhooks;
 
 	for (unsigned int i = 0; i < n && i < tp->nhooks; i++) {
-		struct gmtp_hal_hook_out out;
-		enum gmtp_hal_verdict v;
-		bool taken;
+		unsigned int repeats = 0;
 
 		if (!(tp->hooks[i].mask & GMTP_HAL_HOOK_MASK(point)))
 			continue;
-		memset(&out, 0, sizeof(out));
-		M.in_hook = true;
-		M.hook_pkt = pkt;
-		M.hook_taken = false;
-		M.atomic_depth++;          /* hooks are [atomic] */
-		tp->hook_calls++;
-		v = tp->hooks[i].fn(tp->hooks[i].arg, point, pkt, meta, &out);
-		M.atomic_depth--;
-		taken = M.hook_taken;
-		M.in_hook = false;
-		M.hook_pkt = NULL;
-		M.hook_taken = false;
+		for (;;) {
+			struct gmtp_hal_hook_out out;
+			enum gmtp_hal_verdict v;
+			bool taken;
 
-		if (v == GMTP_HAL_CONSUMED) {
-			if (!taken)
-				violation("H3: CONSUMED without take()");
-			return v;      /* pkt may be gone: do not touch */
+			memset(&out, 0, sizeof(out));
+			M.in_hook = true;
+			M.hook_pkt = pkt;
+			M.hook_taken = false;
+			M.atomic_depth++;      /* hooks are [atomic] */
+			tp->hook_calls++;
+			v = tp->hooks[i].fn(tp->hooks[i].arg, point, pkt,
+					    meta, &out);
+			M.atomic_depth--;
+			taken = M.hook_taken;
+			M.in_hook = false;
+			M.hook_pkt = NULL;
+			M.hook_taken = false;
+
+			if (v == GMTP_HAL_CONSUMED) {
+				if (!taken)
+					violation("H3: CONSUMED without take()");
+				return v;  /* pkt may be gone: do not touch */
+			}
+			if (taken) {
+				violation("H3: take() but the verdict is not CONSUMED");
+				return v;  /* ownership unclear: do not touch */
+			}
+			if (v != GMTP_HAL_PASS_REWRITTEN &&
+			    v != GMTP_HAL_REPEAT && out.rewrite)
+				violation("H5: rewrite requested without PASS_REWRITTEN");
+			if (v == GMTP_HAL_DROP) {
+				pkt_release(pkt); /* the adapter frees on DROP */
+				return v;
+			}
+			if (v == GMTP_HAL_PASS_REWRITTEN ||
+			    v == GMTP_HAL_REPEAT) {
+				if (out.rewrite) {
+					check_rewrite(&out, meta);
+					tp->rewrites++;
+					tp->last_rewrite = out;
+				}
+				if (v == GMTP_HAL_PASS_REWRITTEN) {
+					pkt->stack = true;
+					return v;
+				}
+				tp->repeats++;
+				if (++repeats > GMTP_HAL_REPEAT_MAX) {
+					violation("H6: more than GMTP_HAL_REPEAT_MAX repetitions");
+					pkt->stack = true;
+					return GMTP_HAL_PASS;
+				}
+				continue;  /* same hook, same packet */
+			}
+			if (v != GMTP_HAL_PASS)
+				violation("unknown hook verdict");
+			break;             /* next hook */
 		}
-		if (taken) {
-			violation("H3: take() but the verdict is not CONSUMED");
-			return v;      /* ownership unclear: do not touch */
-		}
-		if (v != GMTP_HAL_PASS_REWRITTEN && out.rewrite)
-			violation("H5: rewrite requested without PASS_REWRITTEN");
-		if (v == GMTP_HAL_DROP) {
-			pkt_release(pkt);  /* the adapter frees on DROP */
-			return v;
-		}
-		if (v == GMTP_HAL_PASS_REWRITTEN) {
-			check_rewrite(&out, meta);
-			tp->rewrites++;
-			tp->last_rewrite = out;
-			pkt->stack = true;
-			return v;
-		}
-		if (v != GMTP_HAL_PASS)
-			violation("unknown hook verdict");
 	}
 	pkt->stack = true;              /* back to the stack (H3) */
 	return GMTP_HAL_PASS;

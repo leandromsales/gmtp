@@ -50,5 +50,7 @@ nav:
       - Platform document template: platforms/TEMPLATE.md
       - Adding a platform: platforms/CONTRIBUTING.md
       - Browser GMTP: web-browser-gmtp.md
+  - Architecture:
+      - "ADR-0001: Shared core, HAL and multi-OS layout": architecture/multi-os.md
   - Decisions:
       - Multi-OS licensing analysis: decisions/licensing.md

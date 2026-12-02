@@ -26,3 +26,11 @@ R8-freestanding-compile core/r8_vla.c
 R8-freestanding-compile transport/udp/r1_transport.c
 R9-symbols core/r9_symbols.c
 R9-symbols core/r9_symbols.c
+R1-include-dotdot core/src/r1_dotdot.c
+R1-include-tree core/r1_tree.h
+R1-include-tree core/r1_tree.h
+R1-include-tree transport/udp/r1_tree.c
+R9-data core/r9_data.c
+R9-data core/r9_data.c
+R1-include-dotdot core/r1_includes.h
+R1-include-dotdot transport/udp/r1_transport.c

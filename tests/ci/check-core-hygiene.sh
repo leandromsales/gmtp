@@ -12,9 +12,13 @@
 #
 # Needs POSIX sh, find, awk, sort and grep -E (no GNU extensions), plus a
 # GCC-compatible C compiler (HYGIENE_CC, default: $CC or cc) and nm
-# (HYGIENE_NM, default nm) once core/ or transport/ has C files. Paths may
-# contain spaces; they must not contain newlines. Self-test:
-# tests/ci/hygiene-selftest.sh (make -C hal hygiene-selftest).
+# (HYGIENE_NM, default nm) once core/ or transport/ has C files. The
+# compile of R8 and the nm checks of R9 run a second time with -m32 when
+# the compiler accepts it (HYGIENE_M32=auto, the default; 0 skips, 1 makes
+# a compiler without -m32 an error), which exposes 64-bit division helpers
+# such as __udivdi3. Paths may contain spaces; they must not contain
+# newlines. Self-test: tests/ci/hygiene-selftest.sh (make -C hal
+# hygiene-selftest).
 
 set -u
 LC_ALL=C
@@ -38,8 +42,14 @@ TMP=$(mktemp -d "${TMPDIR:-/tmp}/core-hygiene.XXXXXX") || exit 2
 trap 'rm -rf "$TMP"' EXIT HUP INT TERM
 
 fail=0
-report() { # rule text
-	printf 'core-hygiene: %s: %s\n' "$1" "$2"
+: > "$TMP/seen"
+report() { # rule text; a message is printed once
+	_m="core-hygiene: $1: $2"
+	if grep -qxF -- "$_m" "$TMP/seen"; then
+		return
+	fi
+	printf '%s\n' "$_m" >> "$TMP/seen"
+	printf '%s\n' "$_m"
 	fail=1
 }
 
@@ -130,6 +140,31 @@ while IFS= read -r f; do
 	scan R1-include-os c "${INC}[[:space:]]*\"(\\.\\./)*$own" "$f"
 	scan R1-include-osdir c "${INC}[[:space:]]*\"([^\"]*/)?(linux|sys|asm|asm-generic|uapi|net|netinet|arpa|machine)/" "$f"
 	scan R1-include-libc c "${INC}[[:space:]]*\"([^\"]*/)?$LIBC\"" "$f"
+	# Quoted includes: no ".." component, and the file the compiler finds
+	# (the includer's directory, then core/include, hal/include, the repo
+	# root, tests/ci) must lie in the includer's own tree: core/ files in
+	# core/ or hal/include; transport/ files in transport/, core/include
+	# or hal/include.
+	strip "$f" c | sed -n 's/^[[:space:]]*#[[:space:]]*include[[:space:]]*"\([^"]*\)".*/\1/p' > "$TMP/incs"
+	while IFS= read -r inc; do
+		if printf '%s\n' "$inc" | grep -qE '(^|/)\.\.(/|$)'; then
+			report R1-include-dotdot "$f: include \"$inc\" has a .. component"
+			continue
+		fi
+		res=
+		for cand in "$(dirname "$f")/$inc" "core/include/$inc" \
+			    "hal/include/$inc" "./$inc" "$HERE/$inc"; do
+			if [ -f "$cand" ]; then res=$cand; break; fi
+		done
+		[ -n "$res" ] || continue         # R8 reports a missing file
+		res=${res#./}
+		case $f in
+		core/*)  okre='^(core/|hal/include/)' ;;
+		*)       okre='^(transport/|core/include/|hal/include/)' ;;
+		esac
+		printf '%s\n' "$res" | grep -qE "$okre" ||
+			report R1-include-tree "$f: include \"$inc\" resolves to $res, outside the allowed trees"
+	done < "$TMP/incs"
 	# R3: no OS, kernel or libc identifiers (comments and strings ignored).
 	scan R3-forbidden-identifier csf "$FORBIDDEN" "$f"
 	# R4: no bitfields, no packed layouts (wire formats use explicit
@@ -181,10 +216,15 @@ done < "$TMP/headers"
 
 # R8: every portable file compiles freestanding, without any system
 # header (-nostdinc), against the HAL and the CI environment stub; -Wvla
-# rejects variable-length arrays. R9: objects only define gmtp_* symbols
-# and only need gmtp_hal_* symbols, symbols defined by other portable
-# objects, and the four functions GCC requires from a freestanding
-# environment (memcpy, memmove, memset, memcmp).
+# rejects variable-length arrays. R9: objects only define gmtp_* symbols,
+# define no writable data (nm types b B d D c C s S g G: no global or
+# static mutable state; const tables are r or R), and only need gmtp_hal_*
+# symbols, symbols defined by other portable objects, and the four
+# functions GCC requires from a freestanding environment (memcpy, memmove,
+# memset, memcmp). A second pass with -m32 turns 64-bit divisions and other
+# compiler-runtime calls into undefined symbols (__udivdi3, ...).
+# What no rule here checks is listed in ADR section 9 ("manual review").
+M32=n/a
 if [ -s "$TMP/portable" ]; then
 	CCX=${HYGIENE_CC:-${CC:-cc}}
 	NMX=${HYGIENE_NM:-nm}
@@ -192,46 +232,79 @@ if [ -s "$TMP/portable" ]; then
 		{ echo "core-hygiene: ERROR: compiler '$CCX' not found" >&2; exit 2; }
 	command -v "$NMX" >/dev/null 2>&1 ||
 		{ echo "core-hygiene: ERROR: nm '$NMX' not found" >&2; exit 2; }
-	mkdir "$TMP/obj"
-	i=0
-	: > "$TMP/objs"
-	while IFS= read -r f; do
-		i=$((i + 1))
-		set -- -std=c11 -ffreestanding -nostdinc -fno-stack-protector \
-			-Wall -Wextra -Wvla -Werror -pedantic \
-			-I core/include -I hal/include -I . -I "$HERE" \
-			-DGMTP_HAL_ENV_HEADER='"env_stub.h"'
-		case $f in
-		*.h)	# a header may hold only macros: add one declaration
-			printf '#include "%s"\ntypedef int gmtp_hygiene_tu_;\n' \
-				"$PWD/$f" > "$TMP/tu.c"
-			"$CCX" "$@" -fsyntax-only "$TMP/tu.c" > "$TMP/cc.log" 2>&1 ;;
-		*)   "$CCX" "$@" -c "$f" -o "$TMP/obj/$i.o" > "$TMP/cc.log" 2>&1 &&
-			printf '%s\t%s\n' "$TMP/obj/$i.o" "$f" >> "$TMP/objs" ;;
-		esac || {
-			report R8-freestanding-compile "$f: does not compile with $CCX -std=c11 -ffreestanding -nostdinc -Wvla -Werror -pedantic"
-			sed 's/^/    /' "$TMP/cc.log" | head -n 5
-		}
-	done < "$TMP/portable"
-
+	BASEFLAGS="-std=c11 -ffreestanding -nostdinc -fno-stack-protector -fno-pic -fno-pie"
+	M32=no
+	case ${HYGIENE_M32:-auto} in
+	0) ;;
+	1|auto)
+		# shellcheck disable=SC2086
+		if "$CCX" $BASEFLAGS -m32 -c -x c /dev/null -o "$TMP/m32probe.o" >/dev/null 2>&1; then
+			M32=yes
+		elif [ "${HYGIENE_M32:-auto}" = 1 ]; then
+			echo "core-hygiene: ERROR: '$CCX' does not accept -m32" >&2
+			exit 2
+		fi ;;
+	*) echo "core-hygiene: ERROR: HYGIENE_M32 must be auto, 0 or 1" >&2; exit 2 ;;
+	esac
+	: > "$TMP/r8failed"
 	: > "$TMP/defined"
-	while IFS="	" read -r o f; do
-		"$NMX" -P "$o" | awk '$2 ~ /^[A-TV-Z]$/ { print $1 }' >> "$TMP/defined"
-	done < "$TMP/objs"
+	for variant in native m32; do
+		if [ "$variant" = m32 ]; then
+			[ "$M32" = yes ] || continue
+			vflag=-m32
+		else
+			vflag=
+		fi
+		mkdir "$TMP/obj-$variant"
+		i=0
+		: > "$TMP/objs-$variant"
+		while IFS= read -r f; do
+			i=$((i + 1))
+			if [ "$variant" = m32 ] && grep -qxF -- "$f" "$TMP/r8failed"; then
+				continue          # already reported natively
+			fi
+			# shellcheck disable=SC2086
+			set -- $BASEFLAGS $vflag -Wall -Wextra -Wvla -Werror -pedantic \
+				-I core/include -I hal/include -I . -I "$HERE" \
+				-DGMTP_HAL_ENV_HEADER='"env_stub.h"'
+			case $f in
+			*.h)	# a header may hold only macros: add one declaration
+				printf '#include "%s"\ntypedef int gmtp_hygiene_tu_;\n' \
+					"$PWD/$f" > "$TMP/tu.c"
+				"$CCX" "$@" -fsyntax-only "$TMP/tu.c" > "$TMP/cc.log" 2>&1 ;;
+			*)   "$CCX" "$@" -c "$f" -o "$TMP/obj-$variant/$i.o" > "$TMP/cc.log" 2>&1 &&
+				printf '%s\t%s\n' "$TMP/obj-$variant/$i.o" "$f" >> "$TMP/objs-$variant" ;;
+			esac || {
+				printf '%s\n' "$f" >> "$TMP/r8failed"
+				report R8-freestanding-compile "$f: does not compile with $CCX ${vflag:+$vflag }-std=c11 -ffreestanding -nostdinc -Wvla -Werror -pedantic"
+				sed 's/^/    /' "$TMP/cc.log" | head -n 5
+			}
+		done < "$TMP/portable"
+		while IFS="	" read -r o f; do
+			"$NMX" -P "$o" | awk '$2 ~ /^[A-TV-Z]$/ { print $1 }' >> "$TMP/defined"
+		done < "$TMP/objs-$variant"
+	done
 	sort -u "$TMP/defined" -o "$TMP/defined"
-	while IFS="	" read -r o f; do
-		"$NMX" -P "$o" | awk '$2 ~ /^[A-TV-Z]$/ { print $1 }' \
-			| grep -vE '^gmtp_' > "$TMP/r9d" || true
-		while IFS= read -r s; do
-			report R9-symbols "$f: defines $s (portable symbols are gmtp_*)"
-		done < "$TMP/r9d"
-		"$NMX" -P "$o" | awk '$2 == "U" { print $1 }' \
-			| grep -vE '^(gmtp_hal_[A-Za-z_0-9]+|memcpy|memmove|memset|memcmp)$' \
-			| grep -vxF -f "$TMP/defined" > "$TMP/r9u" || true
-		while IFS= read -r s; do
-			report R9-symbols "$f: needs $s (allowed: gmtp_hal_*, portable objects, mem*)"
-		done < "$TMP/r9u"
-	done < "$TMP/objs"
+	for variant in native m32; do
+		[ -f "$TMP/objs-$variant" ] || continue
+		while IFS="	" read -r o f; do
+			"$NMX" -P "$o" | awk '$2 ~ /^[A-TV-Z]$/ { print $1 }' \
+				| grep -vE '^gmtp_' > "$TMP/r9d" || true
+			while IFS= read -r sym; do
+				report R9-symbols "$f: defines $sym (portable symbols are gmtp_*)"
+			done < "$TMP/r9d"
+			"$NMX" -P "$o" | awk '$2 ~ /^[bBdDcCsSgG]$/ { print $1 }' > "$TMP/r9w"
+			while IFS= read -r sym; do
+				report R9-data "$f: defines writable data $sym (no global or static mutable state; use const tables)"
+			done < "$TMP/r9w"
+			"$NMX" -P "$o" | awk '$2 == "U" { print $1 }' \
+				| grep -vE '^(gmtp_hal_[A-Za-z_0-9]+|memcpy|memmove|memset|memcmp)$' \
+				| grep -vxF -f "$TMP/defined" > "$TMP/r9u" || true
+			while IFS= read -r sym; do
+				report R9-symbols "$f: needs $sym (allowed: gmtp_hal_*, portable objects, mem*)"
+			done < "$TMP/r9u"
+		done < "$TMP/objs-$variant"
+	done
 fi
 
 if [ "$fail" -ne 0 ]; then
@@ -240,4 +313,4 @@ if [ "$fail" -ne 0 ]; then
 fi
 nport=$(grep -c . "$TMP/portable")
 nhal=$(grep -c . "$TMP/hal")
-echo "core-hygiene: OK (core+transport: $nport files, hal: $nhal files)"
+echo "core-hygiene: OK (core+transport: $nport files, hal: $nhal files, -m32 pass: ${M32:-no})"

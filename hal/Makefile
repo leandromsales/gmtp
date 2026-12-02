@@ -12,6 +12,8 @@
 #   make -C hal hygiene           CI guard rules (tests/ci/check-core-hygiene.sh)
 #   make -C hal hygiene-selftest  the guard catches every rule on fixtures
 #                                 and passes the false-positive traps
+#   make -C hal mutation          (not in check) every violation() of the
+#                                 mock has a test that fails without it
 #
 # Compilers: CCS="gcc clang" and CXXS="g++ clang++" (default: those found).
 # Turn the sanitizers off with SAN= on hosts that lack them. The CI matrix
@@ -32,7 +34,7 @@ MOCKH := $(CURDIR)/mock/gmtp_hal_mock.h
 MOCK  := $(CURDIR)/mock/gmtp_hal_mock.c
 TEST  := $(ROOT)/tests/unit/hal/test_hal_mock.c
 
-.PHONY: check header-check test hygiene hygiene-selftest clean
+.PHONY: check header-check test hygiene hygiene-selftest mutation clean
 
 check: header-check test hygiene hygiene-selftest
 
@@ -70,6 +72,12 @@ hygiene-selftest:
 	@for c in $(CCS); do \
 		echo "hygiene-selftest with HYGIENE_CC=$$c"; \
 		HYGIENE_CC=$$c sh $(ROOT)/tests/ci/hygiene-selftest.sh || exit 1; \
+	done
+
+mutation:
+	@test -n "$(CCS)" || { echo "no gcc/clang found"; exit 1; }
+	@for c in $(CCS); do \
+		CC=$$c sh $(ROOT)/tests/unit/hal/mutation-check.sh $(ROOT) || exit 1; \
 	done
 
 clean:

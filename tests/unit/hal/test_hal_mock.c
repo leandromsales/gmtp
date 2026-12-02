@@ -11,6 +11,7 @@
 
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static int failures;
@@ -498,7 +499,8 @@ static void test_checksum(void)
 enum hook_mode {
 	HM_PASS, HM_DROP, HM_TAKE, HM_CONSUME_NO_TAKE, HM_TAKE_THEN_PASS,
 	HM_REWRITE, HM_BAD_L2, HM_FREE_BORROWED, HM_CB_BORROWED,
-	HM_UNREGISTER, HM_SLEEPY, HM_KEEP_COPY, HM_TX_TAKEN
+	HM_UNREGISTER, HM_SLEEPY, HM_KEEP_COPY, HM_TX_TAKEN,
+	HM_CUSTOM, HM_DELIVER_BORROWED
 };
 
 static struct {
@@ -508,6 +510,12 @@ static struct {
 	unsigned int calls;
 	void *cb_seen;
 	uint32_t valid_seen;
+	/* HM_CUSTOM: copy tmpl to out, return REPEAT repeat_left times,
+	 * then verdict. */
+	struct gmtp_hal_hook_out tmpl;
+	int verdict;
+	unsigned int repeat_left;
+	struct gmtp_mock_sock sock;
 } H;
 
 static enum gmtp_hal_verdict test_hook(void *arg,
@@ -582,6 +590,17 @@ static enum gmtp_hal_verdict test_hook(void *arg,
 		CHECK(gmtp_hal_pkt_take(pkt) == 0);
 		CHECK(gmtp_mock_tp_ops.tx(H.tp, pkt, &tx) == 0);
 		return GMTP_HAL_CONSUMED;
+	case HM_CUSTOM:
+		*out = H.tmpl;
+		if (H.repeat_left) {
+			H.repeat_left--;
+			return GMTP_HAL_REPEAT;
+		}
+		return (enum gmtp_hal_verdict)H.verdict;
+	case HM_DELIVER_BORROWED:
+		/* H3: a borrowed packet cannot be queued to the socket. */
+		CHECK(gmtp_mock_sock_ops.deliver(&H.sock, pkt) == GMTP_EINVAL);
+		return GMTP_HAL_PASS;
 	}
 	return GMTP_HAL_PASS;
 }
@@ -604,6 +623,23 @@ static enum gmtp_hal_verdict run(struct gmtp_mock_tp *tp,
 	return gmtp_mock_tp_run_hooks(tp, GMTP_HAL_HOOK_PRE_ROUTING, p, m);
 }
 
+/* Run a HM_CUSTOM hook once; the packet goes back to the stack. */
+static enum gmtp_hal_verdict run_custom(struct gmtp_mock_tp *tp, int verdict,
+		const struct gmtp_hal_hook_out *tmpl, unsigned int repeats,
+		const struct gmtp_hal_hook_meta *m)
+{
+	gmtp_hal_pkt_t *p = hook_pkt();
+	enum gmtp_hal_verdict v;
+
+	H.tmpl = *tmpl;
+	H.verdict = verdict;
+	H.repeat_left = repeats;
+	H.calls = 0;
+	v = run(tp, HM_CUSTOM, p, m);
+	gmtp_mock_stack_free(p);
+	return v;
+}
+
 static void test_transport(void)
 {
 	struct gmtp_mock_tp tp;
@@ -613,6 +649,7 @@ static void test_transport(void)
 	struct gmtp_hal_addr group = { .family = GMTP_HAL_AF_INET4 };
 	struct gmtp_hal_addr a;
 	gmtp_hal_pkt_t *pkt, *ref;
+	unsigned int v;
 
 	gmtp_mock_reset();
 	gmtp_mock_tp_init(&tp);
@@ -657,10 +694,33 @@ static void test_transport(void)
 	gmtp_mock_tp_clear(&tp);
 	CHECK(tp.ntx == 0 && gmtp_mock_live_allocs() == 0);
 
+	/* TX_F_L2_DST (output-inter.c:179): send to a stored link address. */
+	tx.flags = GMTP_HAL_TX_F_L2_DST;
+	tx.l2_len = 6;
+	memcpy(tx.l2_dst, "\x02\x00\x00\x00\x00\x09", 6);
+	pkt = gmtp_hal_pkt_alloc(ops->tx_headroom(&tp), 36, 0);
+	v = gmtp_mock_violations();
+	CHECK(ops->tx(&tp, pkt, &tx) == 0 && tp.ntx == 1);
+	CHECK(gmtp_mock_violations() == v);
+	CHECK((tp.tx[0].meta.flags & GMTP_HAL_TX_F_L2_DST) &&
+	      tp.tx[0].meta.l2_len == 6 && tp.tx[0].meta.l2_dst[5] == 9);
+	tx.l2_len = 0;                            /* bad length */
+	pkt = gmtp_hal_pkt_alloc(ops->tx_headroom(&tp), 36, 0);
+	CHECK(ops->tx(&tp, pkt, &tx) == 0);
+	CHECK_VIOLATION(v, "L2_DST");
+	tx.l2_len = GMTP_HAL_LLADDR_MAX + 1;
+	pkt = gmtp_hal_pkt_alloc(ops->tx_headroom(&tp), 36, 0);
+	CHECK(ops->tx(&tp, pkt, &tx) == 0);
+	CHECK(gmtp_mock_violations() == v + 2);
+	tx.flags = 0;
+	tx.l2_len = 0;
+	gmtp_mock_tp_clear(&tp);
+	CHECK(gmtp_mock_live_allocs() == 0);
+
 	CHECK(ops->mcast_join(&tp, &group, 1) == 0 && tp.mcast_groups == 1);
 	CHECK(ops->mcast_leave(&tp, &group, 1) == 0);
 	CHECK(ops->mcast_leave(&tp, &group, 1) == GMTP_ENOENT);
-	CHECK(gmtp_mock_violations() == 1);
+	CHECK(gmtp_mock_violations() == 3);   /* ref_pkt + two L2_DST */
 }
 
 static void test_hooks(void)
@@ -706,10 +766,14 @@ static void test_hooks(void)
 	CHECK(run(&tp, HM_DROP, p, &m) == GMTP_HAL_DROP);
 	CHECK(gmtp_mock_live_allocs() == 0);
 
-	/* CONSUMED after take(): core owns it, CB available and zeroed. */
+	/* CONSUMED after take(): core owns it, CB available and zeroed even
+	 * though the stack had dirtied it (P5). */
 	p = hook_pkt();
+	memset(gmtp_hal_pkt_cb(p), 0xaa, GMTP_HAL_PKT_CB_SIZE);
 	CHECK(run(&tp, HM_TAKE, p, &m) == GMTP_HAL_CONSUMED && H.kept == p);
-	CHECK(H.cb_seen != NULL && ((uint8_t *)H.cb_seen)[0] == 0);
+	CHECK(H.cb_seen != NULL);
+	for (unsigned int i = 0; H.cb_seen && i < GMTP_HAL_PKT_CB_SIZE; i++)
+		CHECK(((uint8_t *)H.cb_seen)[i] == 0);
 	gmtp_hal_pkt_free(p);
 
 	/* take() and send inside the hook, then CONSUMED. */
@@ -747,6 +811,150 @@ static void test_hooks(void)
 	CHECK(strstr(gmtp_mock_last_violation(), "H5") != NULL);
 	gmtp_mock_stack_free(p);
 	m.valid = GMTP_HAL_HM_V_TTL | GMTP_HAL_HM_V_L2;
+
+	/* ---- every in-place change of gmtp-inter/{input,output}-inter.c ---- */
+	{
+		struct gmtp_hal_hook_out t;
+		static const uint8_t mac[6] = { 2, 0, 0, 0, 0, 7 };
+
+		m.valid = GMTP_HAL_HM_V_TTL | GMTP_HAL_HM_V_L2 |
+			  GMTP_HAL_HM_V_ENCAP;
+		m.l2_len = 6;
+
+		/* output-inter.c:40-43: iph->saddr := my_addr, ttl 64. */
+		memset(&t, 0, sizeof(t));
+		t.rewrite = GMTP_HAL_RW_SRC_ADDR | GMTP_HAL_RW_TTL;
+		t.src = m.src;
+		t.src.bytes[3] = 9;
+		t.ttl = 64;
+		v = gmtp_mock_violations();
+		tp.rewrites = 0;
+		CHECK(run_custom(&tp, GMTP_HAL_PASS_REWRITTEN, &t, 0, &m) ==
+		      GMTP_HAL_PASS_REWRITTEN);
+		CHECK(gmtp_mock_violations() == v && tp.rewrites == 1);
+		CHECK(tp.last_rewrite.rewrite == t.rewrite &&
+		      tp.last_rewrite.src.bytes[3] == 9);
+
+		/* output-inter.c:318: swap(iph->saddr, iph->daddr). */
+		memset(&t, 0, sizeof(t));
+		t.rewrite = GMTP_HAL_RW_SRC_ADDR | GMTP_HAL_RW_DST_ADDR;
+		t.src = m.dst;
+		t.dst = m.src;
+		CHECK(run_custom(&tp, GMTP_HAL_PASS_REWRITTEN, &t, 0, &m) ==
+		      GMTP_HAL_PASS_REWRITTEN);
+		CHECK(gmtp_mock_violations() == v);
+		CHECK(tp.last_rewrite.src.bytes[3] == 2 &&
+		      tp.last_rewrite.dst.bytes[3] == 1);
+
+		/* input-inter.c:482: eth->h_dest := stored MAC. */
+		memset(&t, 0, sizeof(t));
+		t.rewrite = GMTP_HAL_RW_L2;
+		t.l2 = GMTP_HAL_L2_SET_DST;
+		t.l2_len = 6;
+		memcpy(t.l2_dst, mac, 6);
+		CHECK(run_custom(&tp, GMTP_HAL_PASS_REWRITTEN, &t, 0, &m) ==
+		      GMTP_HAL_PASS_REWRITTEN);
+		CHECK(gmtp_mock_violations() == v);
+		CHECK(tp.last_rewrite.l2 == GMTP_HAL_L2_SET_DST &&
+		      tp.last_rewrite.l2_len == 6 &&
+		      memcmp(tp.last_rewrite.l2_dst, mac, 6) == 0);
+
+		/* input-inter.c:769: skb->dev := entry->dev_out. */
+		memset(&t, 0, sizeof(t));
+		t.rewrite = GMTP_HAL_RW_OIF;
+		t.ifindex_out = 3;
+		CHECK(run_custom(&tp, GMTP_HAL_PASS_REWRITTEN, &t, 0, &m) ==
+		      GMTP_HAL_PASS_REWRITTEN);
+		CHECK(gmtp_mock_violations() == v);
+		CHECK(tp.last_rewrite.ifindex_out == 3);
+
+		/* output-inter.c:391/410: NF_REPEAT, here after two rewrites. */
+		memset(&t, 0, sizeof(t));
+		t.rewrite = GMTP_HAL_RW_TTL;
+		t.ttl = 64;
+		tp.rewrites = 0;
+		tp.repeats = 0;
+		CHECK(run_custom(&tp, GMTP_HAL_PASS_REWRITTEN, &t, 2, &m) ==
+		      GMTP_HAL_PASS_REWRITTEN);
+		CHECK(H.calls == 3 && tp.repeats == 2 && tp.rewrites == 3);
+		CHECK(gmtp_mock_violations() == v);
+		memset(&t, 0, sizeof(t));
+		CHECK(run_custom(&tp, GMTP_HAL_PASS, &t, 3, &m) ==
+		      GMTP_HAL_PASS);                    /* plain repeat */
+		CHECK(H.calls == 4 && gmtp_mock_violations() == v);
+
+		/* H6: a hook that never stops repeating is cut off. */
+		CHECK(run_custom(&tp, GMTP_HAL_PASS, &t,
+				 GMTP_HAL_REPEAT_MAX + 5, &m) == GMTP_HAL_PASS);
+		CHECK_VIOLATION(v, "H6");
+		CHECK(H.calls == GMTP_HAL_REPEAT_MAX + 1);
+
+		/* H5 negatives, one violation each. */
+		v = gmtp_mock_violations();
+		memset(&t, 0, sizeof(t));
+		t.rewrite = 1u << 20;                    /* unknown flag */
+		(void)run_custom(&tp, GMTP_HAL_PASS_REWRITTEN, &t, 0, &m);
+		CHECK_VIOLATION(v, "unknown rewrite flag");
+
+		v = gmtp_mock_violations();
+		memset(&t, 0, sizeof(t));
+		t.rewrite = GMTP_HAL_RW_TTL;             /* verdict PASS */
+		t.ttl = 64;
+		(void)run_custom(&tp, GMTP_HAL_PASS, &t, 0, &m);
+		CHECK_VIOLATION(v, "without PASS_REWRITTEN");
+
+		v = gmtp_mock_violations();
+		memset(&t, 0, sizeof(t));
+		t.rewrite = GMTP_HAL_RW_DST_ADDR;        /* IPv6 on IPv4 */
+		t.dst.family = GMTP_HAL_AF_INET6;
+		(void)run_custom(&tp, GMTP_HAL_PASS_REWRITTEN, &t, 0, &m);
+		CHECK_VIOLATION(v, "destination of another family");
+
+		v = gmtp_mock_violations();
+		memset(&t, 0, sizeof(t));
+		t.rewrite = GMTP_HAL_RW_SRC_ADDR;
+		t.src.family = GMTP_HAL_AF_INET6;
+		(void)run_custom(&tp, GMTP_HAL_PASS_REWRITTEN, &t, 0, &m);
+		CHECK_VIOLATION(v, "source of another family");
+
+		v = gmtp_mock_violations();
+		memset(&t, 0, sizeof(t));
+		t.rewrite = GMTP_HAL_RW_L2;
+		t.l2 = GMTP_HAL_L2_SET_DST;              /* l2_len 0 */
+		(void)run_custom(&tp, GMTP_HAL_PASS_REWRITTEN, &t, 0, &m);
+		CHECK_VIOLATION(v, "bad address length");
+		v = gmtp_mock_violations();
+		t.l2_len = GMTP_HAL_LLADDR_MAX + 1;
+		(void)run_custom(&tp, GMTP_HAL_PASS_REWRITTEN, &t, 0, &m);
+		CHECK_VIOLATION(v, "bad address length");
+
+		v = gmtp_mock_violations();
+		memset(&t, 0, sizeof(t));
+		t.rewrite = GMTP_HAL_RW_L2;
+		t.l2 = 9;                                /* not an action */
+		(void)run_custom(&tp, GMTP_HAL_PASS_REWRITTEN, &t, 0, &m);
+		CHECK_VIOLATION(v, "H5: L2");
+
+		v = gmtp_mock_violations();
+		memset(&t, 0, sizeof(t));
+		t.rewrite = GMTP_HAL_RW_OIF;             /* ifindex 0 */
+		(void)run_custom(&tp, GMTP_HAL_PASS_REWRITTEN, &t, 0, &m);
+		CHECK_VIOLATION(v, "ifindex 0");
+
+		v = gmtp_mock_violations();
+		memset(&t, 0, sizeof(t));
+		(void)run_custom(&tp, 77, &t, 0, &m);    /* not a verdict */
+		CHECK_VIOLATION(v, "unknown hook verdict");
+
+		m.valid = GMTP_HAL_HM_V_TTL | GMTP_HAL_HM_V_L2;
+	}
+
+	/* H3: deliver of a borrowed packet to the socket is refused. */
+	p = hook_pkt();
+	v = gmtp_mock_violations();
+	CHECK(run(&tp, HM_DELIVER_BORROWED, p, &m) == GMTP_HAL_PASS);
+	CHECK_VIOLATION(v, "deliver of a borrowed");
+	gmtp_mock_stack_free(p);
 
 	/* H3: CONSUMED without take(). */
 	p = hook_pkt();
@@ -821,6 +1029,111 @@ static void test_hooks(void)
 }
 
 /* ---------------------------------------------------------------- */
+/* Misuse of destroy, lock and free is flagged (ADR 6.14).            */
+static gmtp_hal_timer_t *self_destroy_timer;
+static gmtp_hal_work_t *self_destroy_work;
+
+static void timer_destroys_self(gmtp_hal_timer_t *t, void *arg)
+{
+	(void)arg;
+	gmtp_hal_timer_destroy(t);
+	self_destroy_timer = t;
+}
+
+static void work_destroys_self(gmtp_hal_work_t *w, void *arg)
+{
+	(void)arg;
+	gmtp_hal_work_destroy(w);
+	self_destroy_work = w;
+}
+
+static void test_misuse(void)
+{
+	gmtp_hal_timer_t t, t2;
+	gmtp_hal_work_t w, w2;
+	gmtp_hal_lock_t l, l2;
+	gmtp_hal_cache_t *c;
+	uint8_t *raw;
+	void *obj;
+	unsigned int v;
+
+	gmtp_mock_reset();
+
+	/* timer_arm on a timer that was never initialised. */
+	memset(&t, 0, sizeof(t));
+	gmtp_hal_timer_arm(&t, 1);
+	CHECK_VIOLATION(0, "uninitialised timer");
+	CHECK(gmtp_mock_timers_pending() == 0);
+
+	/* timer_destroy of a pending timer. */
+	CHECK(gmtp_hal_timer_init(&t, record_cb, NULL) == 0);
+	gmtp_hal_timer_arm(&t, MS(5));
+	v = gmtp_mock_violations();
+	gmtp_hal_timer_destroy(&t);
+	CHECK_VIOLATION(v, "pending timer");
+
+	/* timer_destroy from the timer's own callback. */
+	CHECK(gmtp_hal_timer_init(&t2, timer_destroys_self, NULL) == 0);
+	gmtp_hal_timer_arm(&t2, 1);
+	v = gmtp_mock_violations();
+	gmtp_mock_advance_ns(1);
+	CHECK_VIOLATION(v, "own callback");
+	CHECK(self_destroy_timer == &t2);
+
+	/* work_destroy of queued work. */
+	CHECK(gmtp_hal_work_init(&w, work_fn_unused, NULL) == 0);
+	CHECK(gmtp_hal_work_queue(&w));
+	v = gmtp_mock_violations();
+	gmtp_hal_work_destroy(&w);
+	CHECK_VIOLATION(v, "queued work");
+
+	/* work_destroy from the work's own callback. */
+	CHECK(gmtp_hal_work_init(&w2, work_destroys_self, NULL) == 0);
+	CHECK(gmtp_hal_work_queue(&w2));
+	v = gmtp_mock_violations();
+	CHECK(gmtp_mock_run_work() == 1);
+	CHECK_VIOLATION(v, "own callback");
+	CHECK(self_destroy_work == &w2);
+
+	/* cache_destroy with live objects (the object is freed directly:
+	 * the cache is gone). */
+	c = gmtp_hal_cache_create("live", 16);
+	CHECK(c != NULL);
+	obj = gmtp_hal_cache_alloc(c, 0);
+	CHECK(obj != NULL);
+	v = gmtp_mock_violations();
+	gmtp_hal_cache_destroy(c);
+	CHECK_VIOLATION(v, "live objects");
+	gmtp_hal_free(obj);
+	CHECK(gmtp_mock_live_allocs() == 0);
+
+	/* Locks: unlock of a free lock, lock of an uninitialised lock,
+	 * destroy of a held lock. */
+	CHECK(gmtp_hal_lock_init(&l) == 0);
+	v = gmtp_mock_violations();
+	gmtp_hal_unlock(&l);
+	CHECK_VIOLATION(v, "not held");
+	memset(&l2, 0, sizeof(l2));
+	v = gmtp_mock_violations();
+	gmtp_hal_lock(&l2);
+	CHECK_VIOLATION(v, "uninitialised lock");
+	CHECK(gmtp_mock_locks_held() == 0);
+	gmtp_hal_lock(&l);
+	v = gmtp_mock_violations();
+	gmtp_hal_lock_destroy(&l);
+	CHECK_VIOLATION(v, "held lock");
+
+	/* gmtp_hal_free of memory that did not come from gmtp_hal_alloc
+	 * (zeroed, so the header word before it is not the magic value). */
+	raw = calloc(1, 256);
+	CHECK(raw != NULL);
+	v = gmtp_mock_violations();
+	gmtp_hal_free(raw + 128);
+	CHECK_VIOLATION(v, "not from gmtp_hal_alloc");
+	free(raw);
+}
+
+/* ---------------------------------------------------------------- */
 static void test_sock_upcalls(void)
 {
 	struct gmtp_mock_sock s = { .rcvbuf_limit = 10 };
@@ -852,16 +1165,20 @@ static void test_sock_upcalls(void)
 	CHECK(ops->enter(&s) == 0);
 	ops->error(&s, 5);                        /* not a gmtp_err */
 	CHECK_VIOLATION(2, "gmtp_err");
+	ops->state_change(&s, (enum gmtp_hal_sock_state)99); /* not a state */
+	CHECK_VIOLATION(3, "sock_state");
 	(void)ops->enter(&s);                     /* S1: nested */
-	CHECK_VIOLATION(3, "S1");
+	CHECK_VIOLATION(4, "S1");
 	ops->exit(&s);
 	ops->exit(&s);                            /* exit without enter */
-	CHECK_VIOLATION(4, "exit()");
+	CHECK_VIOLATION(5, "exit()");
 
 	gmtp_hal_lock_init(&l);
 	gmtp_hal_lock(&l);
 	(void)ops->enter(&s);                     /* L3: lock order */
-	CHECK_VIOLATION(5, "L3");
+	CHECK_VIOLATION(6, "L3");
+	ops->readable(&s);                        /* L2/S3: upcall under lock */
+	CHECK_VIOLATION(7, "L2/S3");
 	ops->exit(&s);
 	gmtp_hal_unlock(&l);
 	gmtp_hal_lock_destroy(&l);
@@ -881,6 +1198,7 @@ int main(void)
 	test_checksum();
 	test_transport();
 	test_hooks();
+	test_misuse();
 	test_sock_upcalls();
 	if (failures) {
 		fprintf(stderr, "%d check(s) failed\n", failures);

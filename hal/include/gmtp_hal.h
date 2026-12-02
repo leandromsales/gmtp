@@ -244,7 +244,7 @@ uint64_t gmtp_hal_div64_u64(uint64_t a, uint64_t b);
  */
 typedef void (*gmtp_hal_timer_fn)(gmtp_hal_timer_t *timer, void *arg);
 
-/* [any] Prepare an embedded timer. Returns 0 or GMTP_ENOMEM; an adapter
+/* [any] Prepare an embedded timer. Returns GMTP_OK or GMTP_ENOMEM; an adapter
  * that detects a T6 violation returns GMTP_EINVAL (the mock does). */
 int gmtp_hal_timer_init(gmtp_hal_timer_t *timer, gmtp_hal_timer_fn fn,
 			void *arg);
@@ -312,7 +312,7 @@ void gmtp_hal_cache_free(gmtp_hal_cache_t *cache, void *obj); /* [any] */
  *   L4  On a port without GMTP_HAL_CAP_THREADS the functions may be
  *       no-ops.
  */
-int gmtp_hal_lock_init(gmtp_hal_lock_t *lock);   /* [any] 0 or ENOMEM */
+int gmtp_hal_lock_init(gmtp_hal_lock_t *lock);   /* [any] GMTP_OK or GMTP_ENOMEM */
 void gmtp_hal_lock_destroy(gmtp_hal_lock_t *lock); /* [any] not held */
 void gmtp_hal_lock(gmtp_hal_lock_t *lock);       /* [atomic] */
 void gmtp_hal_unlock(gmtp_hal_lock_t *lock);     /* [atomic] */
@@ -350,7 +350,7 @@ bool gmtp_hal_atomic32_cas(gmtp_hal_atomic32_t *a, uint32_t expected,
  */
 typedef void (*gmtp_hal_work_fn)(gmtp_hal_work_t *work, void *arg);
 
-/* [any] 0 or GMTP_ENOMEM (GMTP_EINVAL on a detected T6 violation). */
+/* [any] GMTP_OK or GMTP_ENOMEM (GMTP_EINVAL on a detected T6 violation). */
 int gmtp_hal_work_init(gmtp_hal_work_t *work, gmtp_hal_work_fn fn,
 		       void *arg);
 /* [any] Queue; false if it was already queued and has not started. */
@@ -398,7 +398,7 @@ uint32_t gmtp_hal_initial_seq(const struct gmtp_hal_addr *local,
  * Linux code hashes up to ten interface MAC addresses with MD5
  * (gmtp_build_relay_id in proto.c) and falls back to random bytes; the
  * algorithm is being fixed in issue #14, so the HAL only fixes the
- * length and the stability requirement. 0 or a negative gmtp_err.
+ * length and the stability requirement. GMTP_OK or a negative gmtp_err.
  */
 int gmtp_hal_node_id(uint8_t out[GMTP_HAL_NODE_ID_LEN]);
 
@@ -493,7 +493,7 @@ uint8_t *gmtp_hal_pkt_make_writable(gmtp_hal_pkt_t *pkt, size_t n,
 /*
  * Inside a hook only: take ownership of the borrowed pkt. The CB becomes
  * available and is zeroed. After take() the hook MUST return
- * GMTP_HAL_CONSUMED (H3). Returns 0, or GMTP_EINVAL if pkt is not the
+ * GMTP_HAL_CONSUMED (H3). Returns GMTP_OK, or GMTP_EINVAL if pkt is not the
  * packet borrowed by the running hook.
  */
 int gmtp_hal_pkt_take(gmtp_hal_pkt_t *pkt);
@@ -510,7 +510,7 @@ uint8_t *gmtp_hal_pkt_pull(gmtp_hal_pkt_t *pkt, size_t n); /* strip front */
 uint8_t *gmtp_hal_pkt_put(gmtp_hal_pkt_t *pkt, size_t n);  /* append */
 int gmtp_hal_pkt_trim(gmtp_hal_pkt_t *pkt, size_t len);    /* cut to len */
 
-/* 0 or GMTP_EINVAL (out of bounds; copy_in also on non-private bytes). */
+/* GMTP_OK or GMTP_EINVAL (out of bounds; copy_in also on non-private bytes). */
 int gmtp_hal_pkt_copy_out(const gmtp_hal_pkt_t *pkt, size_t offset,
 			  void *dst, size_t len);
 int gmtp_hal_pkt_copy_in(gmtp_hal_pkt_t *pkt, size_t offset,
@@ -599,9 +599,15 @@ enum gmtp_hal_tx_dir {
 	GMTP_HAL_TX_DIR_LOCAL      /* loop to the local host */
 };
 
+/* Longest link-layer address a hook or tx() can read or write (Ethernet: 6). */
+#define GMTP_HAL_LLADDR_MAX 8
+
 #define GMTP_HAL_TX_F_NONLOCAL_SRC (1u << 0) /* keep src (relay rewrite) */
 #define GMTP_HAL_TX_F_CSUM_PARTIAL (1u << 1) /* let offload finish csum */
 #define GMTP_HAL_TX_F_MCAST        (1u << 2)
+/* Link-layer destination := l2_dst[0..l2_len-1] (needs TP_CAP_L2_REUSE);
+ * gmtp-inter/output-inter.c:179,367 send a copy to relay->mac_addr. */
+#define GMTP_HAL_TX_F_L2_DST       (1u << 3)
 
 struct gmtp_hal_tx_meta {
 	struct gmtp_hal_addr src;   /* AF_UNSPEC: chosen by the route */
@@ -613,6 +619,8 @@ struct gmtp_hal_tx_meta {
 	uint16_t reserved;
 	uint32_t ifindex;           /* 0: chosen by the route */
 	uint32_t flags;             /* GMTP_HAL_TX_F_* */
+	uint8_t l2_len;             /* TX_F_L2_DST: 1..GMTP_HAL_LLADDR_MAX */
+	uint8_t l2_dst[GMTP_HAL_LLADDR_MAX];
 	/*
 	 * For dir != ROUTE, else NULL. Borrowed for the duration of tx()
 	 * only: the adapter reads the link-layer data it needs before tx()
@@ -642,8 +650,21 @@ enum gmtp_hal_verdict {
 	GMTP_HAL_DROP = 1,     /* NF_DROP, PFIL_DROPPED; adapter frees pkt */
 	GMTP_HAL_CONSUMED = 2, /* NF_STOLEN, PFIL_CONSUMED, WFP absorb;
 				* the core took pkt with gmtp_hal_pkt_take() */
-	GMTP_HAL_PASS_REWRITTEN = 3 /* apply gmtp_hal_hook_out, then PASS */
+	GMTP_HAL_PASS_REWRITTEN = 3, /* apply gmtp_hal_hook_out, then PASS */
+	/*
+	 * Apply gmtp_hal_hook_out (if any rewrite is set), then call the same
+	 * hook again with the same packet. Replaces NF_REPEAT of
+	 * gmtp-inter/output-inter.c. The adapter loops itself: current
+	 * mainline nf_hook_slow() has no NF_REPEAT case (WARN_ON_ONCE, the
+	 * packet is neither passed nor freed), so the Linux adapter must not
+	 * return NF_REPEAT to the stack. The core must end every repetition
+	 * chain with another verdict (H6).
+	 */
+	GMTP_HAL_REPEAT = 4
 };
+
+/* Most consecutive GMTP_HAL_REPEAT verdicts for one packet at one hook. */
+#define GMTP_HAL_REPEAT_MAX 16
 
 /*
  * Metadata of a hooked packet. Unlike rx_meta it describes a packet in
@@ -655,7 +676,10 @@ enum gmtp_hal_verdict {
  *   ttl          every point where the IP header is visible
  *   encap ports  UDP transports
  *   L2           a link-layer header is attached (PRE_ROUTING/LOCAL_IN on
- *                Ethernet), so GMTP_HAL_RW_L2 can be honoured
+ *                Ethernet), so GMTP_HAL_RW_L2 can be honoured; l2_len,
+ *                l2_src and l2_dst hold the frame's link-layer addresses
+ *                (input-inter.c stores eth->h_source of REQUEST, REGISTER
+ *                and ROUTE_NOTIFY frames and later sends to it)
  */
 #define GMTP_HAL_HM_V_TTL         (1u << 0)
 #define GMTP_HAL_HM_V_IFINDEX_IN  (1u << 1)
@@ -674,31 +698,52 @@ struct gmtp_hal_hook_meta {
 	uint32_t ifindex_in;
 	uint32_t ifindex_out;
 	uint32_t flags;        /* GMTP_HAL_RX_F_MCAST, _LOCAL_DST if known */
+	uint8_t l2_len;        /* valid with HM_V_L2: bytes used below */
+	uint8_t l2_src[GMTP_HAL_LLADDR_MAX];
+	uint8_t l2_dst[GMTP_HAL_LLADDR_MAX];
 };
 
 /*
- * In-place rewrite requested with GMTP_HAL_PASS_REWRITTEN. Today the relay
- * rewrites hooked packets and lets them continue (gmtp-inter/
- * input-inter.c: TTL 64 + ip_send_check() + a link-layer address copy
- * before NF_ACCEPT; destination address and GMTP dport rewritten in
- * jump_over_gmtp_intra()). Changes to GMTP header bytes are made by the
- * core itself after gmtp_hal_pkt_make_writable(); changes to headers the
- * core does not own (IP, UDP, link layer) are described here and applied
- * by the adapter, which then fixes the IP header checksum (and the UDP
- * checksum of an encapsulated packet) and continues as for PASS.
+ * In-place rewrite requested with GMTP_HAL_PASS_REWRITTEN (or REPEAT).
+ * Today the relay rewrites hooked packets and lets them continue
+ * (gmtp-inter/{input,output}-inter.c); the mutations it performs are:
+ *   IP source address     iph->saddr := entry->my_addr, also
+ *                         swap(saddr, daddr)               RW_SRC_ADDR+DST
+ *   IP destination        iph->daddr := client/channel addr RW_DST_ADDR
+ *   IP TTL                iph->ttl := 64                    RW_TTL
+ *   L2 source             h_source := h_dest                L2_SRC_FROM_DST
+ *   L2 destination        h_dest := stored MAC              L2_SET_DST
+ *   egress device         skb->dev := entry->dev_out        RW_OIF
+ *   GMTP dport, sport...  the core's own bytes (below)
+ * Changes to GMTP header bytes are made by the core itself after
+ * gmtp_hal_pkt_make_writable(); changes to headers the core does not own
+ * (IP, UDP, link layer, device) are described here and applied by the
+ * adapter, which then derives the IP total length (and UDP length) from the
+ * packet handle's length (the core may have changed it with put/trim),
+ * fixes the IP header checksum and the UDP checksum of an encapsulated
+ * packet, and continues as for PASS. Fields are read only when their
+ * GMTP_HAL_RW_* bit is set; the struct is zeroed before every call.
+ * Not covered in 0.2: reading the interface's own link-layer address
+ * (skb->dev->dev_addr, input-inter.c:481, output-inter.c:37).
  */
 #define GMTP_HAL_RW_DST_ADDR    (1u << 0) /* IP destination := dst */
 #define GMTP_HAL_RW_TTL         (1u << 1) /* IPv4 TTL / hop limit := ttl */
 #define GMTP_HAL_RW_ENCAP_DPORT (1u << 2) /* UDP dst port := encap_dport */
 #define GMTP_HAL_RW_L2          (1u << 3) /* apply l2 (needs HM_V_L2) */
+#define GMTP_HAL_RW_SRC_ADDR    (1u << 4) /* IP source := src */
+#define GMTP_HAL_RW_OIF         (1u << 5) /* egress device := ifindex_out */
 
 enum gmtp_hal_l2_action {
 	GMTP_HAL_L2_KEEP = 0,         /* leave the link-layer header alone */
 	GMTP_HAL_L2_SRC_FROM_DST = 1, /* source := destination address, as
 				       * input-inter.c does with
 				       * ether_addr_copy(h_source, h_dest) */
-	GMTP_HAL_L2_SWAP = 2          /* swap source and destination
+	GMTP_HAL_L2_SWAP = 2,         /* swap source and destination
 				       * (send back to the link-layer peer) */
+	GMTP_HAL_L2_SET_DST = 3       /* destination := l2_dst[0..l2_len-1],
+				       * a stored address, as in
+				       * ether_addr_copy(eth->h_dest,
+				       * entry->request_mac_addr) */
 };
 
 struct gmtp_hal_hook_out {
@@ -707,6 +752,10 @@ struct gmtp_hal_hook_out {
 	uint8_t l2;            /* enum gmtp_hal_l2_action */
 	uint16_t encap_dport;
 	struct gmtp_hal_addr dst;
+	struct gmtp_hal_addr src;      /* RW_SRC_ADDR; same family as meta */
+	uint32_t ifindex_out;          /* RW_OIF; nonzero */
+	uint8_t l2_len;                /* L2_SET_DST: 1..GMTP_HAL_LLADDR_MAX */
+	uint8_t l2_dst[GMTP_HAL_LLADDR_MAX];
 };
 
 /*
@@ -719,7 +768,8 @@ struct gmtp_hal_hook_out {
  *       hooks, adding synchronize_net() if needed; verified in #71.)
  *   H2  meta is valid only during the call and only for the fields whose
  *       valid bit is set; the core copies what it needs.
- *   H3  pkt is borrowed. PASS, PASS_REWRITTEN and DROP leave ownership
+ *   H3  pkt is borrowed (also across REPEAT). PASS, PASS_REWRITTEN and
+ *       DROP leave ownership
  *       with the adapter (which frees the packet on DROP): the core must
  *       not free, send, queue or keep pkt or any pointer into it after
  *       returning; to keep data it uses copy_out(), copy() or clone()
@@ -737,6 +787,11 @@ struct gmtp_hal_hook_out {
  *       cannot modify a packet in transit (Windows WFP) implements it by
  *       cloning, rewriting and re-injecting the clone, then absorbing the
  *       original (FWPS_CLASSIFY_OUT_FLAG_ABSORB).
+ *   H6  REPEAT calls the same hook again with the same packet (after
+ *       applying out, if any); the hook MUST return another verdict
+ *       within GMTP_HAL_REPEAT_MAX repetitions. REPEAT, like
+ *       PASS_REWRITTEN, needs GMTP_HAL_TP_CAP_HOOK_REWRITE only when it
+ *       carries a rewrite.
  */
 typedef enum gmtp_hal_verdict (*gmtp_hal_hook_fn)(
 	void *arg, enum gmtp_hal_hook_point point, gmtp_hal_pkt_t *pkt,
@@ -817,7 +872,7 @@ struct gmtp_hal_sock_ops {
 	uint32_t version;  /* GMTP_HAL_VERSION */
 	uint32_t size;     /* sizeof(struct gmtp_hal_sock_ops) */
 
-	int (*enter)(void *sk);             /* [atomic] 0 or GMTP_EBUSY */
+	int (*enter)(void *sk);             /* [atomic] GMTP_OK or GMTP_EBUSY */
 	void (*exit)(void *sk);             /* [atomic] */
 	/* [atomic] Queue payload for the application; consumes pkt. Data
 	 * starts at the payload. GMTP_ENOBUFS when the buffer is full. */

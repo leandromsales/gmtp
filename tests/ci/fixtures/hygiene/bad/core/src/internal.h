@@ -1,0 +1,7 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+#ifndef GMTP_FIXTURE_INTERNAL_H
+#define GMTP_FIXTURE_INTERNAL_H
+
+#define GMTP_FIXTURE_INTERNAL 1
+
+#endif /* GMTP_FIXTURE_INTERNAL_H */

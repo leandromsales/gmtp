@@ -27,6 +27,10 @@ void gmtp_fx_copy(struct gmtp_fx_big *d, const struct gmtp_fx_big *src);
 
 static const char gmtp_fx_msg[] = "kfree(skb) and jiffies in a string";
 
+/* A const table of function pointers is not mutable state (R9-data). */
+static void gmtp_fx_noop(void *p) { (void)p; }
+static const struct gmtp_fx_ops gmtp_fx_table = { gmtp_fx_noop, 1 };
+
 int gmtp_fx_step(struct gmtp_fx_state *s, int ev)
 {
 	int r = 0;
@@ -43,7 +47,7 @@ int gmtp_fx_step(struct gmtp_fx_state *s, int ev)
 	s->inl.free(s);
 	r += (int)gmtp_hal_caps();
 out:
-	return r + gmtp_fx_msg[0] + '"';
+	return r + gmtp_fx_msg[0] + '"' + gmtp_fx_table.width;
 }
 
 void gmtp_fx_copy(struct gmtp_fx_big *d, const struct gmtp_fx_big *src)

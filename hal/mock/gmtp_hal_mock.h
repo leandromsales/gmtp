@@ -24,7 +24,10 @@
  *            take(); CONSUMED without take(); use of a packet after the
  *            hook returned PASS/PASS_REWRITTEN/DROP
  *   H1       hook_unregister() from a hook
- *   H5       PASS_REWRITTEN rewrites that the metadata does not allow
+ *   H5       rewrites that the metadata does not allow, or that come
+ *            without PASS_REWRITTEN/REPEAT
+ *   H6       more than GMTP_HAL_REPEAT_MAX consecutive REPEAT verdicts
+ *   tx       TX_F_L2_DST with a bad address length; dir without ref_pkt
  *   S1, S3   nested enter(); upcalls outside enter()/exit(); L3 order
  *   C2       (by construction: the mock's partial sum records parity)
  */
@@ -116,7 +119,8 @@ struct gmtp_mock_tp {
 		void *arg;
 	} hooks[GMTP_MOCK_HOOK_MAX];
 	unsigned int hook_calls;
-	unsigned int rewrites;              /* PASS_REWRITTEN verdicts */
+	unsigned int rewrites;              /* PASS_REWRITTEN/REPEAT with a rewrite */
+	unsigned int repeats;               /* REPEAT verdicts */
 	struct gmtp_hal_hook_out last_rewrite;
 };
 
@@ -127,6 +131,7 @@ void gmtp_mock_tp_clear(struct gmtp_mock_tp *tp); /* free captured pkts */
 /*
  * Emulate the stack: run the hooks registered for point, in [atomic]
  * context, with pkt borrowed; the first verdict other than PASS wins.
+ * REPEAT calls the same hook again (at most GMTP_HAL_REPEAT_MAX times).
  * Frees pkt on DROP, as the adapter contract requires. On PASS and
  * PASS_REWRITTEN the packet goes back to the test (see above); for
  * PASS_REWRITTEN the requested rewrite is recorded in tp->last_rewrite.
