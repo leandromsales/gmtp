@@ -23,7 +23,7 @@ Then open the app, enter `server:port`, the relay's multicast group and the flow
 ## Security model
 - The permission policies are explicit and limited to `self`; no data leaves the LAN unless you point the app elsewhere.
 - Only private-network destinations are reachable without `direct-sockets-private` being granted by the manifest.
-- Raw IP protocol 100/254 is **not** reachable from a browser; the IWA uses the UDP encapsulation of #62.
+- Raw IP protocol 100 is **not** reachable from a browser; the IWA uses the UDP encapsulation of #62.
 - Signing keys stay outside the repository.
 
 ## Tests

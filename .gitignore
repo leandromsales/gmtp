@@ -71,3 +71,6 @@ linux/ns3/old/linux-net-nuse-tazaki-latest/
 # Documentation site build output (mkdocs.yml site_dir)
 /site-build/
 /.venv-docs/
+
+# Test, CI and fuzz build output (tests/README.md)
+/out/

@@ -1,0 +1,6 @@
+# GMTP ROUTE_NOTIFY captured from the Linux kernel GMTP
+# source: runD/segA-server.pcap frame 37
+# ip_proto: 254 gmtp_len_on_wire: 58 kept: 58
+# expect: version=1 type=5 hdrlen=58 server_rtt=64 pull=0 relay=1 sport=57944 dport=5001 seq=952825085 transm_r=12500000 flowname=31323334353637383132333435363738 ucc_type=0 nrelays=1
+ip: 4500004e0000000040fe639c0a0a01010a0a0102
+gmtp: 15003a004020e25813890000fdf4ca3820bcbe00313233343536373831323334353637380001bd1da0cdae78757a5528c0e8e50141b30a0a0101

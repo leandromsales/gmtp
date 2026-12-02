@@ -49,8 +49,13 @@ nav:
       - Support matrix: platforms/README.md
       - Platform document template: platforms/TEMPLATE.md
       - Adding a platform: platforms/CONTRIBUTING.md
+      - Linux PREEMPT_RT: platforms/linux-rt.md
+      - Android GKI/KMI: platforms/android-gki.md
       - Browser GMTP: web-browser-gmtp.md
+  - Protocol:
+      - IANA IP protocol 100: iana-protocol-100.md
   - Architecture:
       - "ADR-0001: Shared core, HAL and multi-OS layout": architecture/multi-os.md
   - Decisions:
       - Multi-OS licensing analysis: decisions/licensing.md
+      - Windows mechanisms (NDIS, LSP, TDI): decisions/windows-mechanisms.md
