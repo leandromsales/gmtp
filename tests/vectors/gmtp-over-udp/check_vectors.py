@@ -39,9 +39,12 @@ CTX_K0 = {0x00: None, 0x01: None, 0x03: None, 0x06: None, 0x84: None,
 CTX_K1 = {0x00, 0x01, 0x02, 0x03, 0x06, 0x84}
 # ADDR6 field id -> packet types (spec 10.2); 3 is reserved
 ADDR6_FIELDS = {1: {19, 20}, 2: {1}, 4: {4, 5}, 5: {7}}
+# rule ids in evaluation order (spec 4.4); R1 is stage 3 of 6.4 (relay), B1 is
+# the reporter bootstrap of 8.5
 RULES = ["S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "S9", "S10",
-         "O1", "O2", "O3", "O4", "O6", "P1", "P2", "P3", "P4", "P5", "P6",
-         "O5", "A1", "P7"]
+         "O1", "O2", "O3", "O4", "O6", "O7", "P1", "P2", "P3", "P4", "P5", "P6",
+         "O5", "A1", "P7", "R1", "B1"]
+ORIGIN_PROTOS = (100, 254, 17)
 
 
 class Discard(Exception):
@@ -190,7 +193,8 @@ def parse_options(opts):
             if n != 0:
                 raise Discard("O4", "UNICAST length")
         elif t == 0x84:  # ORIGIN
-            if n < 2 or val[0] not in (4, 6) or n != (6 if val[0] == 4 else 18):
+            if n < 2 or val[0] not in (4, 6) or n != (6 if val[0] == 4 else 18) \
+                    or val[1] not in ORIGIN_PROTOS:
                 raise Discard("O4", "ORIGIN format")
     return out
 
@@ -233,8 +237,25 @@ def ipv4_field(inner, t, field, index):
     return None
 
 
-def receive(u):
-    """Spec 4.4 receive procedure. Returns 'accept' or raises Discard."""
+def match_pairing(pairings, handle, frm, sport):
+    """Relay handle table (spec 8.5): returns (pairing, 'c2r' | 'r2c') or None."""
+    for p in pairings:
+        cp = p["client_gmtp_port"]
+        if handle == p["h_r"] and frm == p["client"] and cp in (None, sport):
+            return p, "c2r"
+        if handle == p["h_c"] and frm == p["reporter"] and sport == p["reporter_gmtp_port"]:
+            return p, "r2c"
+    return None
+
+
+def receive(u, ctx=None, unimpl=UNIMPLEMENTED):
+    """Spec 4.4 receive procedure. Returns 'accept' or raises Discard.
+
+    ctx is None for a stateless receiver (a codec), or a dict with "role"
+    ("relay" or "endpoint"), "from" (the source UDP endpoint) and, for a
+    relay, "pairings" (its handle table, spec 8.5)."""
+    ctx = ctx or {}
+    role = ctx.get("role")
     if len(u) < 8:
         raise Discard("S1", "payload < 8")
     if u[0:2] != MAGIC:
@@ -262,14 +283,20 @@ def receive(u):
         raise Discard("S10", "profile %d" % profile)
     opts = parse_options(u[8:shim_len])
     if k:
-        if sum(1 for t, _ in opts if t == 0x02) != 1:
-            raise Discard("O6", "K=1 needs exactly one KEEPALIVE")
+        ka = [val for t, val in opts if t == 0x02]
+        if not ka:
+            raise Discard("O6", "K=1 needs a KEEPALIVE")
+        kind, size = ka[0][0], struct.unpack("!H", ka[0][6:8])[0]
+        if (kind == 1 and size != 0 and size != len(u)) or (kind == 2 and len(u) != shim_len):
+            raise Discard("O7", "probe size %d / body for kind %d" % (size, kind))
         for t, _ in opts:
             if t in KNOWN and t not in CTX_K1:
                 raise Discard("O5", "option %#x not allowed in K=1" % t)
         return "accept"
     inner = u[shim_len:]
     t, hdrlen, nrelays = check_inner(inner)
+    sport, dport = struct.unpack("!HH", inner[6:10])
+    handle = None
     for typ, val in opts:
         if typ == 0x02:
             raise Discard("O5", "KEEPALIVE in K=0")
@@ -277,9 +304,12 @@ def receive(u):
         if allowed is not None and t not in allowed:
             raise Discard("O5", "option %#x not allowed in type %d" % (typ, t))
         if typ == 0x07:
-            h = struct.unpack("!H", val)[0]
-            if h not in struct.unpack("!HH", inner[6:10]):
-                raise Discard("O5", "CHANNEL handle not a port of the packet")
+            handle = struct.unpack("!H", val)[0]
+            # direction rule (8.5): towards a relay the handle is the dport, from
+            # a relay it is the sport; a stateless receiver accepts either
+            want = {"relay": (dport,), "endpoint": (sport,)}.get(role, (sport, dport))
+            if handle not in want:
+                raise Discard("O5", "CHANNEL handle %d not %s" % (handle, role or "a port"))
     seen = set()
     for typ, val in opts:
         if typ != 0x05:
@@ -296,36 +326,246 @@ def receive(u):
             raise Discard("A1", "no relay entry in payload")
         if ipv4_field(inner, t, field, index) != b"\0\0\0\0":
             raise Discard("A1", "IPv4 field not 0.0.0.0")
-    if t in UNIMPLEMENTED:
+    if t in unimpl:
         raise Discard("P7", "type %d not implemented" % t)
+    if role == "relay" and handle is not None and "pairings" in ctx:
+        if match_pairing(ctx["pairings"], handle, ctx["from"], sport) is None:
+            raise Discard("R1", "handle %d not allocated to %s / GMTP port %d" % (handle, ctx["from"], sport))
     return "accept"
 
 
-def verdict(u):
+def verdict(u, ctx=None, unimpl=UNIMPLEMENTED):
     try:
-        return receive(u), None
+        return receive(u, ctx, unimpl), None
     except Discard as d:
         return "discard", d.rule
 
 
-# ------------------------------------------------------------------- main
+# ------------------------------------------------- relay and reporter models
+def split(u):
+    shim_len = u[3] * 4
+    return parse_options(u[8:shim_len]), u[shim_len:]
+
+
+def make_datagram(opts_bytes, inner):
+    """shim (C=1, Profile 1) + options padded with PAD1 + inner, checksum set."""
+    o = bytes(opts_bytes) + b"\x00" * ((-len(opts_bytes)) % 4)
+    d = bytearray(MAGIC + bytes([0x14, (8 + len(o)) // 4, 1, 0, 0, 0]) + o + inner)
+    c = csum(bytes(d))
+    d[6:8] = struct.pack("!H", c)
+    return bytes(d)
+
+
+def with_ports(inner, sport, dport):
+    b = bytearray(inner)
+    b[6:10] = struct.pack("!HH", sport, dport)
+    return bytes(b)
+
+
+def opt_channel(h):
+    return bytes([0x07, 4]) + struct.pack("!H", h)
+
+
+def relay_forward(u, pairings, frm):
+    """Spec 8.5 steps 3 and 4: what a relay sends for a channel packet.
+    Returns (destination endpoint, datagram). Only CHANNEL is added; no
+    option of the received datagram is copied (per-hop options)."""
+    opts, inner = split(u)
+    handle = [struct.unpack("!H", v)[0] for t, v in opts if t == 0x07][0]
+    sport = struct.unpack("!H", inner[6:8])[0]
+    m = match_pairing(pairings, handle, frm, sport)
+    p, way = m
+    if way == "c2r":
+        out = with_ports(inner, p["h_c"], p["reporter_gmtp_port"])
+        return p["reporter"], make_datagram(opt_channel(p["h_c"]), out)
+    out = with_ports(inner, p["h_r"], p["client_gmtp_port"])
+    return p["client"], make_datagram(opt_channel(p["h_r"]), out)
+
+
+def tree_forward(u, clients):
+    """Spec 8.4: a relay-to-client copy of a server-originated packet."""
+    assert len(clients) == 1
+    c = clients[0]
+    _, inner = split(u)
+    out = with_ports(inner, c["request_dport"], c["client_gmtp_port"])
+    return c["peer"], make_datagram(b"", out)
+
+
+def reporter_bootstrap(st, frm, u):
+    """Spec 8.5 / 6.4 stage 3 at the reporter. Returns (action, code, rule)."""
+    try:
+        receive(u, {"role": "endpoint", "from": frm})
+    except Discard as d:
+        return "discard", None, d.rule
+    opts, inner = split(u)
+    t = (inner[0] >> 2) & 0x1F
+    sport, dport = struct.unpack("!HH", inner[6:10])
+    chans = [struct.unpack("!H", v)[0] for ty, v in opts if ty == 0x07]
+    if (t != 14 or frm != st["relay_endpoint"] or not chans or dport != st["local_gmtp_port"]
+            or inner[20:36].hex() != st["flowname"]):
+        return "discard", None, "B1"
+    hc = sport
+    if hc in [e["h_c"] for e in st["entries"]]:
+        return "existing-entry", 0, None            # ACCEPT again, no new entry
+    if st["max_nclients"] <= 0 or len(st["entries"]) >= st["max_nclients"]:
+        return "reject", 1, None                    # REJECT
+    return "create-entry", 0, None
+
+
+def check_reply(st, u, reply, code):
+    """The ELECT_RESPONSE of spec 8.5: fields that the spec fixes."""
+    errs = []
+    verdict_r = verdict(reply, {"role": "relay"})
+    if verdict_r[0] != "accept":
+        errs.append("reply is not a valid datagram: %s" % (verdict_r,))
+        return errs
+    _, rin = split(u)
+    ropts, rep = split(reply)
+    sport, dport = struct.unpack("!HH", rep[6:10])
+    hc = struct.unpack("!H", rin[6:8])[0]
+    if (rep[0] & 3, (rep[0] >> 2) & 0x1F) != (1, 15):
+        errs.append("reply must be version 1 type 15")
+    if (sport, dport) != (st["local_gmtp_port"], hc):
+        errs.append("reply ports must be (local port, H_c)")
+    if rep[20:36] != rin[20:36] or rep[12:16] != rin[12:16]:
+        errs.append("reply must copy flowname and seq")
+    if len(rep) != 37 or rep[36] != code:
+        errs.append("reply must be 37 octets with elect_code %d" % code)
+    if [t for t, _ in ropts if t > 1] != [0x07] or [struct.unpack("!H", v)[0] for t, v in ropts if t == 7] != [hc]:
+        errs.append("reply must carry exactly CHANNEL(H_c)")
+    return errs
+
+
+def check_scenario(vec, errors):
+    name, kind = vec["name"], vec["kind"]
+    u = bytes.fromhex(vec["udp_payload_hex"])
+    if kind == "relay-forward":
+        st = vec["relay_state"]
+        ctx = {"role": "relay", "from": vec["from"], "pairings": st["pairings"]}
+        v = verdict(u, ctx)
+        if v[0] != "accept":
+            errors.append("%s: relay must accept the inbound datagram, got %s" % (name, v))
+            return
+        to, out = relay_forward(u, st["pairings"], vec["from"])
+        if to != vec["forwarded_to"] or out != bytes.fromhex(vec["forwarded_udp_payload_hex"]):
+            errors.append("%s: forwarded datagram differs from the spec 8.5 rewrite\n spec %s\n vec  %s"
+                          % (name, out.hex(), vec["forwarded_udp_payload_hex"]))
+        v = verdict(out, {"role": "endpoint", "from": "relay"})
+        if v[0] != "accept":
+            errors.append("%s: forwarded datagram is not accepted by its receiver: %s" % (name, v))
+        # the per-hop options of the inbound leg must be gone
+        fo, _ = split(out)
+        if [t for t, _ in fo if t not in (0x00, 0x07)]:
+            errors.append("%s: forwarded datagram carries options other than CHANNEL" % name)
+    elif kind == "tree-forward":
+        v = verdict(u)
+        if v[0] != "accept":
+            errors.append("%s: inbound datagram must be accepted, got %s" % (name, v))
+        to, out = tree_forward(u, vec["relay_state"]["clients"])
+        if to != vec["forwarded_to"] or out != bytes.fromhex(vec["forwarded_udp_payload_hex"]):
+            errors.append("%s: forwarded datagram differs from the spec 8.4 rewrite\n spec %s\n vec  %s"
+                          % (name, out.hex(), vec["forwarded_udp_payload_hex"]))
+        if verdict(out)[0] != "accept":
+            errors.append("%s: forwarded datagram is not accepted" % name)
+    elif kind == "relay-answer":
+        out = bytes.fromhex(vec["forwarded_udp_payload_hex"])
+        if verdict(u)[0] != "accept" or verdict(out)[0] != "accept":
+            errors.append("%s: REQUEST and REQUESTNOTIFY must both be accepted" % name)
+            return
+        iopts, iin = split(u)
+        oopts, oin = split(out)
+        isp, idp = struct.unpack("!HH", iin[6:10])
+        osp, odp = struct.unpack("!HH", oin[6:10])
+        c = vec["relay_state"]["clients"][0]
+        ok = ((oin[0] >> 2) & 0x1F) == 1 and (osp, odp) == (idp, isp) \
+            and (isp, idp) == (c["client_gmtp_port"], c["request_dport"]) \
+            and oin[20:36] == iin[20:36] and vec["forwarded_to"] == vec["from"]
+        if any(t == 0x08 for t, _ in iopts):
+            ok = ok and oin[36 + 4:36 + 8] == b"\0\0\0\0" and oin[36 + 8:36 + 10] == b"\0\0"
+        if [t for t, _ in oopts if t > 1] != [0x06]:
+            ok = False
+        if not ok:
+            errors.append("%s: REQUESTNOTIFY must swap the REQUEST ports, copy the flowname, "
+                          "announce no multicast channel after UNICAST and carry only a COOKIE" % name)
+    elif kind == "reporter-bootstrap":
+        st = vec["reporter_state"]
+        action, code, rule = reporter_bootstrap(st, vec["from"], u)
+        if action != vec["action"] or rule != vec.get("rule"):
+            errors.append("%s: expected %s/%s, model says %s/%s" % (name, vec["action"], vec.get("rule"), action, rule))
+        if vec["expect"] != ("discard" if action == "discard" else "accept"):
+            errors.append("%s: expect field disagrees with the action" % name)
+        if action != "discard":
+            if code != vec["elect_code"]:
+                errors.append("%s: elect_code %s, model says %s" % (name, vec["elect_code"], code))
+            errors.extend("%s: %s" % (name, e) for e in check_reply(st, u, bytes.fromhex(vec["reply_udp_payload_hex"]), code))
+    else:
+        errors.append("%s: unknown scenario kind %s" % (name, kind))
+
+
+def raw_complement(u):
+    z = bytearray(u)
+    z[6:8] = b"\0\0"
+    b = bytes(z) + (b"\0" if len(z) % 2 else b"")
+    t = sum(struct.unpack("!%dH" % (len(b) // 2), b))
+    while t >> 16:
+        t = (t & 0xFFFF) + (t >> 16)
+    return ~t & 0xFFFF
+
+
+# EXPECTED rule for a recomputed-checksum flip of one shim octet 0..5 (spec 4.2, 4.4)
+def shim_flip_rule(u, octet, bit):
+    k = bool(u[2] & 0x08)
+    if octet in (0, 1):
+        return "S2"
+    if octet == 2:
+        return {7: "S3", 6: "S3", 5: "S3", 4: "S3", 3: "S9", 2: "S7", 1: "S4", 0: "S4"}[bit]
+    if octet == 4:
+        new = u[4] ^ (1 << bit)
+        return "S9" if (k or new == 0) else "S10"
+    if octet == 5:
+        return "S5"
+    return None
+
+
 def main():
     path = sys.argv[1] if len(sys.argv) > 1 else __file__.replace("check_vectors.py", "vectors.json")
     data = json.load(open(path))
     per_type, rules_seen, counts, errors = {}, set(), {}, []
     names = set()
+    zero_sum_accept = zero_sum_field0 = 0
     for vec in data["vectors"]:
-        name = vec["name"]
+        name, cl = vec["name"], vec["class"]
         if name in names:
             errors.append("%s: duplicate name" % name)
         names.add(name)
-        counts[vec["class"]] = counts.get(vec["class"], 0) + 1
+        counts[cl] = counts.get(cl, 0) + 1
         u = bytes.fromhex(vec["udp_payload_hex"])
-        got, rule = verdict(u)
-        if got != vec["expect"] or rule != vec.get("rule"):
-            errors.append("%s: expected %s/%s, got %s/%s" % (name, vec["expect"], vec.get("rule"), got, rule))
-        if vec["class"] == "negative":
-            rules_seen.add(vec["rule"])
+        ctx = vec.get("context")
+        if cl == "conditional":
+            # well-formed packet of a type that some endpoints do not implement
+            exp = vec["expect_if_unimplemented"]
+            got = verdict(u)
+            if got != (exp["result"], exp["rule"]) or exp["rule"] != "P7":
+                errors.append("%s: endpoint without the type: expected %s, got %s" % (name, exp, got))
+            if verdict(u, None, set()) != ("accept", None) or vec["expect"] != "accept":
+                errors.append("%s: endpoint that implements the type must accept" % name)
+            rules_seen.add(exp["rule"])
+        elif cl == "scenario":
+            check_scenario(vec, errors)
+            if vec.get("rule"):
+                rules_seen.add(vec["rule"])
+        else:
+            got, rule = verdict(u, ctx)
+            if got != vec["expect"] or rule != vec.get("rule"):
+                errors.append("%s: expected %s/%s, got %s/%s" % (name, vec["expect"], vec.get("rule"), got, rule))
+            if cl == "negative":
+                rules_seen.add(vec["rule"])
+                if vec["rule"] in ("R1",) and not (ctx and "pairings" in ctx):
+                    errors.append("%s: R1 vectors need a relay context" % name)
+        if len(u) >= 8 and u[6:8] == b"\xff\xff" and raw_complement(u) == 0 and vec["expect"] == "accept":
+            zero_sum_accept += 1
+        if len(u) >= 8 and u[6:8] == b"\x00\x00" and raw_complement(u) == 0 and u[2] & 4:
+            zero_sum_field0 += 1
         if "gmtp" in vec:
             g = vec["gmtp"]
             native = bytes.fromhex(vec["native_ip_payload_hex"])
@@ -336,9 +576,9 @@ def main():
             shim_len = u[3] * 4
             if u[shim_len:] != native:
                 errors.append("%s: inner bytes are not the native IP payload" % name)
-            if vec["class"] == "positive":
+            if cl in ("positive", "conditional"):
                 per_type[g["type"]] = per_type.get(g["type"], 0) + 1
-        if vec["class"] == "legacy":
+        if cl == "legacy":
             if vec["gmtp"]["version"] != 0:
                 errors.append("%s: legacy vector must have version 0" % name)
             gw = bytes.fromhex(vec["gateway_udp_payload_hex"])
@@ -348,24 +588,57 @@ def main():
             opts = parse_options(gw[8:gw[3] * 4])
             if gv != "accept" or gw[gw[3] * 4:] != bytes(norm) or not any(t == 0x84 for t, _ in opts):
                 errors.append("%s: gateway form must be accepted, version 1, with ORIGIN" % name)
-    # mutation test: every single-bit flip in the shim and first inner octets
-    # (and the last 8 octets) of an accepted vector must be discarded
-    flips = 0
+    # builders that send version 0 (spec 5.1): one legacy vector each
+    legacy_names = {v["name"] for v in data["vectors"] if v["class"] == "legacy"}
+    for need in ("LEGACY-REGISTER_REPLY-server", "LEGACY-REGISTER_REPLY-open", "LEGACY-RESET-ctl",
+                 "LEGACY-ACK-ctl", "LEGACY-ELECT_RESPONSE-ctl", "LEGACY-DELEGATE"):
+        if need not in legacy_names:
+            errors.append("missing legacy vector %s" % need)
+    if not zero_sum_accept:
+        errors.append("no accepted vector whose checksum is computed as 0x0000 and sent as 0xFFFF")
+    if not zero_sum_field0:
+        errors.append("no negative vector with a computed checksum of 0x0000 sent as 0x0000")
+
+    # Mutation test 1 (checksum level): every single-bit flip in the shim, the
+    # first inner octets and the last 8 octets of an accepted vector, with the
+    # checksum NOT updated, must be discarded. This shows that any one-bit
+    # error is detected by the Shim Checksum or by an earlier rule; it mostly
+    # exercises S8.
+    flips, by_s8 = 0, 0
+    # Mutation test 2 (structural level): flip one bit of shim octets 0..5, then
+    # RECOMPUTE the checksum; the verdict must be the rule that the spec
+    # assigns to that field.
+    classified = 0
     for vec in data["vectors"]:
-        if vec["expect"] != "accept":
+        if vec["class"] not in ("positive", "boundary", "legacy") or vec["expect"] != "accept":
             continue
-        u = bytearray(bytes.fromhex(vec["udp_payload_hex"]))
+        base_u = bytes.fromhex(vec["udp_payload_hex"])
+        u = bytearray(base_u)
         span = sorted(set(range(min(len(u), 96))) | set(range(max(0, len(u) - 8), len(u))))
         for i in span:
             for bit in range(8):
                 u[i] ^= 1 << bit
-                if verdict(bytes(u))[0] != "discard":
+                v = verdict(bytes(u))
+                if v[0] != "discard":
                     errors.append("%s: bit flip at octet %d bit %d accepted" % (vec["name"], i, bit))
+                by_s8 += v[1] == "S8"
                 u[i] ^= 1 << bit
                 flips += 1
+        for octet in (0, 1, 2, 4, 5):
+            for bit in range(8):
+                m = bytearray(base_u)
+                m[octet] ^= 1 << bit
+                m[6:8] = b"\0\0"
+                m[6:8] = struct.pack("!H", csum(bytes(m)))
+                want = shim_flip_rule(base_u, octet, bit)
+                got = verdict(bytes(m))
+                if got != ("discard", want):
+                    errors.append("%s: recomputed flip octet %d bit %d: expected %s, got %s"
+                                  % (vec["name"], octet, bit, want, got))
+                classified += 1
     missing = [t for t in range(NR_TYPES) if per_type.get(t, 0) < 2]
     if missing:
-        errors.append("types with fewer than two positive vectors: %s" % missing)
+        errors.append("types with fewer than two vectors with decoded fields: %s" % missing)
     untested = [r for r in RULES if r not in rules_seen]
     if untested:
         errors.append("rules without a negative vector: %s" % untested)
@@ -374,9 +647,10 @@ def main():
     if errors:
         raise SystemExit("FAIL\n" + "\n".join(errors))
     print("OK: %d vectors (%s); %d packet types x >=2; %d rule ids each with a negative vector; "
-          "%d single-bit mutants all discarded; spec tables match the uapi structs"
+          "%d single-bit mutants discarded (%d by S8, %d by an earlier rule); "
+          "%d recomputed-checksum shim flips classified to the right rule; spec tables match the uapi structs"
           % (len(data["vectors"]), ", ".join("%s %d" % kv for kv in sorted(counts.items())),
-             NR_TYPES, len(RULES), flips))
+             NR_TYPES, len(RULES), flips, by_s8, flips - by_s8, classified))
 
 
 if __name__ == "__main__":

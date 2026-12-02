@@ -13,14 +13,18 @@
  * refuses to run on a big-endian host.
  *
  * Vector classes (spec section 13):
- *   positive  two per packet type (21 types); expect accept, except the
- *             four types today's endpoints do not implement (rule P7)
- *   legacy    "kernel-emitted legacy": version-0 packets built like the
- *             kernel senders that never set gh->version (spec 5.1, N9),
- *             with the gateway-normalized GMTP-UDP form (spec 9.2)
- *   boundary  size/count limits and IPv6/ADDR6/CHANNEL/UNICAST forms
- *   negative  one or more per MUST-discard rule of spec 4.4 / 5.4,
- *             each breaking exactly one rule (expect discard + rule id)
+ *   positive     two per packet type for the 17 implemented types, plus
+ *                the GMTP-UDP control messages; expect accept
+ *   conditional  the four types today's endpoints do not implement (2, 11,
+ *                12, 13): expect accept, expect_if_unimplemented = P7
+ *   legacy       "kernel-emitted legacy": version-0 packets built like the
+ *                kernel senders that never set gh->version (spec 5.1, N9),
+ *                with the gateway-normalized GMTP-UDP form (spec 9.2)
+ *   boundary     size/count limits and IPv6/ADDR6/CHANNEL/UNICAST forms
+ *   negative     one or more per MUST-discard rule and sub-condition of
+ *                spec 4.4 / 5.4, each breaking one rule (discard + rule id)
+ *   scenario     relay and reporter behaviour of spec 8.4 / 8.5: the state
+ *                and the exact datagram that must result
  *
  * check_vectors.py re-derives the bytes from the spec tables alone and
  * runs the receive procedure of spec 4.4 on every vector.
@@ -202,7 +206,7 @@ static size_t o_unicast(uint8_t *o)
 
 /* ---------- JSON helpers ---------- */
 static int first_vec = 1;
-static int n_class[4];
+static int n_class[8];
 static void hex(const uint8_t *p, size_t n)
 {
 	size_t i;
@@ -221,16 +225,28 @@ struct fields {
 	size_t payload_len, ext_len;
 };
 
-enum vclass { C_POSITIVE, C_LEGACY, C_BOUNDARY, C_NEGATIVE };
-static const char *class_name[] = {"positive", "legacy", "boundary", "negative"};
+enum vclass { C_POSITIVE, C_CONDITIONAL, C_LEGACY, C_BOUNDARY, C_NEGATIVE, C_SCENARIO };
+static const char *class_name[] = {"positive", "conditional", "legacy", "boundary", "negative",
+				   "scenario"};
 
+/*
+ * rule != NULL: expect discard with that rule id. For a conditional vector
+ * (a well-formed packet of a type that some endpoints do not implement) the
+ * rule is the one that fires on an endpoint that does not implement it, and
+ * the plain expectation is accept.
+ */
 static void head(const char *name, enum vclass cl, const char *desc, const char *rule)
 {
+	int cond = cl == C_CONDITIONAL;
 	printf("%s\n    {\"name\": \"%s\", \"class\": \"%s\", \"description\": \"%s\", "
 	       "\"expect\": \"%s\"",
-	       first_vec ? "" : ",", name, class_name[cl], desc, rule ? "discard" : "accept");
-	if (rule)
+	       first_vec ? "" : ",", name, class_name[cl], desc,
+	       (rule && !cond) ? "discard" : "accept");
+	if (rule && !cond)
 		printf(", \"rule\": \"%s\"", rule);
+	if (rule && cond)
+		printf(", \"expect_if_unimplemented\": {\"result\": \"discard\", \"rule\": \"%s\"}",
+		       rule);
 	first_vec = 0;
 	n_class[cl]++;
 }
@@ -387,20 +403,21 @@ static void positives(void)
 			case GMTP_PKT_REQUESTNOTIFY: {
 				/* GMTP-UDP: reporter_addr 0.0.0.0, reporter_port = relay handle (8.5) */
 				struct gmtp_hdr_reqnotify *r = (void *)var;
+				if (!v) { f.sport = 2000; f.dport = 49200; } /* relay -> client: swapped REQUEST ports */
 				r->rn_code = v ? GMTP_REQNOTIFY_CODE_WAIT : GMTP_REQNOTIFY_CODE_OK;
 				r->mcst_addr = v ? 0 : ip4("239.192.0.1");
 				r->mcst_port = v ? 0 : htons(2000);
 				fill(r->relay_id, 16, (uint8_t)(0x30 + v));
 				r->reporter_addr = 0;
 				r->reporter_port = htons(v ? 0 : 49300);
-				r->max_nclients = v ? 0 : 5;
+				r->max_nclients = 0; /* a reporter is announced: the client is not one itself */
 				varlen = sizeof(*r);
 				snprintf(f.var, sizeof(f.var),
 					 "{\"rn_code\": %d, \"mcst_addr\": \"%s\", \"mcst_port\": %d, "
 					 "\"relay_id_seed\": %d, \"reporter_addr\": \"0.0.0.0\", "
 					 "\"reporter_port\": %d, \"max_nclients\": %d}",
 					 v ? 1 : 0, v ? "0.0.0.0" : "239.192.0.1", v ? 0 : 2000,
-					 0x30 + v, v ? 0 : 49300, v ? 0 : 5);
+					 0x30 + v, v ? 0 : 49300, 0);
 				break;
 			}
 			case GMTP_PKT_REGISTER: {
@@ -469,6 +486,7 @@ static void positives(void)
 				snprintf(f.var, sizeof(f.var), "{\"relay_id_seed\": %d, \"max_nclients\": %d}",
 					 0x70 + v, v ? 255 : 5);
 				if (v) { /* relay -> reporter hop of the reporter channel (8.5) */
+					f.sport = 52113; /* client handle H_c, picked by the relay */
 					optlen = o_channel(opts, (uint16_t)f.sport);
 					optlen += o_pad_to4(opts + optlen, optlen);
 					snprintf(optdesc, sizeof(optdesc), "CHANNEL(handle=%u)", f.sport);
@@ -515,7 +533,7 @@ static void positives(void)
 			case GMTP_PKT_MEDIADESC:
 			case GMTP_PKT_DATAPULL_REQUEST:
 			case GMTP_PKT_DATAPULL_RESPONSE:
-				rule = "P7"; /* well-formed, but no endpoint implements the type (5.4) */
+				rule = "P7"; /* conditional: P7 only on endpoints that do not implement the type */
 				break;
 			default:
 				break; /* header-only types */
@@ -535,8 +553,8 @@ static void positives(void)
 			snprintf(name, sizeof(name), "%s-%c", type_name[type], v ? 'b' : 'a');
 			snprintf(desc, sizeof(desc), "%s, variant %c (%s)%s", type_name[type],
 				 v ? 'b' : 'a', v ? "edge values, options where they apply" : "typical values, no options",
-				 rule ? "; well-formed but not implemented by today's endpoints" : "");
-			emit(name, C_POSITIVE, desc, rule, &f, pkt, glen, opts, optlen, optdesc);
+				 rule ? "; well-formed; endpoints that do not implement the type discard it (rule P7)" : "");
+			emit(name, rule ? C_CONDITIONAL : C_POSITIVE, desc, rule, &f, pkt, glen, opts, optlen, optdesc);
 		}
 	}
 }
@@ -589,6 +607,16 @@ static void legacies(void)
 	legacy_one("LEGACY-REGISTER_REPLY-relayed",
 		   "kernel-emitted legacy: version-0 REGISTER_REPLY after gmtp_add_relayid() appended one entry",
 		   &f, var, relay_list_var(var, &f, 0, 1, NULL));
+
+	/* gmtp_make_register_reply_open() (output.c:276-300): reply to a REGISTER received on an
+	 * OPEN socket; ports swapped, seq, server_rtt and transm_r copied from the REGISTER,
+	 * ucc_type = tx_ucc_type, no relay entries; version never set (input.c:676-679) */
+	base(&f, GMTP_PKT_REGISTER_REPLY, 0);
+	f.sport = 2000; f.dport = 49200; f.seq = 0x5EED0002u; f.server_rtt = 100; f.transm_r = 250000;
+	memset(var, 0, sizeof(var));
+	legacy_one("LEGACY-REGISTER_REPLY-open",
+		   "kernel-emitted legacy: gmtp_make_register_reply_open() sends version 0 (ucc_type 1, copied rtt and rate)",
+		   &f, var, relay_list_var(var, &f, 1, 0, NULL));
 
 	/* gmtp_ctl_make_reset(): answer to an offending DATA */
 	base(&f, GMTP_PKT_RESET, 0);
@@ -948,6 +976,8 @@ static void negatives(void)
 	n = o_token(o); n += o_pad_to4(o + n, n);
 	ulen = encap(udp, SHIM_F_K | SHIM_F_C, PROFILE_NONE, o, n, NULL, 0);
 	emit_raw("NEG-O6-K1-no-keepalive", C_NEGATIVE, "K=1 message without a KEEPALIVE option", "O6", udp, ulen);
+	ulen = encap(udp, SHIM_F_K | SHIM_F_C, PROFILE_NONE, o, 0, NULL, 0);
+	emit_raw("NEG-O6-K1-bare-shim", C_NEGATIVE, "K=1 message that is only the 8-octet shim (exactly the minimum length: not S1)", "O6", udp, ulen);
 	/* O5 */
 	n = o_keepalive(o, 0, 1, 0); n += o_pad_to4(o + n, n);
 	ulen = mk_req(udp, o, n);
@@ -1049,9 +1079,590 @@ static void negatives(void)
 		ulen = mk_inner(udp, GMTP_PKT_REGISTER_REPLY, 0, v2, 22, NULL, o, n);
 		emit_raw("NEG-A1-index", C_NEGATIVE, "ADDR6 field id 4 index 1 with nrelays 1", "A1", udp, ulen);
 	}
-	/* P7 */
-	ulen = mk_inner(udp, GMTP_PKT_DATAPULL_REQUEST, 0, NULL, 0, NULL, NULL, 0);
-	emit_raw("NEG-P7-unimplemented", C_NEGATIVE, "DATAPULL_REQUEST, a type no endpoint implements", "P7", udp, ulen);
+}
+
+/* ---------------------------------------------------------------------- */
+/* helpers for the vectors added in draft 3                                */
+/* ---------------------------------------------------------------------- */
+
+/* build shim + inner for one packet with explicit GMTP ports (flags: C, plus K never) */
+static uint32_t pk_seq; /* 0: keep the default sequence number of base() */
+static size_t pk(uint8_t *udp, int type, unsigned sport, unsigned dport, const void *var,
+		 size_t varlen, const uint8_t *payload, size_t plen, const uint8_t *opts,
+		 size_t optlen)
+{
+	uint8_t pkt[MAXPKT];
+	struct fields f;
+	size_t glen;
+	base(&f, type, 0);
+	f.sport = sport;
+	f.dport = dport;
+	if (pk_seq)
+		f.seq = pk_seq;
+	glen = build(pkt, &f, var, varlen, payload, plen);
+	return encap(udp, SHIM_F_C, PROFILE_V1_LEGACY, opts, optlen, pkt, glen);
+}
+
+#define CLIENT_EP "198.51.100.7:40001"
+#define REPORTER_EP "203.0.113.20:40002"
+#define RELAY_EP "192.0.2.50:61230"
+#define UPSTREAM_EP "192.0.2.1:61230"
+#define PAIR_JSON(cport)                                                                          \
+	"{\"h_r\": 49300, \"h_c\": 52113, \"client\": \"" CLIENT_EP "\", \"client_gmtp_port\": " cport \
+	", \"reporter\": \"" REPORTER_EP "\", \"reporter_gmtp_port\": 61234}"
+#define RELAY_CTX(from, cport)                                                                    \
+	"{\"role\": \"relay\", \"from\": \"" from "\", \"pairings\": [" PAIR_JSON(cport) "]}"
+#define ENDPOINT_CTX(from) "{\"role\": \"endpoint\", \"from\": \"" from "\"}"
+
+static void emit_raw_ctx(const char *name, enum vclass cl, const char *desc, const char *rule,
+			 const char *ctx, const uint8_t *udp, size_t ulen)
+{
+	head(name, cl, desc, rule);
+	printf(",\n     \"context\": %s,\n     \"udp_payload_hex\": ", ctx);
+	hex(udp, ulen);
+	printf("}");
+}
+
+static void flow_hex(char *out)
+{
+	uint8_t fl[16];
+	int i;
+	fill(fl, 16, 0x10); /* base(): flowname of variant 0 */
+	for (i = 0; i < 16; i++)
+		sprintf(out + 2 * i, "%02x", fl[i]);
+}
+
+/* ---------------------------------------------------------------------- */
+/* more boundary vectors (items 22, 19, 24 of review v2)                   */
+/* ---------------------------------------------------------------------- */
+static void boundaries_more(void)
+{
+	static uint8_t pkt[MAXPKT], payload[64], opts[64], udp[MAXPKT];
+	struct fields f;
+	size_t glen, optlen, ulen, i;
+	uint32_t sum;
+
+	/* CHANNEL on CLOSE (relay -> client, handle = sport = reporter handle H_r) */
+	base(&f, GMTP_PKT_CLOSE, 0);
+	f.sport = 49300; f.dport = 49200;
+	glen = build(pkt, &f, NULL, 0, NULL, 0);
+	optlen = o_channel(opts, 49300);
+	optlen += o_pad_to4(opts + optlen, optlen);
+	emit("BOUNDARY-CLOSE-channel", C_BOUNDARY,
+	     "CLOSE on the reporter channel, relay to client (CHANNEL = sport = reporter handle 49300)",
+	     NULL, &f, pkt, glen, opts, optlen, "CHANNEL(handle=49300)");
+
+	/* CHANNEL on RESET (relay -> client) */
+	base(&f, GMTP_PKT_RESET, 0);
+	f.sport = 49300; f.dport = 49200;
+	{
+		struct gmtp_hdr_reset r;
+		memset(&r, 0, sizeof(r));
+		r.reset_code = GMTP_RESET_CODE_CLOSED;
+		snprintf(f.var, sizeof(f.var), "{\"reset_code\": 1, \"reset_data\": [0, 0, 0]}");
+		glen = build(pkt, &f, &r, sizeof(r), NULL, 0);
+	}
+	optlen = o_channel(opts, 49300);
+	optlen += o_pad_to4(opts + optlen, optlen);
+	emit("BOUNDARY-RESET-channel", C_BOUNDARY,
+	     "RESET on the reporter channel, relay to client (CHANNEL = sport = reporter handle 49300)",
+	     NULL, &f, pkt, glen, opts, optlen, "CHANNEL(handle=49300)");
+
+	/* unknown option with the skip bit set: must be ignored (O2 accepts) */
+	base(&f, GMTP_PKT_REQUEST, 0);
+	glen = build(pkt, &f, NULL, 0, NULL, 0);
+	opts[0] = 0x90; opts[1] = 4; opts[2] = 0xAB; opts[3] = 0xCD;
+	emit("BOUNDARY-REQUEST-unknown-skip-option", C_BOUNDARY,
+	     "REQUEST with an unknown option type 0x90 (skip bit set): ignored, datagram accepted",
+	     NULL, &f, pkt, glen, opts, 4, "unknown 0x90 len 4");
+
+	/* REQUESTNOTIFY of a client that is itself the reporter: max_nclients > 0, handle 0 */
+	base(&f, GMTP_PKT_REQUESTNOTIFY, 0);
+	f.sport = 2000; f.dport = 49200;
+	{
+		struct gmtp_hdr_reqnotify r;
+		memset(&r, 0, sizeof(r));
+		r.rn_code = GMTP_REQNOTIFY_CODE_OK;
+		r.mcst_addr = 0;
+		r.mcst_port = 0;
+		fill(r.relay_id, 16, 0x32);
+		r.reporter_addr = 0;
+		r.reporter_port = 0;
+		r.max_nclients = 5;
+		snprintf(f.var, sizeof(f.var),
+			 "{\"rn_code\": 0, \"mcst_addr\": \"0.0.0.0\", \"mcst_port\": 0, \"relay_id_seed\": 50, "
+			 "\"reporter_addr\": \"0.0.0.0\", \"reporter_port\": 0, \"max_nclients\": 5}");
+		glen = build(pkt, &f, &r, sizeof(r), NULL, 0);
+	}
+	emit("BOUNDARY-REQUESTNOTIFY-self-reporter", C_BOUNDARY,
+	     "REQUESTNOTIFY, OK, unicast tree, max_nclients 5 and reporter_port 0: the client is elected reporter itself (8.5)",
+	     NULL, &f, pkt, glen, NULL, 0, "");
+
+	/* DATA whose Shim Checksum is 0x0000 before the 0xFFFF substitution */
+	base(&f, GMTP_PKT_DATA, 0);
+	{
+		struct gmtp_hdr_data d = {.tstamp = 77u};
+		fill(payload, 16, 0x21);
+		glen = build(pkt, &f, &d, sizeof(d), payload, 16);
+	}
+	ulen = encap(udp, SHIM_F_C, PROFILE_V1_LEGACY, NULL, 0, pkt, glen);
+	/* choose the last payload word so that the one's complement sum is 0xFFFF */
+	udp[6] = udp[7] = 0;
+	udp[ulen - 2] = udp[ulen - 1] = 0;
+	sum = 0;
+	for (i = 0; i + 1 < ulen; i += 2)
+		sum += (uint32_t)(udp[i] << 8 | udp[i + 1]);
+	while (sum >> 16)
+		sum = (sum & 0xffff) + (sum >> 16);
+	sum = 0xffffu - sum; /* word to add so that the folded sum is 0xFFFF */
+	udp[ulen - 2] = (uint8_t)(sum >> 8);
+	udp[ulen - 1] = (uint8_t)sum;
+	recsum(udp, ulen);
+	if (udp[6] != 0xff || udp[7] != 0xff) {
+		fprintf(stderr, "csum-ffff vector failed: %02x%02x\n", udp[6], udp[7]);
+		exit(1);
+	}
+	emit_raw("BOUNDARY-DATA-csum-ffff", C_BOUNDARY,
+	     "DATA whose one's complement checksum is 0x0000, sent as 0xFFFF (6.3.2)", NULL, udp, ulen);
+
+	/* the last option is a 2-octet PADN: its header ends exactly at the end of the shim (O1 boundary) */
+	{
+		uint8_t o2[32];
+		size_t n;
+
+		n = o_keepalive(o2, 0, 0x01020304u, 0);
+		o2[n] = OPT_PADN; o2[n + 1] = 2; n += 2;
+		ulen = encap(udp, SHIM_F_K | SHIM_F_C, PROFILE_NONE, o2, n, NULL, 0);
+		emit_raw("BOUNDARY-KEEPALIVE-padn2-last", C_BOUNDARY,
+		     "keepalive whose options end with a 2-octet PADN exactly at the shim end", NULL, udp, ulen);
+	}
+}
+
+/* ---------------------------------------------------------------------- */
+/* more negative vectors: sub-conditions of the rules, review v2 item 22   */
+/* ---------------------------------------------------------------------- */
+static void negatives_more(void)
+{
+	static uint8_t udp[MAXPKT], o[128], pkt[MAXPKT];
+	size_t n, ulen;
+	struct fields f;
+	struct gmtp_hdr_ack ack = {.orig_tstamp = 1};
+	struct gmtp_hdr_delegate d;
+	struct gmtp_hdr_reqnotify rn;
+	uint8_t v2[64], body[1200];
+	uint32_t zm2[2] = {1, 1};
+
+	base(&f, GMTP_PKT_REQUEST, 0);
+	req_len = build(req_inner, &f, NULL, 0, NULL, 0);
+
+	/* S2 / S4 / P2 / P4 single-bit sub-conditions */
+	ulen = mk_req(udp, NULL, 0); udp[1] = 0x48; recsum(udp, ulen);
+	emit_raw("NEG-S2-magic1", C_NEGATIVE, "Magic0 correct, Magic1 0x48", "S2", udp, ulen);
+	ulen = mk_req(udp, NULL, 0); udp[2] |= 0x02; recsum(udp, ulen);
+	emit_raw("NEG-S4-rsvflag-bit1", C_NEGATIVE, "reserved flag bit 1 set", "S4", udp, ulen);
+	ulen = mk_inner(udp, GMTP_PKT_REQUEST, 0, NULL, 0, NULL, NULL, 0);
+	{
+		/* version 3 */
+		udp[8] = (uint8_t)((udp[8] & ~3) | 3); recsum(udp, ulen);
+	}
+	emit_raw("NEG-P2-version3", C_NEGATIVE, "version 3", "P2", udp, ulen);
+	ulen = mk_req(udp, NULL, 0); udp[8 + 5] |= 0x40; recsum(udp, ulen);
+	emit_raw("NEG-P4-octet5-bit6", C_NEGATIVE, "padding bit 6 of octet 5 set", "P4", udp, ulen);
+	ulen = mk_req(udp, NULL, 0); udp[8 + 11] = 0x01; recsum(udp, ulen);
+	emit_raw("NEG-P4-octet11", C_NEGATIVE, "padding octet 11 = 0x01", "P4", udp, ulen);
+	ulen = mk_req(udp, NULL, 0); udp[8 + 3] |= 0x80; recsum(udp, ulen);
+	emit_raw("NEG-P4-octet3-bit15", C_NEGATIVE, "bit 15 of the hdrlen word set", "P4", udp, ulen);
+
+	/* S8: a computed checksum of zero must be sent as 0xFFFF; 0x0000 is wrong */
+	{
+		struct gmtp_hdr_data dd = {.tstamp = 77u};
+		uint8_t payload[16];
+		uint32_t sum = 0;
+		size_t i;
+		base(&f, GMTP_PKT_DATA, 0);
+		fill(payload, 16, 0x21);
+		n = build(pkt, &f, &dd, sizeof(dd), payload, 16);
+		ulen = encap(udp, SHIM_F_C, PROFILE_V1_LEGACY, NULL, 0, pkt, n);
+		udp[6] = udp[7] = 0;
+		udp[ulen - 2] = udp[ulen - 1] = 0;
+		for (i = 0; i + 1 < ulen; i += 2)
+			sum += (uint32_t)(udp[i] << 8 | udp[i + 1]);
+		while (sum >> 16)
+			sum = (sum & 0xffff) + (sum >> 16);
+		sum = 0xffffu - sum;
+		udp[ulen - 2] = (uint8_t)(sum >> 8);
+		udp[ulen - 1] = (uint8_t)sum;
+		udp[6] = udp[7] = 0x00; /* the wrong encoding of "sum is 0xFFFF" */
+		emit_raw("NEG-S8-csum-zero-field", C_NEGATIVE,
+			 "checksum computes to 0x0000 but the field holds 0x0000 instead of 0xFFFF", "S8", udp, ulen);
+	}
+
+	/* O1: truncated option header at the end of the shim */
+	o[0] = OPT_PAD1; o[1] = OPT_PAD1; o[2] = OPT_PAD1; o[3] = OPT_PATH_TOKEN;
+	ulen = mk_req(udp, o, 4);
+	emit_raw("NEG-O1-trunc", C_NEGATIVE, "PATH_TOKEN type byte is the last octet of the shim (no Length)", "O1", udp, ulen);
+
+	/* O4 sub-conditions */
+	n = o_keepalive(o, 0, 1, 0); o[3] = 1; n += o_pad_to4(o + n, n);
+	ulen = encap(udp, SHIM_F_K | SHIM_F_C, PROFILE_NONE, o, n, NULL, 0);
+	emit_raw("NEG-O4-keepalive-rsv", C_NEGATIVE, "KEEPALIVE Reserved = 1", "O4", udp, ulen);
+	n = o_keepalive(o, 0, 1, 5); n += o_pad_to4(o + n, n);
+	ulen = encap(udp, SHIM_F_K | SHIM_F_C, PROFILE_NONE, o, n, NULL, 0);
+	emit_raw("NEG-O4-keepalive-kind0-size", C_NEGATIVE, "KEEPALIVE Kind 0 with Size 5", "O4", udp, ulen);
+	n = o_target4(o, "192.0.2.1", 61230); o[3] = 1; n += o_pad_to4(o + n, n);
+	ulen = mk_req(udp, o, n);
+	emit_raw("NEG-O4-target-rsv", C_NEGATIVE, "TARGET Reserved = 1", "O4", udp, ulen);
+	n = o_target4(o, "192.0.2.1", 0); n += o_pad_to4(o + n, n);
+	ulen = mk_req(udp, o, n);
+	emit_raw("NEG-O4-target-port0", C_NEGATIVE, "TARGET UDP port 0", "O4", udp, ulen);
+	n = o_channel(o, 0); n += o_pad_to4(o + n, n);
+	ulen = mk_inner(udp, GMTP_PKT_ACK, 0, &ack, sizeof(ack), NULL, o, n);
+	emit_raw("NEG-O4-channel-handle0", C_NEGATIVE, "CHANNEL handle 0", "O4", udp, ulen);
+	o[0] = OPT_CHANNEL; o[1] = 6; o[2] = 0xC0; o[3] = 0x94; o[4] = 0; o[5] = 0; o[6] = OPT_PAD1; o[7] = OPT_PAD1;
+	ulen = mk_inner(udp, GMTP_PKT_ACK, 0, &ack, sizeof(ack), NULL, o, 8);
+	emit_raw("NEG-O4-channel-len6", C_NEGATIVE, "CHANNEL with Length 6", "O4", udp, ulen);
+	o[0] = OPT_UNICAST; o[1] = 4; o[2] = 0; o[3] = 0;
+	ulen = mk_req(udp, o, 4);
+	emit_raw("NEG-O4-unicast-len4", C_NEGATIVE, "UNICAST with Length 4", "O4", udp, ulen);
+	memset(d.relay.relay_id, 0, 16);
+	memset(&d, 0, sizeof(d));
+	n = o_addr6(o, 1, 0, "2001:db8::9"); o[1] = 22; memset(o + 20, 0, 2); n = 22; n += o_pad_to4(o + n, n);
+	ulen = mk_inner(udp, GMTP_PKT_DELEGATE, 0, &d, sizeof(d), NULL, o, n);
+	emit_raw("NEG-O4-addr6-len22", C_NEGATIVE, "ADDR6 with Length 22", "O4", udp, ulen);
+	o[0] = OPT_PATH_TOKEN; o[1] = 12; memset(o + 2, 0xAA, 10);
+	ulen = mk_req(udp, o, 12);
+	emit_raw("NEG-O4-token-len12", C_NEGATIVE, "PATH_TOKEN with Length 12", "O4", udp, ulen);
+	n = o_keepalive(o, 0, 1, 0);
+	o[n] = OPT_COOKIE; o[n + 1] = 12; memset(o + n + 2, 0xBB, 10); n += 12; n += o_pad_to4(o + n, n);
+	ulen = encap(udp, SHIM_F_K | SHIM_F_C, PROFILE_NONE, o, n, NULL, 0);
+	emit_raw("NEG-O4-cookie-len12", C_NEGATIVE, "COOKIE with Length 12", "O4", udp, ulen);
+	n = o_origin4(o, "10.0.0.2", 100); o[2] = 5;
+	ulen = mk_req(udp, o, n);
+	emit_raw("NEG-O4-origin-fam5", C_NEGATIVE, "ORIGIN family 5", "O4", udp, ulen);
+	n = o_origin4(o, "10.0.0.2", 100); o[2] = 6;
+	ulen = mk_req(udp, o, n);
+	emit_raw("NEG-O4-origin-fam6-len8", C_NEGATIVE, "ORIGIN family 6 with Length 8", "O4", udp, ulen);
+	n = o_origin4(o, "10.0.0.2", 6);
+	ulen = mk_req(udp, o, n);
+	emit_raw("NEG-O4-origin-proto6", C_NEGATIVE, "ORIGIN IP protocol 6 (not 100, 254 or 17)", "O4", udp, ulen);
+	n = o_origin6(o, "2001:db8::2", 1);
+	ulen = mk_req(udp, o, n);
+	emit_raw("NEG-O4-origin6-proto1", C_NEGATIVE, "IPv6 ORIGIN with IP protocol 1", "O4", udp, ulen);
+
+	/* O7: probe and probe-ack size rules (K=1) */
+	memset(body, 0, sizeof(body));
+	n = o_keepalive(o, 1, 0x000004B0u, 1200); n += o_pad_to4(o + n, n);
+	ulen = encap(udp, SHIM_F_K | SHIM_F_C, PROFILE_NONE, o, n, body, 1000 - 8 - n);
+	emit_raw("NEG-O7-probe-size-mismatch", C_NEGATIVE, "probe with Size 1200 in a 1000-octet datagram", "O7", udp, ulen);
+	ulen = encap(udp, SHIM_F_K | SHIM_F_C, PROFILE_NONE, o, n, NULL, 0);
+	emit_raw("NEG-O7-probe-size-nobody", C_NEGATIVE, "probe with Size 1200 and no probe body", "O7", udp, ulen);
+	n = o_keepalive(o, 2, 0x000004B0u, 1200); n += o_pad_to4(o + n, n);
+	ulen = encap(udp, SHIM_F_K | SHIM_F_C, PROFILE_NONE, o, n, body, 100);
+	emit_raw("NEG-O7-ack-body", C_NEGATIVE, "probe-ack followed by a probe body", "O7", udp, ulen);
+
+	/* A1 sub-conditions */
+	memset(&d, 0, sizeof(d));
+	n = o_addr6(o, 1, 0, "2001:db8::9");
+	ulen = mk_req(udp, o, n);
+	emit_raw("NEG-A1-id1-in-request", C_NEGATIVE, "ADDR6 field id 1 in a REQUEST", "A1", udp, ulen);
+	n = o_addr6(o, 2, 0, "ff18::1");
+	ulen = mk_req(udp, o, n);
+	emit_raw("NEG-A1-id2-in-request", C_NEGATIVE, "ADDR6 field id 2 in a REQUEST", "A1", udp, ulen);
+	n = o_addr6(o, 4, 0, "2001:db8::51");
+	ulen = mk_req(udp, o, n);
+	emit_raw("NEG-A1-id4-in-request", C_NEGATIVE, "ADDR6 field id 4 in a REQUEST", "A1", udp, ulen);
+	n = o_addr6(o, 5, 0, "2001:db8::51");
+	ulen = mk_req(udp, o, n);
+	emit_raw("NEG-A1-id5-in-request", C_NEGATIVE, "ADDR6 field id 5 in a REQUEST", "A1", udp, ulen);
+	n = o_addr6(o, 6, 0, "2001:db8::51");
+	ulen = mk_inner(udp, GMTP_PKT_DELEGATE, 0, &d, sizeof(d), NULL, o, n);
+	emit_raw("NEG-A1-id6", C_NEGATIVE, "ADDR6 field id 6 (reserved)", "A1", udp, ulen);
+	n = o_addr6(o, 255, 0, "2001:db8::51");
+	ulen = mk_inner(udp, GMTP_PKT_DELEGATE, 0, &d, sizeof(d), NULL, o, n);
+	emit_raw("NEG-A1-id255", C_NEGATIVE, "ADDR6 field id 255 (reserved)", "A1", udp, ulen);
+	n = o_addr6(o, 1, 1, "2001:db8::9");
+	ulen = mk_inner(udp, GMTP_PKT_DELEGATE, 0, &d, sizeof(d), NULL, o, n);
+	emit_raw("NEG-A1-id1-index1", C_NEGATIVE, "ADDR6 field id 1 with Index 1", "A1", udp, ulen);
+	memset(&rn, 0, sizeof(rn));
+	fill(rn.relay_id, 16, 0x30);
+	n = o_addr6(o, 2, 1, "ff18::1");
+	ulen = mk_inner(udp, GMTP_PKT_REQUESTNOTIFY, 0, &rn, sizeof(rn), NULL, o, n);
+	emit_raw("NEG-A1-id2-index1", C_NEGATIVE, "ADDR6 field id 2 with Index 1", "A1", udp, ulen);
+	rn.mcst_addr = ip4("239.192.0.1");
+	n = o_addr6(o, 2, 0, "ff18::1");
+	ulen = mk_inner(udp, GMTP_PKT_REQUESTNOTIFY, 0, &rn, sizeof(rn), NULL, o, n);
+	emit_raw("NEG-A1-id2-ipv4-nonzero", C_NEGATIVE, "ADDR6 field id 2 while mcst_addr is not 0.0.0.0", "A1", udp, ulen);
+	{
+		struct fields g;
+		uint8_t pl[20];
+		struct gmtp_hdr_relay r;
+		base(&g, GMTP_PKT_REGISTER_REPLY, 0);
+		memset(v2, 0, sizeof(v2));
+		relay_list_var(v2, &g, 0, 2, zm2);
+		n = o_addr6(o, 4, 2, "2001:db8::51");
+		ulen = mk_inner(udp, GMTP_PKT_REGISTER_REPLY, 0, v2, 42, NULL, o, n);
+		emit_raw("NEG-A1-id4-index-eq-nrelays", C_NEGATIVE, "ADDR6 field id 4 with Index 2 and nrelays 2", "A1", udp, ulen);
+		memset(v2, 0, sizeof(v2));
+		relay_list_var(v2, &g, 0, 1, NULL); /* relay_ip 10.0.0.1: not 0.0.0.0 */
+		n = o_addr6(o, 4, 0, "2001:db8::51");
+		ulen = mk_inner(udp, GMTP_PKT_REGISTER_REPLY, 0, v2, 22, NULL, o, n);
+		emit_raw("NEG-A1-id4-ipv4-nonzero", C_NEGATIVE, "ADDR6 field id 4 while that relay_ip is not 0.0.0.0", "A1", udp, ulen);
+
+		/* field id 5 without a relay entry in the payload; with a non-zero one; index 1 */
+		n = o_addr6(o, 5, 0, "2001:db8::51");
+		ulen = mk_inner(udp, GMTP_PKT_RELAYQUERY_REPLY, 0, NULL, 0, NULL, o, n);
+		emit_raw("NEG-A1-id5-nopayload", C_NEGATIVE, "ADDR6 field id 5 and no relay entry in the payload", "A1", udp, ulen);
+		{
+			struct fields h;
+			uint8_t pk2[MAXPKT];
+			size_t gl;
+			base(&h, GMTP_PKT_RELAYQUERY_REPLY, 0);
+			relay_entry(&r, 0x60, ip4("10.0.0.1"));
+			memcpy(pl, &r, 20);
+			gl = build(pk2, &h, NULL, 0, pl, 20);
+			ulen = encap(udp, SHIM_F_C, PROFILE_V1_LEGACY, o, n, pk2, gl);
+			emit_raw("NEG-A1-id5-ipv4-nonzero", C_NEGATIVE, "ADDR6 field id 5 while the payload relay_ip is not 0.0.0.0", "A1", udp, ulen);
+			relay_entry(&r, 0x60, 0);
+			memcpy(pl, &r, 20);
+			gl = build(pk2, &h, NULL, 0, pl, 20);
+			n = o_addr6(o, 5, 1, "2001:db8::51");
+			ulen = encap(udp, SHIM_F_C, PROFILE_V1_LEGACY, o, n, pk2, gl);
+			emit_raw("NEG-A1-id5-index1", C_NEGATIVE, "ADDR6 field id 5 with Index 1", "A1", udp, ulen);
+		}
+	}
+
+	/* O5 with a role: direction of the CHANNEL handle (8.5) */
+	n = o_channel(o, 49200); n += o_pad_to4(o + n, n);
+	ulen = pk(udp, GMTP_PKT_ACK, 49200, 49300, &ack, sizeof(ack), NULL, 0, o, n);
+	emit_raw_ctx("NEG-O5-channel-dir-relay", C_NEGATIVE,
+		     "relay receives a client ACK whose CHANNEL handle is its sport 49200, not the dport 49300",
+		     "O5", RELAY_CTX(CLIENT_EP, "49200"), udp, ulen);
+	n = o_channel(o, 49200); n += o_pad_to4(o + n, n);
+	ulen = pk(udp, GMTP_PKT_ACK, 49300, 49200, &ack, sizeof(ack), NULL, 0, o, n);
+	emit_raw_ctx("NEG-O5-channel-dir-endpoint", C_NEGATIVE,
+		     "client receives from the relay a packet whose CHANNEL handle is its dport 49200, not the sport 49300",
+		     "O5", ENDPOINT_CTX(RELAY_EP), udp, ulen);
+
+	/* R1: relay-side handle table (8.5) */
+	n = o_channel(o, 49999); n += o_pad_to4(o + n, n);
+	ulen = pk(udp, GMTP_PKT_ACK, 49200, 49999, &ack, sizeof(ack), NULL, 0, o, n);
+	emit_raw_ctx("NEG-R1-handle-unknown", C_NEGATIVE,
+		     "relay receives a CHANNEL packet for handle 49999, which it never allocated",
+		     "R1", RELAY_CTX(CLIENT_EP, "49200"), udp, ulen);
+	n = o_channel(o, 49300); n += o_pad_to4(o + n, n);
+	ulen = pk(udp, GMTP_PKT_ACK, 49200, 49300, &ack, sizeof(ack), NULL, 0, o, n);
+	emit_raw_ctx("NEG-R1-handle-wrong-owner", C_NEGATIVE,
+		     "relay receives a packet for handle 49300 from a UDP endpoint other than the client's",
+		     "R1", RELAY_CTX("198.51.100.99:40001", "49200"), udp, ulen);
+	ulen = pk(udp, GMTP_PKT_ACK, 49201, 49300, &ack, sizeof(ack), NULL, 0, o, n);
+	emit_raw_ctx("NEG-R1-wrong-gmtp-port", C_NEGATIVE,
+		     "relay receives a packet for handle 49300 from the client's endpoint but with another GMTP sport (49201, expected 49200)",
+		     "R1", RELAY_CTX(CLIENT_EP, "49200"), udp, ulen);
+	n = o_channel(o, 52113); n += o_pad_to4(o + n, n);
+	ulen = pk(udp, GMTP_PKT_ACK, 61234, 52113, &ack, sizeof(ack), NULL, 0, o, n);
+	emit_raw_ctx("NEG-R1-client-handle-from-client", C_NEGATIVE,
+		     "relay receives a packet for the client handle H_c 52113 from the client instead of the reporter",
+		     "R1", RELAY_CTX(CLIENT_EP, "49200"), udp, ulen);
+}
+
+/* ---------------------------------------------------------------------- */
+/* scenario vectors: relay forwarding and reporter bootstrap (8.4, 8.5)    */
+/* ---------------------------------------------------------------------- */
+static void scn_forward(const char *name, const char *kind, const char *desc, const char *state,
+			const char *from, const uint8_t *in, size_t inlen, const char *to,
+			const uint8_t *out, size_t outlen)
+{
+	head(name, C_SCENARIO, desc, NULL);
+	printf(", \"kind\": \"%s\",\n     \"relay_state\": %s,\n     \"from\": \"%s\",\n"
+	       "     \"udp_payload_hex\": ", kind, state, from);
+	hex(in, inlen);
+	printf(",\n     \"forwarded_to\": \"%s\",\n     \"forwarded_udp_payload_hex\": ", to);
+	hex(out, outlen);
+	printf("}");
+}
+
+static void scn_boot(const char *name, const char *desc, const char *rule, int maxn, int nent, int has_hc,
+		     const char *from, const uint8_t *in, size_t inlen, const char *action,
+		     int code, const uint8_t *reply, size_t replylen)
+{
+	char fl[40];
+	flow_hex(fl);
+	head(name, C_SCENARIO, desc, rule);
+	printf(", \"kind\": \"reporter-bootstrap\",\n     \"reporter_state\": {\"relay_endpoint\": \"" RELAY_EP
+	       "\", \"local_gmtp_port\": 61234, \"flowname\": \"%s\", \"max_nclients\": %d, \"entries\": [",
+	       fl, maxn);
+	{
+		int i;
+		for (i = 0; i < nent; i++)
+			printf("%s{\"h_c\": %d}", i ? ", " : "", (i == 0 && has_hc) ? 52113 : 40001 + i);
+	}
+	printf("]},\n     \"from\": \"%s\",\n     \"udp_payload_hex\": ", from);
+	hex(in, inlen);
+	printf(",\n     \"action\": \"%s\"", action);
+	if (reply) {
+		printf(",\n     \"elect_code\": %d,\n     \"reply_udp_payload_hex\": ", code);
+		hex(reply, replylen);
+	}
+	printf("}");
+}
+
+static void scenarios(void)
+{
+	static uint8_t in[MAXPKT], out[MAXPKT], o[128], o2[64];
+	size_t n, n2, il, ol;
+	struct gmtp_hdr_elect_request er;
+	struct gmtp_hdr_elect_response rs;
+	struct gmtp_hdr_ack ack = {.orig_tstamp = 1000u};
+
+
+	memset(&er, 0, sizeof(er));
+	fill(er.relay_id, 16, 0x30);
+	er.max_nclients = 0; /* native clients send 0 (output.c:133) */
+
+	/* client -> relay -> reporter: first ELECT_REQUEST; PATH_TOKEN and COOKIE stripped */
+	n = o_token(o); n += o_cookie(o + n); n += o_channel(o + n, 49300);
+	il = pk(in, GMTP_PKT_ELECT_REQUEST, 49200, 49300, &er, sizeof(er), NULL, 0, o, n);
+	n2 = o_channel(o2, 52113); n2 += o_pad_to4(o2 + n2, n2);
+	ol = pk(out, GMTP_PKT_ELECT_REQUEST, 52113, 61234, &er, sizeof(er), NULL, 0, o2, n2);
+	scn_forward("RELAY-CH-client-ELECT_REQUEST", "relay-forward",
+		    "relay forwards the client's first ELECT_REQUEST to the reporter: ports rewritten to H_c and the reporter's port, "
+		    "CHANNEL rewritten to H_c, the client's PATH_TOKEN and COOKIE stripped, checksum recomputed",
+		    "{\"pairings\": [" PAIR_JSON("null") "]}", CLIENT_EP, in, il, REPORTER_EP, out, ol);
+
+	/* client ACK to the reporter with PATH_TOKEN, ORIGIN and COOKIE */
+	n = o_token(o); n += o_origin4(o + n, "10.0.0.2", 100); n += o_cookie(o + n); n += o_channel(o + n, 49300);
+	n += o_pad_to4(o + n, n);
+	il = pk(in, GMTP_PKT_ACK, 49200, 49300, &ack, sizeof(ack), NULL, 0, o, n);
+	n2 = o_channel(o2, 52113); n2 += o_pad_to4(o2 + n2, n2);
+	ol = pk(out, GMTP_PKT_ACK, 52113, 61234, &ack, sizeof(ack), NULL, 0, o2, n2);
+	scn_forward("RELAY-CH-client-ACK", "relay-forward",
+		    "relay forwards a client ACK to the reporter; PATH_TOKEN, ORIGIN and COOKIE of the client's leg are not copied",
+		    "{\"pairings\": [" PAIR_JSON("49200") "]}", CLIENT_EP, in, il, REPORTER_EP, out, ol);
+
+	/* reporter -> relay -> client: ELECT_RESPONSE ACCEPT */
+	memset(&rs, 0, sizeof(rs)); rs.elect_code = GMTP_ELECT_ACCEPT;
+	n = o_token(o); n += o_channel(o + n, 52113); n += o_pad_to4(o + n, n);
+	il = pk(in, GMTP_PKT_ELECT_RESPONSE, 61234, 52113, &rs, sizeof(rs), NULL, 0, o, n);
+	n2 = o_channel(o2, 49300); n2 += o_pad_to4(o2 + n2, n2);
+	ol = pk(out, GMTP_PKT_ELECT_RESPONSE, 49300, 49200, &rs, sizeof(rs), NULL, 0, o2, n2);
+	scn_forward("RELAY-CH-reporter-ELECT_RESPONSE", "relay-forward",
+		    "relay forwards the reporter's ELECT_RESPONSE to the client: sport H_r, dport the client's GMTP port, CHANNEL H_r, "
+		    "the reporter's PATH_TOKEN stripped",
+		    "{\"pairings\": [" PAIR_JSON("49200") "]}", REPORTER_EP, in, il, CLIENT_EP, out, ol);
+
+	/* client CLOSE through the channel */
+	n = o_cookie(o); n += o_channel(o + n, 49300); n += o_pad_to4(o + n, n);
+	il = pk(in, GMTP_PKT_CLOSE, 49200, 49300, NULL, 0, NULL, 0, o, n);
+	n2 = o_channel(o2, 52113); n2 += o_pad_to4(o2 + n2, n2);
+	ol = pk(out, GMTP_PKT_CLOSE, 52113, 61234, NULL, 0, NULL, 0, o2, n2);
+	scn_forward("RELAY-CH-client-CLOSE", "relay-forward",
+		    "relay forwards the client's CLOSE of the reporter channel; the COOKIE is not copied",
+		    "{\"pairings\": [" PAIR_JSON("49200") "]}", CLIENT_EP, in, il, REPORTER_EP, out, ol);
+
+	/* unicast tree: DATA from the upstream hop, per-hop options not copied */
+	{
+		struct gmtp_hdr_data dd = {.tstamp = 1000u};
+		uint8_t pl[16];
+		fill(pl, 16, 0x47);
+		n = o_origin4(o, "10.0.0.2", 100); n += o_cookie(o + n);
+		o[n] = 0x90; o[n + 1] = 4; o[n + 2] = 1; o[n + 3] = 2; n += 4; n += o_pad_to4(o + n, n);
+		il = pk(in, GMTP_PKT_DATA, 2001, 48000, &dd, sizeof(dd), pl, 16, o, n);
+		ol = pk(out, GMTP_PKT_DATA, 2000, 49200, &dd, sizeof(dd), pl, 16, NULL, 0);
+		scn_forward("RELAY-TREE-DATA", "tree-forward",
+			    "unicast tree: relay copies DATA from its upstream hop (sport 2001, dport 48000) to the client; sport = the REQUEST's dport 2000, "
+			    "dport = the client's sport 49200; ORIGIN, COOKIE and an unknown skip-bit option are not copied",
+			    "{\"clients\": [{\"peer\": \"" CLIENT_EP "\", \"client_gmtp_port\": 49200, \"request_dport\": 2000}]}",
+			    UPSTREAM_EP, in, il, CLIENT_EP, out, ol);
+	}
+	/* server CLOSE */
+	n = o_origin4(o, "10.0.0.2", 100);
+	il = pk(in, GMTP_PKT_CLOSE, 2001, 48000, NULL, 0, NULL, 0, o, n);
+	ol = pk(out, GMTP_PKT_CLOSE, 2000, 49200, NULL, 0, NULL, 0, NULL, 0);
+	scn_forward("RELAY-TREE-CLOSE", "tree-forward",
+		    "unicast tree: the server's CLOSE reaches the client with the client's ports (sport 2000, dport 49200)",
+		    "{\"clients\": [{\"peer\": \"" CLIENT_EP "\", \"client_gmtp_port\": 49200, \"request_dport\": 2000}]}",
+		    UPSTREAM_EP, in, il, CLIENT_EP, out, ol);
+	/* server RESET */
+	{
+		struct gmtp_hdr_reset r;
+		memset(&r, 0, sizeof(r));
+		r.reset_code = GMTP_RESET_CODE_CLOSED;
+		il = pk(in, GMTP_PKT_RESET, 2001, 48000, &r, sizeof(r), NULL, 0, NULL, 0);
+		ol = pk(out, GMTP_PKT_RESET, 2000, 49200, &r, sizeof(r), NULL, 0, NULL, 0);
+		scn_forward("RELAY-TREE-RESET", "tree-forward",
+			    "unicast tree: the server's RESET reaches the client with the client's ports (sport 2000, dport 49200)",
+			    "{\"clients\": [{\"peer\": \"" CLIENT_EP "\", \"client_gmtp_port\": 49200, \"request_dport\": 2000}]}",
+			    UPSTREAM_EP, in, il, CLIENT_EP, out, ol);
+	}
+	/* REQUESTNOTIFY: relay-originated answer to a REQUEST with UNICAST */
+	{
+		struct gmtp_hdr_reqnotify r;
+		n = o_token(o); n += o_target4(o + n, "192.0.2.1", 61230); n += o_unicast(o + n);
+		n += o_pad_to4(o + n, n);
+		il = pk(in, GMTP_PKT_REQUEST, 49200, 2000, NULL, 0, NULL, 0, o, n);
+		memset(&r, 0, sizeof(r));
+		r.rn_code = GMTP_REQNOTIFY_CODE_OK;
+		fill(r.relay_id, 16, 0x30);
+		n2 = o_cookie(o2); n2 += o_pad_to4(o2 + n2, n2);
+		ol = pk(out, GMTP_PKT_REQUESTNOTIFY, 2000, 49200, &r, sizeof(r), NULL, 0, o2, n2);
+		scn_forward("RELAY-TREE-REQUESTNOTIFY", "relay-answer",
+			    "unicast tree: the relay answers a REQUEST (with UNICAST) from sport 49200 to dport 2000 with a REQUESTNOTIFY "
+			    "from sport 2000 to dport 49200, mcst_addr 0.0.0.0 and mcst_port 0, and a COOKIE",
+			    "{\"clients\": [{\"peer\": \"" CLIENT_EP "\", \"client_gmtp_port\": 49200, \"request_dport\": 2000}]}",
+			    CLIENT_EP, in, il, CLIENT_EP, out, ol);
+	}
+
+	/* reporter bootstrap (8.5 step 3, 6.4 stage 3) */
+	pk_seq = 0;
+	n = o_channel(o, 52113); n += o_pad_to4(o + n, n);
+	il = pk(in, GMTP_PKT_ELECT_REQUEST, 52113, 61234, &er, sizeof(er), NULL, 0, o, n);
+	n2 = o_channel(o2, 52113); n2 += o_pad_to4(o2 + n2, n2);
+	memset(&rs, 0, sizeof(rs)); rs.elect_code = GMTP_ELECT_ACCEPT;
+	pk_seq = 1 + GMTP_PKT_ELECT_REQUEST; /* the reply copies the request's seq (output.c:608) */
+	ol = pk(out, GMTP_PKT_ELECT_RESPONSE, 61234, 52113, &rs, sizeof(rs), NULL, 0, o2, n2);
+	pk_seq = 0;
+	scn_boot("BOOT-accept-new",
+		 "reporter with capacity 2 and no entries receives the first forwarded ELECT_REQUEST (sport H_c 52113, CHANNEL 52113) from its relay: "
+		 "creates the entry <relay, 52113, 61234> and answers ACCEPT with CHANNEL 52113",
+		 NULL, 2, 0, 0, RELAY_EP, in, il, "create-entry", GMTP_ELECT_ACCEPT, out, ol);
+	scn_boot("BOOT-accept-retransmit",
+		 "the same ELECT_REQUEST again (retransmission): the entry exists, no second entry is made, ACCEPT is repeated",
+		 NULL, 2, 1, 1, RELAY_EP, in, il, "existing-entry", GMTP_ELECT_ACCEPT, out, ol);
+	rs.elect_code = GMTP_ELECT_REJECT;
+	pk_seq = 1 + GMTP_PKT_ELECT_REQUEST;
+	ol = pk(out, GMTP_PKT_ELECT_RESPONSE, 61234, 52113, &rs, sizeof(rs), NULL, 0, o2, n2);
+	pk_seq = 0;
+	scn_boot("BOOT-reject-full",
+		 "reporter with capacity 2 and 2 entries (neither is 52113): REJECT, no entry is created",
+		 NULL, 2, 2, 0, RELAY_EP, in, il, "reject", GMTP_ELECT_REJECT, out, ol);
+	scn_boot("BOOT-reject-not-reporter",
+		 "client that is not a reporter (max_nclients 0 from its REQUESTNOTIFY, as in native gmtp_v4_reporter_rcv_elect_request): REJECT",
+		 NULL, 0, 0, 0, RELAY_EP, in, il, "reject", GMTP_ELECT_REJECT, out, ol);
+	scn_boot("BOOT-discard-wrong-source",
+		 "ELECT_REQUEST with CHANNEL from a UDP endpoint that is not the reporter's relay: discarded, no entry",
+		 "B1", 2, 0, 0, "203.0.113.99:61230", in, il, "discard", -1, NULL, 0);
+	/* without CHANNEL */
+	il = pk(in, GMTP_PKT_ELECT_REQUEST, 52113, 61234, &er, sizeof(er), NULL, 0, NULL, 0);
+	scn_boot("BOOT-discard-no-channel",
+		 "unmatched ELECT_REQUEST without a CHANNEL option from the relay: discarded (only a channel packet creates an entry)",
+		 "B1", 2, 0, 0, RELAY_EP, in, il, "discard", -1, NULL, 0);
+	n = o_channel(o, 52113); n += o_pad_to4(o + n, n);
+	il = pk(in, GMTP_PKT_ELECT_REQUEST, 52113, 61240, &er, sizeof(er), NULL, 0, o, n);
+	scn_boot("BOOT-discard-wrong-port",
+		 "ELECT_REQUEST for GMTP port 61240, which is not a reporter socket of this endpoint: discarded",
+		 "B1", 2, 0, 0, RELAY_EP, in, il, "discard", -1, NULL, 0);
+	{
+		struct fields g;
+		uint8_t pkt2[MAXPKT];
+		size_t gl;
+		base(&g, GMTP_PKT_ELECT_REQUEST, 1); /* another flowname */
+		g.sport = 52113; g.dport = 61234;
+		gl = build(pkt2, &g, &er, sizeof(er), NULL, 0);
+		il = encap(in, SHIM_F_C, PROFILE_V1_LEGACY, o, n, pkt2, gl);
+	}
+	scn_boot("BOOT-discard-flowname",
+		 "ELECT_REQUEST whose flowname is not the reporter's flow: discarded",
+		 "B1", 2, 0, 0, RELAY_EP, in, il, "discard", -1, NULL, 0);
 }
 
 int main(void)
@@ -1071,8 +1682,13 @@ int main(void)
 	controls();
 	legacies();
 	boundaries();
+	boundaries_more();
 	negatives();
-	printf("\n  ],\n  \"counts\": {\"positive\": %d, \"legacy\": %d, \"boundary\": %d, \"negative\": %d}\n}\n",
-	       n_class[C_POSITIVE], n_class[C_LEGACY], n_class[C_BOUNDARY], n_class[C_NEGATIVE]);
+	negatives_more();
+	scenarios();
+	printf("\n  ],\n  \"counts\": {\"positive\": %d, \"conditional\": %d, \"legacy\": %d, "
+	       "\"boundary\": %d, \"negative\": %d, \"scenario\": %d}\n}\n",
+	       n_class[C_POSITIVE], n_class[C_CONDITIONAL], n_class[C_LEGACY], n_class[C_BOUNDARY],
+	       n_class[C_NEGATIVE], n_class[C_SCENARIO]);
 	return 0;
 }
