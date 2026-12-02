@@ -79,7 +79,7 @@ Each build is `x86_64_defconfig` plus fragments from `os/linux/rt/configs/`, mer
 | K3 `rt-perf` | Latency and throughput on RT | `gmtp`, `preempt-rt`, `latency-tracing` | `PREEMPT_RT=y`, `PREEMPT_LAZY=y`, `PREEMPT_DYNAMIC=y`, `RCU_BOOST=y`, `EXPERT=y`, `HZ=1000`, no lock debugging, no KASAN, `TIMERLAT_TRACER=y`, `OSNOISE_TRACER=y` |
 | K4 `dyn-perf` | Latency and throughput baseline | `gmtp`, `preempt-dynamic`, `latency-tracing` | as K3 but `PREEMPT_RT` unset and `RCU_BOOST` unset |
 
-`GMTP` is a `tristate`; every build sets `CONFIG_GMTP=y` (built in), as `linux/build-host-kernel.sh` does today. `GMTP_INTER` has no `depends on NETFILTER` in `gmtp/common/net/gmtp/gmtp-inter/Kconfig`, although the code calls `nf_register_net_hook`; `gmtp.fragment` forces `CONFIG_NETFILTER=y`, and the missing dependency is a note for #71 (not changed here).
+`GMTP` is a `tristate`; every build sets `CONFIG_GMTP=y` (built in), as `linux/build-host-kernel.sh` does today. `GMTP_INTER` depends on `NETFILTER` in `gmtp/common/net/gmtp/gmtp-inter/Kconfig` (issue #71); the code calls `nf_register_net_hook`. `gmtp.fragment` also forces `CONFIG_NETFILTER=y`.
 
 ### 3.1 Preemption mode is part of the treatment
 
@@ -272,7 +272,7 @@ Static audit of `gmtp/common` and `gmtp/host` (the `ns3` copy of `proto.c` gets 
 1. **`gmtp-inter/ucc.c` `gmtp_inter_delay_cc()`** called `schedule_timeout(delay2)` right after arming a timer, from a netfilter hook or from that timer's softirq handler. A sleep in atomic context: "scheduling while atomic" on a normal kernel, a voluntary sleep inside an RCU read-side section on RT. Fix: keep the sleep only for the ns-3/DCE library build (`IS_ENABLED(CONFIG_LIB)`); on a real kernel the timer already sends the packet.
 2. **`gmtp-inter/gmtp-inter.h` `gmtp_inter_wait_ms()`**, called from `gmtp_inter_mcc_delay()` in the `gmtp_inter_data_out` hook path, looped on `schedule_timeout(1)` for up to the whole delay, which is both a sleep in atomic context and a long busy loop in softirq. Fix: on a real kernel it now returns at once (one `pr_warn_once`); the delay itself is therefore not applied on the host kernel, a behaviour change to be re-measured with the MCC evaluation. ns-3 keeps its behaviour.
 3. **`print_gmtp_data()`** (`host/` and `ns3/` `proto.c`) used `kmalloc(GFP_KERNEL)` without a NULL check from `gmtp_inter_media_adapt_cc`, which runs in the hook. Fix: `GFP_ATOMIC` and a NULL check.
-4. Not fixed here (needs its own issue): `gmtp_inter_close_out()` returns `NF_REPEAT` from the `NF_INET_POST_ROUTING` hook (`hook_func_post_routing`) when a relay forwards CLOSE or RESET; the kernel accepts only DROP, ACCEPT, STOLEN and QUEUE there and prints the `nf_hook_slow` warning. Same on RT and non-RT.
+4. `gmtp_inter_close_out()` used to return `NF_REPEAT` from the `NF_INET_POST_ROUTING` hook (`hook_func_post_routing`) when a relay forwarded CLOSE or RESET; the kernel accepts only DROP, ACCEPT, STOLEN and QUEUE there and printed the `nf_hook_slow` warning (same on RT and non-RT). Issue #71 loops that verdict in the Linux HAL adapter (H6, at most `GMTP_HAL_REPEAT_MAX` times) and drains the buffered-packet queue internally, so `nf_hook_slow()` never sees `NF_REPEAT`.
 5. Process-context sleeps judged correct: `gmtp_wait_for_delay`, `gmtp_v4_build_control_sk`, `gmtp_send_close`.
 6. Before the fixes, no run was made with `DEBUG_ATOMIC_SLEEP` on the unfixed code, so items 1 to 3 are justified by reading the code (and by the comment in `gmtp-inter.h` itself), not by a captured report. The runs above are with the fixes.
 

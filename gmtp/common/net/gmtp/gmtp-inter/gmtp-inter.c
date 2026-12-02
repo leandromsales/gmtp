@@ -25,6 +25,8 @@
 #include "gmtp-inter.h"
 #include "mcc-inter.h"
 #include "ucc.h"
+#include "gmtp_linux.h"
+
 
 static struct nf_hook_ops nfho_pre_routing;
 static struct nf_hook_ops nfho_local_in;
@@ -117,7 +119,7 @@ void gmtp_ucc_buffer_dequeue(struct sk_buff *newskb)
 }
 
 
-unsigned int hook_func_pre_routing(void *priv,
+static unsigned int hook_func_pre_routing(void *priv,
 		struct sk_buff *skb, const struct nf_hook_state *state)
 {
     int ret = NF_ACCEPT;
@@ -253,7 +255,7 @@ out:
 }
 
 
-unsigned int hook_func_local_in(void *priv,
+static unsigned int hook_func_local_in(void *priv,
 		struct sk_buff *skb, const struct nf_hook_state *state)
 {
     int ret = NF_ACCEPT;
@@ -288,7 +290,7 @@ in:
     return ret;
 }
 
-unsigned int hook_func_local_out(void *priv,
+static unsigned int hook_func_local_out(void *priv,
 		struct sk_buff *skb, const struct nf_hook_state *state)
 {
     int ret = NF_ACCEPT;
@@ -336,7 +338,7 @@ static int gmtp_inter_has_clients(struct sk_buff *skb,
     return 0;
 }
 
-unsigned int hook_func_post_routing(void *priv, struct sk_buff *skb,
+static unsigned int hook_func_post_routing(void *priv, struct sk_buff *skb,
 		const struct nf_hook_state *state)
 {
     int ret = NF_ACCEPT;
@@ -388,27 +390,56 @@ out:
     return ret;
 }
 
+/*
+ * Adapter wrappers: loop NF_REPEAT / GMTP_HAL_REPEAT here (H6) so
+ * nf_hook_slow() never sees it. Only post_routing currently returns
+ * REPEAT (close/reset); the others are wrapped for uniformity.
+ */
+static unsigned int hook_pre_routing(void *priv, struct sk_buff *skb,
+		const struct nf_hook_state *state)
+{
+	return gmtp_linux_nf_run(hook_func_pre_routing, priv, skb, state);
+}
+
+static unsigned int hook_local_in(void *priv, struct sk_buff *skb,
+		const struct nf_hook_state *state)
+{
+	return gmtp_linux_nf_run(hook_func_local_in, priv, skb, state);
+}
+
+static unsigned int hook_local_out(void *priv, struct sk_buff *skb,
+		const struct nf_hook_state *state)
+{
+	return gmtp_linux_nf_run(hook_func_local_out, priv, skb, state);
+}
+
+static unsigned int hook_post_routing(void *priv, struct sk_buff *skb,
+		const struct nf_hook_state *state)
+{
+	return gmtp_linux_nf_run(hook_func_post_routing, priv, skb, state);
+}
+
 static void register_hooks(void)
 {
-    nfho_pre_routing.hook = hook_func_pre_routing;
+    nfho_pre_routing.hook = hook_pre_routing;
     nfho_pre_routing.hooknum = NF_INET_PRE_ROUTING;
     nfho_pre_routing.pf = PF_INET;
     nfho_pre_routing.priority = NF_IP_PRI_FIRST;
     nf_register_net_hook(&init_net, &nfho_pre_routing);
 
-    nfho_local_in.hook = hook_func_local_in;
+    nfho_local_in.hook = hook_local_in;
     nfho_local_in.hooknum = NF_INET_LOCAL_IN;
     nfho_local_in.pf = PF_INET;
     nfho_local_in.priority = NF_IP_PRI_FIRST;
     nf_register_net_hook(&init_net, &nfho_local_in);
 
-    nfho_local_out.hook = hook_func_local_out;
+    nfho_local_out.hook = hook_local_out;
     nfho_local_out.hooknum = NF_INET_LOCAL_OUT;
     nfho_local_out.pf = PF_INET;
     nfho_local_out.priority = NF_IP_PRI_FIRST;
     nf_register_net_hook(&init_net, &nfho_local_out);
 
-    nfho_post_routing.hook = hook_func_post_routing;
+    nfho_post_routing.hook = hook_post_routing;
     nfho_post_routing.hooknum = NF_INET_POST_ROUTING;
     nfho_post_routing.pf = PF_INET;
     nfho_post_routing.priority = NF_IP_PRI_FIRST;

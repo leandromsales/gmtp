@@ -1,9 +1,20 @@
 # In-tree GMTP. Objects are linked into the kernel image or into liblinux.so.
+# Shared portable core and the Linux HAL adapter (#71) are compiled here.
+ccflags-y += -std=gnu11 -DGMTP_HAL_ENV_LINUX_KERNEL
+ccflags-y += -I$(src)/core/include -I$(src)/hal -I$(src)/os-linux
+
 obj-$(CONFIG_GMTP) += gmtp.o gmtp_ipv4.o
+
+gmtp-y += os-linux/gmtp_hal_linux.o os-linux/gmtp_hal_pkt.o
+gmtp-y += os-linux/gmtp_nf_hook.o os-linux/gmtp_core_compat.o
+gmtp-y += core/core.o core/wire/wire.o core/util/hash.o core/util/addr.o
+gmtp-y += core/fsm/fsm.o core/cc/mcc/mcc.o core/cc/mcc/mcc_equation.o
+gmtp-y += core/cc/ucc/ucc.o core/relay/relay.o
 
 gmtp-y += hash/hash.o hash/hash_client.o hash/hash_server.o hash/client.o
 gmtp-y += input.o minisocks.o output.o sockopt.o proto.o timer.o gmtp_hashtables.o
-gmtp-y += mcc/mcc_proto.o mcc/mcc_input.o mcc/mcc_equation.o mcc/packet_history.o mcc/loss_interval.o
+# mcc_equation.o is the shared core copy (see os-linux/gmtp_core_compat.c).
+gmtp-y += mcc/mcc_proto.o mcc/mcc_input.o mcc/packet_history.o mcc/loss_interval.o
 gmtp_ipv4-y := ipv4.o
 
 obj-$(CONFIG_GMTP_INTER) += gmtp_inter.o

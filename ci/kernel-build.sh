@@ -49,8 +49,10 @@ MK=(make -C "$TREE" O="$OUT" ARCH="$KARCH" CROSS_COMPILE="$CROSS" -j"$JOBS")
 if [ ! -f "$TREE/Makefile" ]; then
 	"$REPO/linux/checkout-trees.sh" --host
 fi
-# net/gmtp must be the symlinks into gmtp/host (gmtp.sh --apply).
-[ -L "$TREE/net/gmtp/ipv4.c" ] || "$REPO/gmtp/gmtp.sh" --apply --host
+# net/gmtp must be the symlinks into gmtp/host plus the shared core (#71).
+if [ ! -L "$TREE/net/gmtp/ipv4.c" ] || [ ! -L "$TREE/net/gmtp/core/wire/wire.c" ]; then
+	"$REPO/gmtp/gmtp.sh" --apply --host
+fi
 
 if [ "$BASE" = qemu-demo ]; then
 	[ "$ARCH" = x86_64 ] || { echo "--base qemu-demo is x86_64 only" >&2; exit 2; }

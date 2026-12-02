@@ -365,7 +365,11 @@ int gmtp_inter_close_out(struct sk_buff *skb, struct gmtp_inter_entry *entry)
 
 				gh->dport = relay->port;
 				ether_addr_copy(eth->h_dest, relay->mac_addr);
-				skb->dev = relay->dev;
+				/* The device belongs on the copy being sent
+				 * (section 15.2(c)); writing skb->dev here was
+				 * a typo and mutated the hooked packet.
+				 */
+				new_skb->dev = relay->dev;
 				gmtp_inter_build_and_send_pkt(new_skb, iph->saddr,
 						relay->addr, gh,
 						GMTP_INTER_FORWARD);
@@ -407,7 +411,12 @@ int gmtp_inter_close_out(struct sk_buff *skb, struct gmtp_inter_entry *entry)
 		} else {
 			buffered->dev = skb->dev;
 			gmtp_inter_build_and_send_skb(buffered, GMTP_INTER_FORWARD);
-			return NF_REPEAT;
+			/* Drain the rest of the queue here. Returning
+			 * NF_REPEAT once per buffered packet could exceed
+			 * GMTP_HAL_REPEAT_MAX (H6); REPEAT is only used
+			 * below for re-running the hook on the same packet
+			 * (CLOSE_RECEIVED -> CLOSED).
+			 */
 		}
 	}
 
