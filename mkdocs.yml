@@ -49,6 +49,7 @@ nav:
       - Support matrix: platforms/README.md
       - Platform document template: platforms/TEMPLATE.md
       - Adding a platform: platforms/CONTRIBUTING.md
+      - Linux PREEMPT_RT: platforms/linux-rt.md
       - Browser GMTP: web-browser-gmtp.md
   - Protocol:
       - IANA IP protocol 100: iana-protocol-100.md

@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Tracers used by rtla timerlat/osnoise in the performance builds.
+CONFIG_FTRACE=y
+CONFIG_TIMERLAT_TRACER=y
+CONFIG_OSNOISE_TRACER=y
