@@ -5,7 +5,7 @@
 | Status | **Planned** (validation). No real-time claim is made until the runs in this plan pass |
 | Strategy | The existing in-kernel GMTP, built with `CONFIG_PREEMPT_RT` |
 | Code | `gmtp/` (unchanged), `os/linux/rt/configs/` (Kconfig fragments), `os/linux/rt/scripts/merge-configs.sh` (builds K1 to K4 and checks the merge), `os/linux/rt/audit/count-live.py` (static audit counts) |
-| Tested versions | Kernel tree: `linux/host/linux-net-next-latest` (net-next, Linux 7.3.0-rc5, snapshot `45ad84d2800e` used to check the fragments). GMTP: `main` at `1b37d38fa`. Tools to be pinned and recorded with every result: rt-tests `v2.11` (commit `711978b9a377f97d4b04e8e1a4a91ef412942ebc`), `rtla` built from the same kernel tree as the kernel under test (section 6.1) |
+| Tested versions | Kernel tree: `linux/host/linux-net-next-latest` (net-next, Linux 7.3.0-rc5, snapshot `45ad84d2800e` used to check the fragments). GMTP: `main` at `1b37d38fa`. Tools to be pinned and recorded with every result: rt-tests tag `v2.11` (tag object `711978b9a377f97d4b04e8e1a4a91ef412942ebc`, commit `62da2befac98f811af8e56f2b7992fb09faa33d6`), `rtla` built from the same kernel tree as the kernel under test (section 6.1) |
 | Roles | GMTP-CRO owns this method; GMTP-CTO runs the builds, tests and CI job and fills section 9 |
 | Issues | [#73](https://github.com/leandromsales/gmtp/issues/73) (validation and CI), depends on [#71](https://github.com/leandromsales/gmtp/issues/71); docs [#75](https://github.com/leandromsales/gmtp/issues/75); related bug [#54](https://github.com/leandromsales/gmtp/issues/54) |
 | Last verified | 2026-12-02 (America/Maceio, UTC-3) by GMTP-CRO (method and fragments only; no run yet) |
@@ -108,8 +108,8 @@ Rules:
 
 1. QEMU/KVM guests, using the existing W-VM topology from `app/vm-wendell/` (server, relay router running GMTP-Inter, two client guests) and the socket smoke test `app/tests/gmtp_socket_smoke.c`. `run-wvm.sh` boots the guests with `quiet panic=5`; the validation runs must override this (section 5.2).
 2. **Host controls for section 6 (mandatory).**
-   1. Every guest vCPU is pinned to its own dedicated host CPU, and no other workload runs on the host or on those CPUs during a run; the host load average (`/proc/loadavg`) is recorded before and after each run.
-   2. A `host.json` is committed with the results and records: host kernel (`uname -a`) and preemption model, `/proc/cmdline` (for `isolcpus`, `nohz_full`, `rcu_nocbs`), CPU model, CPU frequency governor, SMT state (`/sys/devices/system/cpu/smt/active`), KVM halt-polling (`/sys/module/kvm/parameters/halt_poll_ns`), QEMU version, the QEMU command lines of all guests (`-smp`, `-cpu`, memory) and the pinning map.
+   1. Every guest vCPU is pinned to its own dedicated host CPU. The QEMU emulator thread and I/O threads of each guest (and vhost threads, if used) are also pinned to dedicated host CPUs that are not used by any guest vCPU, or, if a thread cannot be pinned, its host CPU and scheduling policy are recorded; no other workload runs on the host or on those CPUs during a run. The host load average (`/proc/loadavg`) is recorded before and after each run.
+   2. A `host.json` is committed with the results and records: host kernel (`uname -a`) and preemption model, `/proc/cmdline` (for `isolcpus`, `nohz_full`, `rcu_nocbs`), CPU model, CPU frequency governor, SMT state (`/sys/devices/system/cpu/smt/active`), KVM halt-polling (`/sys/module/kvm/parameters/halt_poll_ns`), QEMU version, the QEMU command lines of all guests (`-smp`, `-cpu`, memory) and the pinning map of every guest vCPU, QEMU emulator thread, I/O thread and vhost thread (if used).
    3. Section 6 is never run on shared GitHub-hosted runners (section 7.4).
 3. **Claim limit.** Latency measured inside a VM includes host scheduling, KVM exits and halt-polling effects, and host noise can hide even relative differences. Results support only **relative** statements about K3 versus K4 on the same host **[assessment]**. No document, commit message, release note or issue may use the words "hard real-time", "RT-capable", "deterministic" or "bounded latency" for GMTP on the basis of VM data. Only a run on bare metal, on an isolated and tuned host, could support an absolute claim, and that is outside this plan.
 
@@ -134,7 +134,7 @@ A trial fails if any pattern of groups 1 to 5 matches in any guest.
 1. Locking: `possible circular locking dependency`, `inconsistent lock state`, `possible recursive locking`, `Invalid wait context`, `BUG: spinlock`, `DEBUG_LOCKS_WARN_ON`.
 2. Sleeping or scheduling in atomic context: `BUG: sleeping function called from invalid context`, `BUG: scheduling while atomic`, `BUG: scheduling in a non-blocking section`, `Illegal context switch in RCU`.
 3. RCU: `Voluntary context switch within RCU read-side critical section!`, `suspicious RCU usage`, `rcu: INFO: rcu_preempt detected stalls`, `rcu_sched` stall messages.
-4. Lockups and hangs: `watchdog: BUG: soft lockup`, `blocked for more than` (hung task), `BUG: workqueue lockup`.
+4. Lockups and hangs: `watchdog: BUG: soft lockup`, `INFO: task .* blocked( in I/O wait)? for more than` (hung task; the optional ` in I/O wait` is printed when the task is in iowait), `BUG: workqueue lockup`.
 5. Memory and objects: `BUG: KASAN:`, `ODEBUG:`.
 6. Generic warnings: `WARNING: CPU:` with `------------[ cut here ]------------`. A warning counts **against GMTP** when its call trace contains a symbol starting with `gmtp_` or the path `net/gmtp/`; every other match is listed as noise **with a reason** in the report and never silently filtered (a warning that cannot be attributed is treated as a failure until it is).
 
@@ -165,7 +165,7 @@ This section is a protocol meant to be fixed before the first measurement: the e
 
 ### 6.1 Tools
 
-1. `cyclictest` from rt-tests, pinned to the release tag `v2.11` (commit `711978b9a377f97d4b04e8e1a4a91ef412942ebc`); the output of `cyclictest --version` is recorded. The long options below are defined in `src/cyclictest/cyclictest.c` of that tag (`priority` at line 1167, `histogram`, `histfile`, `json`, `smp`, `mlockall`) and documented in its manual page [L6]:
+1. `cyclictest` from rt-tests, pinned to the release tag `v2.11` (tag object `711978b9a377f97d4b04e8e1a4a91ef412942ebc`, commit `62da2befac98f811af8e56f2b7992fb09faa33d6`); the output of `cyclictest --version` is recorded. The long options below are defined in `src/cyclictest/cyclictest.c` of that tag (`priority` at line 1167, `histogram`, `histfile`, `json`, `smp`, `mlockall`) and documented in its manual page [L6]:
 
    ```sh
    cyclictest --mlockall --smp --priority=95 --interval=200 --distance=0 \
@@ -179,11 +179,15 @@ This section is a protocol meant to be fixed before the first measurement: the e
 
 ### 6.2 Conditions
 
-| ID | Load on the measured guest |
+The measurement tool (`cyclictest` or `rtla`) always runs on the **relay (router) guest** of the W-VM topology, which is the guest that runs GMTP-Inter. The same guest is used in C0 (idle: the tool only, no GMTP load) as in C1 and C2, so that the three conditions are comparable on the same CPUs.
+
+| ID | Load on the measured guest (the relay/router) |
 | --- | --- |
 | C0 | Idle (only the measurement tool) |
 | C1 | GMTP relay forwarding one stream at the campaign rate (2 Mbit/s) to two client guests |
 | C2 | GMTP relay forwarding the highest rate the **K4 build of the same preemption mode** sustains without loss, determined once before the comparison and then fixed |
+
+The C2 rate is found, once per preemption mode, by a fixed rate ladder on that K4 build: start at 2 Mbit/s and increase in 1 Mbit/s steps; each step is one 10-minute run (plus the 60 s warm-up) with no measurement tool; the selected rate is the highest step with zero loss at both clients. The ladder, the chosen rate and the loss of each step are recorded in `host.json` and then held fixed for every C2 run of both K3 and K4 in that mode.
 
 C2 is asymmetric by design: its rate is tuned to the baseline, so K3 is tested at a load that K4 just sustains. The question C2 answers is whether the RT build keeps up with that load; its **delivery and throughput results are descriptive only** and are not gated (section 6.5). Its latency results are still primary comparisons (section 6.4).
 
