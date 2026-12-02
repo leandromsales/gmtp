@@ -300,5 +300,6 @@ if(Python3_Interpreter_FOUND)
            COMMAND ${Python3_EXECUTABLE} ${REPO_ROOT}/bench/ccid/analyze.py --self-test)
   add_test(NAME ccid_bench.matrix
            COMMAND ${Python3_EXECUTABLE} ${REPO_ROOT}/bench/ccid/run.py --self-check)
-  set_tests_properties(ccid_bench.analyze ccid_bench.matrix PROPERTIES TIMEOUT 30)
+  set_tests_properties(ccid_bench.analyze ccid_bench.matrix
+                       PROPERTIES TIMEOUT 30 SKIP_RETURN_CODE 77)
 endif()

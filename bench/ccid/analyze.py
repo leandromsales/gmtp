@@ -34,7 +34,7 @@ try:
     from scipy import stats
 except ImportError as exc:  # pragma: no cover
     sys.stderr.write(f"analyze.py requires numpy and scipy: {exc}\n")
-    sys.exit(2)
+    sys.exit(77)
 
 
 CANDIDATES = ("ccid1", "ccid2", "ccid3", "ccid4_classic")

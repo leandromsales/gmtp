@@ -24,7 +24,7 @@ try:
     import yaml
 except ImportError as exc:  # pragma: no cover
     sys.stderr.write(f"run.py requires PyYAML: {exc}\n")
-    sys.exit(2)
+    sys.exit(77)
 
 
 REPO = Path(__file__).resolve().parents[2]
