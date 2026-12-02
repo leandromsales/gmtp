@@ -1,0 +1,309 @@
+# CCID comparative benchmark matrix (issue #143).
+# Spec: docs/spec/congestion-control-ccid.md §11.3 plus GMTP-CRO additions.
+# Times and rates are the campaign defaults; --duration / --seeds override.
+version: 1
+defaults:
+  seeds: 10
+  seed_cap: 30
+  duration_s: 30
+  warmup_s: 2
+  payload: 800
+  artifacts_root: /workspace/bot-buckets/bot-gmtp/ccid-bench
+  election:
+    candidates: [ccid1, ccid2, ccid3, ccid4_classic]
+    jain_min: 0.9
+    stall_metric: stall_200ms
+    tiebreak: p99_delay_us
+
+# Media profiles used by live-sports cells (and reusable by others).
+media:
+  1080p_cbr:
+    name: 1080p
+    pattern: cbr
+    rate_bps: 8000000
+    notes: "Live-sports 1080p CBR (~8 Mbit/s)"
+  1080p_vbr:
+    name: 1080p
+    pattern: vbr
+    rate_bps: 8000000
+    gop_s: 2.0
+    key_mult: 4
+    notes: "Live-sports 1080p VBR with 2 s GOP keyframe bursts"
+  4k_cbr:
+    name: 4k
+    pattern: cbr
+    rate_bps: 25000000
+    notes: "Live-sports 4K CBR (~25 Mbit/s)"
+  4k_vbr:
+    name: 4k
+    pattern: vbr
+    rate_bps: 25000000
+    gop_s: 2.0
+    key_mult: 5
+    notes: "Live-sports 4K VBR with 2 s GOP keyframe bursts"
+
+arms:
+  ccid0:
+    kind: gmtp
+    ccid: 0
+    ecn: 0
+    voting: false
+    title: "CCID-0 legacy"
+  ccid1:
+    kind: gmtp
+    ccid: 1
+    ecn: 0
+    voting: true
+    title: "CCID-1 tfrc-sp"
+  ccid2:
+    kind: gmtp
+    ccid: 2
+    ecn: 0
+    voting: true
+    title: "CCID-2 cubic"
+  ccid3:
+    kind: gmtp
+    ccid: 3
+    ecn: 0
+    voting: true
+    title: "CCID-3 bbr"
+  ccid4_classic:
+    kind: gmtp
+    ccid: 4
+    ecn: 1
+    voting: true
+    title: "CCID-4 lowlat classic-ECN delay mode"
+  ccid4_l4s:
+    kind: gmtp
+    ccid: 4
+    ecn: 2
+    voting: false
+    title: "CCID-4 lowlat L4S (ecn=2, experimental, non-voting)"
+  tcp_cubic:
+    kind: tcp
+    cc: cubic
+    voting: false
+    title: "Linux TCP CUBIC reference"
+  tcp_bbr:
+    kind: tcp
+    cc: bbr
+    voting: false
+    optional_kernel: bbr
+    title: "Linux TCP BBR reference (skipped if tcp_bbr is not available)"
+  moq:
+    kind: moq
+    optional: true
+    voting: false
+    title: "MoQ (moq-rs) reference — stubbed unless moq-rs is on PATH (see moq.md)"
+
+# Scenario cells. `arms: default` means every arm above.
+# A competing TCP flow is requested with `compete`.
+cells:
+  # ---- #37 / §11.3 core ----
+  - id: A1
+    family: tree
+    title: "Binary-tree fairness"
+    topology: binary_tree
+    depth: 2
+    flows: 4
+    media: 1080p_cbr
+    bottleneck: { rate_bps: 100000000, delay_ms: 5, buffer_ms: 50, aqm: droptail }
+    access: { rate_bps: 20000000, delay_ms: 1, buffer_ms: 20, aqm: droptail }
+  - id: A2
+    family: tree
+    title: "Binary-tree convergence and scale"
+    topology: binary_tree
+    depth: 3
+    flows: 8
+    media: 1080p_cbr
+    bottleneck: { rate_bps: 100000000, delay_ms: 5, buffer_ms: 50, aqm: droptail }
+    access: { rate_bps: 20000000, delay_ms: 1, buffer_ms: 20, aqm: droptail }
+  - id: B1
+    family: geant
+    title: "Reduced GÉANT flash crowd and churn"
+    topology: geant
+    flows: 8
+    flash_crowd: true
+    churn: true
+    media: 1080p_cbr
+    bottleneck: { rate_bps: 100000000, delay_ms: 10, buffer_ms: 80, aqm: droptail }
+  - id: C1
+    family: hetero
+    title: "RTT and loss heterogeneity"
+    topology: relay
+    media: 1080p_cbr
+    bottleneck: { rate_bps: 20000000, delay_ms: 40, buffer_ms: 80, aqm: droptail, loss_p: 0.01 }
+    access: { rate_bps: 10000000, delay_ms: 20, buffer_ms: 40, aqm: droptail, loss_p: 0.005 }
+  - id: C2
+    family: flash
+    title: "Pure flash crowd"
+    topology: relay
+    receivers: 8
+    flash_crowd: true
+    media: 1080p_cbr
+    bottleneck: { rate_bps: 50000000, delay_ms: 10, buffer_ms: 50, aqm: droptail }
+  - id: C3
+    family: chain
+    title: "Relay-chain depth"
+    topology: chain
+    depth: 4
+    media: 1080p_cbr
+    bottleneck: { rate_bps: 50000000, delay_ms: 5, buffer_ms: 50, aqm: droptail }
+  - id: C4
+    family: access
+    title: "Asymmetric access"
+    topology: relay
+    media: 1080p_cbr
+    bottleneck: { rate_bps: 50000000, delay_ms: 10, buffer_ms: 50, aqm: droptail }
+    access: { rate_bps: 4000000, delay_ms: 20, buffer_ms: 100, aqm: droptail, uplink_bps: 1000000 }
+
+  # ---- §11.3 extra cells ----
+  - id: bufferbloat_alone
+    family: bufferbloat
+    title: "500 ms drop-tail bufferbloat, alone"
+    topology: relay
+    media: 1080p_cbr
+    bottleneck: { rate_bps: 10000000, delay_ms: 20, buffer_ms: 500, aqm: droptail }
+  - id: bufferbloat_vs_cubic
+    family: bufferbloat
+    title: "500 ms drop-tail bufferbloat against TCP CUBIC"
+    topology: relay
+    media: 1080p_cbr
+    compete: { kind: tcp, cc: cubic, rate_bps: 0 }
+    bottleneck: { rate_bps: 10000000, delay_ms: 20, buffer_ms: 500, aqm: droptail }
+  - id: l4s_dualpi2
+    family: l4s
+    title: "DualPI2 L4S bottleneck, CCID-4 L4S against classic CUBIC"
+    topology: relay
+    media: 1080p_cbr
+    arms: [ccid4_l4s, ccid4_classic, ccid0, tcp_cubic]
+    compete: { kind: tcp, cc: cubic, rate_bps: 0 }
+    bottleneck: { rate_bps: 20000000, delay_ms: 5, buffer_ms: 50, aqm: dualpi2, ecn: 2, classic_target_ms: 15, k: 2 }
+  - id: classic_ecn_fq_codel
+    family: l4s
+    title: "Classic ECN bottleneck (FQ-CoDel) for the CCID-4 detector"
+    topology: relay
+    media: 1080p_cbr
+    arms: [ccid4_classic, ccid4_l4s, ccid0]
+    bottleneck: { rate_bps: 20000000, delay_ms: 5, buffer_ms: 100, aqm: fq_codel, ecn: 1 }
+  - id: classic_ecn_pie
+    family: l4s
+    title: "Classic ECN bottleneck (PIE) for the CCID-4 detector"
+    topology: relay
+    media: 1080p_cbr
+    arms: [ccid4_classic, ccid4_l4s, ccid0]
+    bottleneck: { rate_bps: 20000000, delay_ms: 5, buffer_ms: 100, aqm: pie, ecn: 1 }
+  - id: ecn_off
+    family: l4s
+    title: "ECN-off negative control"
+    topology: relay
+    media: 1080p_cbr
+    arms: [ccid4_classic, ccid4_l4s, ccid0, ccid1]
+    bottleneck: { rate_bps: 20000000, delay_ms: 5, buffer_ms: 100, aqm: ecn_off, ecn: 0 }
+  - id: high_bdp
+    family: highbdp
+    title: "High BDP: 1 Gbit/s, 150 ms RTT, 20 flows"
+    topology: relay
+    flows: 20
+    media: 1080p_cbr
+    bottleneck: { rate_bps: 1000000000, delay_ms: 75, buffer_ms: 300, aqm: droptail }
+
+  # ---- CRO additions: random loss ----
+  - id: loss_0p1
+    family: loss
+    title: "Random loss 0.1 %"
+    topology: relay
+    media: 1080p_cbr
+    bottleneck: { rate_bps: 20000000, delay_ms: 20, buffer_ms: 80, aqm: droptail, loss_p: 0.001 }
+  - id: loss_1
+    family: loss
+    title: "Random loss 1 %"
+    topology: relay
+    media: 1080p_cbr
+    bottleneck: { rate_bps: 20000000, delay_ms: 20, buffer_ms: 80, aqm: droptail, loss_p: 0.01 }
+  - id: loss_10
+    family: loss
+    title: "Random loss 10 %"
+    topology: relay
+    media: 1080p_cbr
+    bottleneck: { rate_bps: 20000000, delay_ms: 20, buffer_ms: 80, aqm: droptail, loss_p: 0.10 }
+
+  # ---- CRO additions: Gilbert–Elliott burst loss ----
+  - id: burst_ge
+    family: loss
+    title: "Gilbert–Elliott burst loss"
+    topology: relay
+    media: 1080p_cbr
+    bottleneck: { rate_bps: 20000000, delay_ms: 20, buffer_ms: 80, aqm: droptail, ge: [0.01, 0.20, 0.50, 0.05] }
+
+  # ---- CRO additions: TCP-friendliness, separately vs CUBIC and vs BBR ----
+  - id: friend_cubic
+    family: friendliness
+    title: "TCP-friendliness versus CUBIC"
+    topology: relay
+    media: 1080p_cbr
+    arms: [ccid0, ccid1, ccid2, ccid3, ccid4_classic]
+    compete: { kind: tcp, cc: cubic, rate_bps: 0 }
+    bottleneck: { rate_bps: 20000000, delay_ms: 20, buffer_ms: 80, aqm: droptail }
+  - id: friend_bbr
+    family: friendliness
+    title: "TCP-friendliness versus BBR"
+    topology: relay
+    media: 1080p_cbr
+    arms: [ccid0, ccid1, ccid2, ccid3, ccid4_classic]
+    compete: { kind: tcp, cc: bbr, rate_bps: 0 }
+    bottleneck: { rate_bps: 20000000, delay_ms: 20, buffer_ms: 80, aqm: droptail }
+
+  # ---- CRO additions: heterogeneous fan-out ----
+  - id: fanout_slow
+    family: fanout
+    title: "Heterogeneous fan-out with a slow reporter"
+    topology: relay
+    receivers: 3
+    reporters: [normal, normal, slow]
+    media: 1080p_cbr
+    bottleneck: { rate_bps: 20000000, delay_ms: 10, buffer_ms: 80, aqm: droptail }
+  - id: fanout_lying_low
+    family: fanout
+    title: "Heterogeneous fan-out with a lying-low reporter (app-level proxy)"
+    topology: relay
+    receivers: 3
+    reporters: [normal, normal, lying-low]
+    media: 1080p_cbr
+    bottleneck: { rate_bps: 20000000, delay_ms: 10, buffer_ms: 80, aqm: droptail }
+  - id: fanout_lying_high
+    family: fanout
+    title: "Heterogeneous fan-out with a lying-high reporter (app-level proxy)"
+    topology: relay
+    receivers: 3
+    reporters: [normal, normal, lying-high]
+    media: 1080p_cbr
+    bottleneck: { rate_bps: 20000000, delay_ms: 10, buffer_ms: 80, aqm: droptail }
+
+  # ---- CRO additions: live-sports 1080p / 4K, CBR / VBR ----
+  # Stall ratios at 200 ms and 1 s are computed from the same arrival
+  # trace, so each media profile is a single cell.
+  - id: sports_1080p_cbr
+    family: sports
+    title: "Live-sports 1080p CBR"
+    topology: relay
+    media: 1080p_cbr
+    bottleneck: { rate_bps: 20000000, delay_ms: 20, buffer_ms: 80, aqm: droptail }
+  - id: sports_1080p_vbr
+    family: sports
+    title: "Live-sports 1080p VBR keyframe bursts"
+    topology: relay
+    media: 1080p_vbr
+    bottleneck: { rate_bps: 20000000, delay_ms: 20, buffer_ms: 80, aqm: droptail }
+  - id: sports_4k_cbr
+    family: sports
+    title: "Live-sports 4K CBR"
+    topology: relay
+    media: 4k_cbr
+    bottleneck: { rate_bps: 50000000, delay_ms: 20, buffer_ms: 80, aqm: droptail }
+  - id: sports_4k_vbr
+    family: sports
+    title: "Live-sports 4K VBR keyframe bursts"
+    topology: relay
+    media: 4k_vbr
+    bottleneck: { rate_bps: 50000000, delay_ms: 20, buffer_ms: 80, aqm: droptail }

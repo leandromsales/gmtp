@@ -276,3 +276,32 @@ set_tests_properties(
   relayd.format relayd.config relayd.gateway
   relayd.topology relayd.control relayd.inject
   PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
+
+
+# CCID comparative benchmark harness (issue #143). Linux-only flow
+# generators and the userspace impairer; the analyser is portable.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_executable(gmtp-bench ${REPO_ROOT}/bench/ccid/tools/gmtp-bench.c)
+  target_include_directories(gmtp-bench PRIVATE
+    ${GMTP_LIBGMTP_ROOT}/include
+    ${REPO_ROOT}/core/include
+    ${REPO_ROOT}/hal/include)
+  target_link_libraries(gmtp-bench PRIVATE gmtp m)
+
+  add_executable(tcp-bench ${REPO_ROOT}/bench/ccid/tools/tcp-bench.c)
+  target_link_libraries(tcp-bench PRIVATE m)
+
+  add_executable(gmtp-impair ${REPO_ROOT}/bench/ccid/tools/impair.c)
+endif()
+
+if(NOT WIN32)
+  find_package(Python3 COMPONENTS Interpreter)
+  if(Python3_Interpreter_FOUND)
+    add_test(NAME ccid_bench.analyze
+             COMMAND ${Python3_EXECUTABLE} ${REPO_ROOT}/bench/ccid/analyze.py --self-test)
+    add_test(NAME ccid_bench.matrix
+             COMMAND ${Python3_EXECUTABLE} ${REPO_ROOT}/bench/ccid/run.py --self-check)
+    set_tests_properties(ccid_bench.analyze ccid_bench.matrix
+                         PROPERTIES TIMEOUT 30 SKIP_RETURN_CODE 77)
+  endif()
+endif()

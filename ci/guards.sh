@@ -12,9 +12,9 @@ skip() { echo "skip: $1 (not on this branch yet)"; }
 
 step "IP protocol 100 audit (#59)" bash ci/check-ipproto.sh
 # shellcheck disable=SC2016 # expanded by the inner bash
-step "shellcheck ci/ and tests/" bash -c 'shellcheck -x ci/*.sh tests/scripts/*.sh $(ls os/linux/rt/*.sh 2>/dev/null)'
+step "shellcheck ci/ and tests/" bash -c 'shellcheck -x ci/*.sh tests/scripts/*.sh bench/ccid/run.sh bench/ccid/ns3/run-cell.sh $(ls os/linux/rt/*.sh 2>/dev/null)'
 step "shellcheck app scripts (errors only)" bash -c 'shellcheck -S error app/gstreamer/demo/*.sh app/gstreamer/demo/guest-init'
-step "python syntax" bash -c 'python3 -m py_compile tests/tools/*.py app/gstreamer/demo/verify-demo.py'  # app/python/gmtp.py is Python 2
+step "python syntax" bash -c 'python3 -m py_compile tests/tools/*.py app/gstreamer/demo/verify-demo.py bench/ccid/run.py bench/ccid/analyze.py'  # app/python/gmtp.py is Python 2
 if command -v actionlint >/dev/null; then
 	step "actionlint" actionlint
 else

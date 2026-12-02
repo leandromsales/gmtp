@@ -74,3 +74,6 @@ linux/ns3/old/linux-net-nuse-tazaki-latest/
 
 # Test, CI and fuzz build output (tests/README.md)
 /out/
+
+# Local CCID bench pointers (artefacts live under /workspace/bot-buckets)
+/bench/ccid/out/

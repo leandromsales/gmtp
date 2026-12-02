@@ -1,0 +1,51 @@
+# Tiny subset for a local smoke of the harness (1 seed, 3 cells, all arms).
+# Not used for election. Duration is short on purpose.
+version: 1
+defaults:
+  seeds: 1
+  seed_cap: 30
+  duration_s: 2
+  warmup_s: 0
+  payload: 800
+  artifacts_root: /workspace/bot-buckets/bot-gmtp/ccid-bench
+  election:
+    candidates: [ccid1, ccid2, ccid3, ccid4_classic]
+    jain_min: 0.9
+
+media:
+  1080p_cbr:
+    name: 1080p
+    pattern: cbr
+    rate_bps: 2000000
+
+arms:
+  ccid0: { kind: gmtp, ccid: 0, ecn: 0, voting: false, title: "CCID-0" }
+  ccid1: { kind: gmtp, ccid: 1, ecn: 0, voting: true, title: "CCID-1" }
+  ccid2: { kind: gmtp, ccid: 2, ecn: 0, voting: true, title: "CCID-2" }
+  ccid3: { kind: gmtp, ccid: 3, ecn: 0, voting: true, title: "CCID-3" }
+  ccid4_classic: { kind: gmtp, ccid: 4, ecn: 1, voting: true, title: "CCID-4 classic" }
+  ccid4_l4s: { kind: gmtp, ccid: 4, ecn: 2, voting: false, title: "CCID-4 L4S" }
+  tcp_cubic: { kind: tcp, cc: cubic, voting: false, title: "TCP CUBIC" }
+  tcp_bbr: { kind: tcp, cc: bbr, voting: false, optional_kernel: bbr, title: "TCP BBR" }
+  moq: { kind: moq, optional: true, voting: false, title: "MoQ stub" }
+
+cells:
+  - id: smoke_c1
+    family: hetero
+    title: "Smoke: delay + 1 % loss, one relay"
+    topology: relay
+    media: 1080p_cbr
+    bottleneck: { rate_bps: 8000000, delay_ms: 10, buffer_ms: 50, aqm: droptail, loss_p: 0.01 }
+  - id: smoke_bufferbloat
+    family: bufferbloat
+    title: "Smoke: 500 ms drop-tail"
+    topology: relay
+    media: 1080p_cbr
+    bottleneck: { rate_bps: 4000000, delay_ms: 5, buffer_ms: 500, aqm: droptail }
+  - id: smoke_ecn
+    family: l4s
+    title: "Smoke: DualPI2-model AQM (userspace if sch_dualpi2 is missing)"
+    topology: relay
+    media: 1080p_cbr
+    arms: [ccid0, ccid1, ccid2, ccid3, ccid4_classic, ccid4_l4s, tcp_cubic, tcp_bbr, moq]
+    bottleneck: { rate_bps: 8000000, delay_ms: 5, buffer_ms: 50, aqm: dualpi2, ecn: 2 }
