@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Example configuration for the production edge gateway (issue #116), WebTransport listener.
+[gateway]
+upstream_flows = "auto"            # open one GMTP flow per subscribed flow name, share it across sessions
+upstream_server = "192.0.2.10:5001" # GMTP server or relay (GMTP-over-UDP, spec #62)
+
+[webtransport]
+listen = "0.0.0.0:4433"            # UDP/QUIC; ALPN "h3"; path /gmtp
+path = "/gmtp"
+cert = "/etc/gmtp/gw.crt"
+key = "/etc/gmtp/gw.key"
+datagram_max = 1200                # bytes per QUIC datagram; the ingest chunk-size must fit (or the gateway re-fragments)
+control_stream = "ndjson"          # JSON lines on the first bidirectional stream
+
+[limits]
+max_sessions = 500
+session_backlog_bytes = 1048576    # slow consumers lose Data packets instead of growing memory
