@@ -18,6 +18,7 @@ on:
       - "transport/**"
       - "hal/**"
       - "lib/**"
+      - "relayd/**"
       - "os/**"
       - "docs/spec/**"
       - ".github/workflows/**"
@@ -109,6 +110,7 @@ jobs:
             core
             transport
             lib
+            relayd
             linux/patches/host-linux-net-next-latest/include
       - name: Configure and build (/W4 /WX)
         shell: pwsh

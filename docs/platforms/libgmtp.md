@@ -18,11 +18,12 @@ the #68 matrix, plus a compile-only Android NDK build. IPv4 is required;
 IPv6 loopback and IPv4 org-local multicast (239.192.0.0/14) are exercised
 and skipped (exit 77) when the host cannot bind or join them.
 
-Interoperability of a libgmtp sender with a Linux kernel GMTP receiver,
-and the reverse direction, goes through the UDP gateway and is the work
-of [#65](https://github.com/leandromsales/gmtp/issues/65) (portable
-`relayd`). That criterion of #64 is therefore deferred on purpose, not
-omitted.
+Interoperability of a libgmtp sender or receiver with a Linux kernel GMTP
+peer goes through the UDP gateway in portable
+[`relayd`](relayd.md) ([#65](https://github.com/leandromsales/gmtp/issues/65)).
+The 3-node libgmtp-over-UDP topology (sender, relayd, two receivers) is
+exercised in CI; a live kernel-module loopback still needs `CAP_NET_RAW`
+or the existing QEMU interop job.
 
 ## Install
 
@@ -89,7 +90,7 @@ The lab UDP port used in tests and examples is `GMTP_LIB_LAB_PORT`
 | Option | Type | Notes |
 | --- | --- | --- |
 | `GMTP_SO_FLOWNAME` | `uint8_t[16]` | Flow identity carried in every inner header. |
-| `GMTP_SO_RELAY` | `struct gmtp_lib_endpoint` | Preferred relay (stored for #65). |
+| `GMTP_SO_RELAY` | `struct gmtp_lib_endpoint` | Preferred relay endpoint (used by applications that talk to `relayd`). |
 | `GMTP_SO_CUR_MSS` | `uint32_t` | Get only. Default 1152. |
 | `GMTP_SO_GMTP_SPORT` / `GMTP_SO_GMTP_DPORT` | `uint16_t` | Inner GMTP ports (defaults 49200 and 2000). |
 | `GMTP_SO_UNICAST` | `int` | Request the unicast tree (`UNICAST` shim option). |

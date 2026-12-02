@@ -50,6 +50,7 @@ nav:
       - Platform document template: platforms/TEMPLATE.md
       - Adding a platform: platforms/CONTRIBUTING.md
       - libgmtp (user-space over UDP): platforms/libgmtp.md
+      - relayd (portable relay and gateway): platforms/relayd.md
       - Linux PREEMPT_RT: platforms/linux-rt.md
       - Android GKI/KMI: platforms/android-gki.md
       - Browser GMTP: web-browser-gmtp.md

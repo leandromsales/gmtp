@@ -1,0 +1,35 @@
+# Sample configuration for gmtp-relayd (issue #65).
+# Lines starting with # are comments. Unknown keys are rejected.
+
+# UDP listen address (GMTP-over-UDP Profile 1). The lab port is 61230.
+listen 0.0.0.0:61230
+
+# HTTP metrics (Prometheus OpenMetrics at GET /metrics, JSON at /metrics.json).
+# Bind to loopback by default.
+metrics 127.0.0.1:9100
+
+# Kernel-to-UDP gateway. "off" is the default. "100" enables native IANA
+# GMTP on Linux (requires CAP_NET_RAW). The experimental RFC 3692 protocol
+# (GMTP_IPPROTO_EXPERIMENTAL) is off by default; add ",experimental" to
+# opt in (for example "100,experimental").
+gateway off
+
+# Unicast fan-out is the default. Set unicast off and configure a group
+# to also send IPv4 or IPv6 multicast egress.
+unicast on
+# mcast-egress 239.192.0.2:61231
+# mcast-egress-v6 [ff38:0:2001:db8::1]:61231
+
+# Optional default upstream used when a REQUEST has no TARGET option.
+# upstream 192.0.2.10:61230
+
+max-flows 256
+max-clients 1024
+log-level info
+
+# Empty allow lists mean "allow all" (lab default). Once any entry is
+# present, only listed peers, TARGET destinations or flownames are accepted.
+# allow-peer 127.0.0.1
+# allow-target 192.0.2.10
+# allow-flow a0a1a2a3a4a5a6a7a8a9aaabacadaeaf
+# relay-id 00112233445566778899aabbccddeeff
