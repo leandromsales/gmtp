@@ -10,10 +10,15 @@
 #include "gmtp_udp.h"
 #include "os_udp.h"
 #include "loop_priv.h"
-#include "gmtp_hal_mock.h"
 
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+# include <windows.h>
+#else
+# include <pthread.h>
+#endif
+
 
 #define GMTP_LIB_RX_MAX          16
 #define GMTP_LIB_RX_SIZE         2048
@@ -107,14 +112,62 @@ static const char *const gmtp_err_names[] = {
 
 
 static struct gmtp_core *lib_core;
+static int lib_atexit_done;
+
+#ifdef _WIN32
+static CRITICAL_SECTION lib_core_mu;
+static int lib_core_mu_inited;
+
+static void lib_core_mu_init(void)
+{
+	if (!lib_core_mu_inited) {
+		InitializeCriticalSection(&lib_core_mu);
+		lib_core_mu_inited = 1;
+	}
+}
+#else
+static pthread_mutex_t lib_core_mu = PTHREAD_MUTEX_INITIALIZER;
+
+static void lib_core_mu_init(void)
+{
+}
+#endif
+
+static void lib_core_lock(void)
+{
+	lib_core_mu_init();
+#ifdef _WIN32
+	EnterCriticalSection(&lib_core_mu);
+#else
+	pthread_mutex_lock(&lib_core_mu);
+#endif
+}
+
+static void lib_core_unlock(void)
+{
+#ifdef _WIN32
+	LeaveCriticalSection(&lib_core_mu);
+#else
+	pthread_mutex_unlock(&lib_core_mu);
+#endif
+}
+
+static void lib_core_dtor(void)
+{
+	lib_core_lock();
+	if (lib_core) {
+		gmtp_core_destroy(lib_core);
+		lib_core = 0;
+	}
+	lib_core_unlock();
+}
 
 static struct gmtp_core *lib_get_core(void)
 {
-	if (!lib_core) {
-		/* Interim user-space HAL is the in-tree mock; seed caps + RNG. */
-		gmtp_mock_reset();
+	lib_core_lock();
+	if (!lib_core)
 		(void)gmtp_core_create(0, &lib_core);
-	}
+	lib_core_unlock();
 	return lib_core;
 }
 
@@ -216,15 +269,21 @@ static int extract_cc_opt(const struct gmtp_udp_pkt *pkt, uint8_t *el, size_t ca
 
 int gmtp_lib_init(void)
 {
-	return gmtp_os_global_init();
+	int rc = gmtp_os_global_init();
+
+	if (rc != GMTP_OK)
+		return rc;
+	if (!lib_atexit_done) {
+		(void)atexit(lib_core_dtor);
+		lib_atexit_done = 1;
+	}
+	(void)lib_get_core();
+	return GMTP_OK;
 }
 
 void gmtp_lib_shutdown(void)
 {
-	if (lib_core) {
-		gmtp_core_destroy(lib_core);
-		lib_core = 0;
-	}
+	lib_core_dtor();
 	gmtp_os_global_shutdown();
 }
 

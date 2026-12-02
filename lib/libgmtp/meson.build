@@ -11,7 +11,7 @@ inc = include_directories(
   'src',
   '../../core/include',
   '../../hal/include',
-  '../../hal/mock',
+  '../../hal/userspace',
   '../../transport/udp',
 )
 
@@ -30,7 +30,7 @@ core_src = files(
   '../../core/cc/cc_math.c',
   '../../core/cc/cc_wire.c',
   '../../core/cc/ccid0/ccid0.c',
-  '../../hal/mock/gmtp_hal_mock.c',
+  '../../hal/userspace/gmtp_hal_libc.c',
   'src/libgmtp.c',
   'src/loop.c',
 )

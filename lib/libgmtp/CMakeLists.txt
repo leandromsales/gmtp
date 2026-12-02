@@ -50,7 +50,7 @@ set(GMTP_LIBGMTP_CORE_SOURCES
   ${GMTP_REPO_ROOT}/core/cc/cc_math.c
   ${GMTP_REPO_ROOT}/core/cc/cc_wire.c
   ${GMTP_REPO_ROOT}/core/cc/ccid0/ccid0.c
-  ${GMTP_REPO_ROOT}/hal/mock/gmtp_hal_mock.c
+  ${GMTP_REPO_ROOT}/hal/userspace/gmtp_hal_libc.c
 )
 set(GMTP_LIBGMTP_LIB_SOURCES
   ${GMTP_LIBGMTP_ROOT}/src/libgmtp.c
@@ -71,7 +71,7 @@ set(GMTP_LIBGMTP_PRIVATE_INCLUDES
   ${GMTP_LIBGMTP_ROOT}/src
   ${GMTP_REPO_ROOT}/core/include
   ${GMTP_REPO_ROOT}/hal/include
-  ${GMTP_REPO_ROOT}/hal/mock
+  ${GMTP_REPO_ROOT}/hal/userspace
   ${GMTP_REPO_ROOT}/transport/udp
 )
 

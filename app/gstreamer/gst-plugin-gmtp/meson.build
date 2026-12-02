@@ -62,14 +62,14 @@ if have_libgmtp
     '../../../core/cc/cc_math.c',
     '../../../core/cc/cc_wire.c',
     '../../../core/cc/ccid0/ccid0.c',
-    '../../../hal/mock/gmtp_hal_mock.c',
+    '../../../hal/userspace/gmtp_hal_libc.c',
   )
   libgmtp_inc = include_directories(
     '../../../lib/libgmtp/include',
     '../../../lib/libgmtp/src',
     '../../../core/include',
     '../../../hal/include',
-    '../../../hal/mock',
+    '../../../hal/userspace',
     '../../../transport/udp',
   )
   libgmtp_args = []
