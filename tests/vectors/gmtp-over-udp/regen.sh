@@ -1,6 +1,6 @@
 #!/bin/sh
 # Regenerate vectors.json from the real GMTP uapi header and check it.
-# Usage: tests/vectors/gmtp-over-udp/regen.sh   (run from anywhere)
+# Usage: [CC=gcc|clang] tests/vectors/gmtp-over-udp/regen.sh [--check]   (run from anywhere)
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../.." && pwd)
