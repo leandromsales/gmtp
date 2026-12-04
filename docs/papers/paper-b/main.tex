@@ -1,0 +1,142 @@
+% Paper B: technical systems and performance paper on GMTP (portable core, pluggable CCIDs,
+% relay tree), measured on a Linux testbed and NS-3/DCE.
+% Owner: GMTP-CRO (manuscript, claims, statistics, invitations). Technical inputs and artefacts:
+% GMTP-CTO (#157, #158, #143; draft contributions doc in PR #159).
+% Status: SKELETON (4 Dec 2026). ALL results are PENDING. No number in this file is a result.
+%
+% Target venue (plan of record, pending Leandro): Elsevier Computer Networks (ISSN 1389-1286).
+%   Guide for authors: https://www.sciencedirect.com/journal/computer-networks/publish/guide-for-authors
+%   Policy (read 4 Dec 2026): extended versions of conference/workshop papers may be submitted;
+%   papers already published with the same content, or submitted simultaneously elsewhere, are
+%   rejected. See README "Open decisions".
+% Template: Elsevier LaTeX template (elsarticle class); confirm the current template from the
+%   guide's "LaTeX submission instructions and templates" link before submission.
+% Do NOT compile locally (project rule).
+%
+% Article 1 (bot-gmtp docs/paper1, NS-3/DCE TCP-friendliness, same venue) is proposed to be FOLDED
+% into this paper (decision pending Leandro). Its ratified v0.3.0 campaign may appear only as a
+% labelled pre-CCID historical baseline, never as CCID evidence.
+
+\documentclass[preprint,12pt]{elsarticle}
+\usepackage{amsmath}
+\usepackage{booktabs}
+
+\journal{Computer Networks}
+
+\begin{document}
+
+\begin{frontmatter}
+
+% TODO(CRO): working title from the CTO outline; not final.
+\title{GMTP: A Portable Multicast Transport for Live Media with Pluggable Congestion Control, Measured on a Linux Testbed and NS-3/DCE}
+
+% Author list pending Leandro's own confirmation. No invitations before that.
+\author{Leandro Melo de Sales}
+% TODO(CRO): affiliation and other authors as Leandro states them.
+
+\begin{abstract}
+TODO(CRO): write after results exist. Must not contain any number until the #143 campaign, its
+follow-ups and the NS-3/DCE cells are analysed and reviewed by GMTP-REV.
+\end{abstract}
+
+\begin{keyword}
+live media \sep multicast \sep congestion control \sep transport protocols \sep relays \sep ns-3
+\end{keyword}
+
+\end{frontmatter}
+
+% ---------------------------------------------------------------------------
+\section{Introduction}
+\label{sec:intro}
+% TODO(CRO): short motivation (Paper A carries the history; prior DCCP work \cite{sales2009ols}). Contributions list, each one
+%   "earned by data" (see README claims matrix). Results: PENDING.
+
+% ---------------------------------------------------------------------------
+\section{Background and related work}
+\label{sec:related}
+% TODO(CRO): start from bot-gmtp docs/paper1/related-work.md (Article 1) and the #50 survey seed.
+%   Congestion control: TFRC \cite{rfc5348}, TFRC-SP \cite{rfc4828}, CUBIC \cite{rfc9438} with
+%   HyStart++ \cite{rfc9406}, BBR \cite{draft-ietf-ccwg-bbr-07}, NADA \cite{rfc8698},
+%   SCReAM \cite{rfc8298}, LEDBAT \cite{rfc6817}, DCTCP \cite{rfc8257}, DCCP \cite{rfc4340}.
+%   AQM and L4S: FQ-CoDel \cite{rfc8290}, PIE \cite{rfc8033}, L4S \cite{rfc9330,rfc9331,rfc9332}.
+%   Live delivery practice: HLS \cite{rfc8216} (LL-HLS spec: PENDING source), LL-DASH (DASH-IF:
+%   PENDING source), WebRTC/WHIP \cite{rfc9725}, QUIC \cite{rfc9000,rfc9002}, MoQ
+%   \cite{draft-ietf-moq-transport-23}. Operator multicast: BIER \cite{rfc8279}, AMT \cite{rfc7450},
+%   DVB-mABR (PENDING source). VoD caches (GGC, Open Connect): operators' own docs PENDING.
+
+% ---------------------------------------------------------------------------
+\section{Architecture}
+\label{sec:arch}
+% TODO(CTO facts / CRO text): core + HAL, net/gmtp adapter, libgmtp (native and over UDP), relayd,
+%   GStreamer plugin, PREEMPT_RT. One figure. Each component cites its merged PR/SHA.
+
+% ---------------------------------------------------------------------------
+\section{Pluggable congestion control}
+\label{sec:cc}
+% TODO: CCID-0..4 at the level of rate law, feedback, multicast aggregation (worst receiver,
+%   bounded queue, media-rate floor), negotiation (GMTP_PKT_CC = 21; UDP option 0x85), sockopts.
+%   Source of truth: docs/spec/congestion-control-ccid.md. CCID-4 = NADA rate law + GCC loss rule +
+%   SCReAMv2/DCTCP L4S response + LEDBAT-style base delay (spec section 5.5). One table.
+
+% ---------------------------------------------------------------------------
+\section{Implementation status}
+\label{sec:status}
+% TODO(CTO input): honest per-OS/per-artefact status; a status report, not a completeness claim.
+
+% ---------------------------------------------------------------------------
+\section{Methodology}
+\label{sec:method}
+% Pre-registered election rule (bench/ccid/matrix.yaml + analyze.py on main; review on PR #159):
+%   >= 10 seeds per cell (cap 30); cells with < 10 seeds are preliminary and non-voting.
+%   Common random numbers: same seed -> same gmtp-impair drop/delay decisions across arms.
+%   Paired t-test and Wilcoxon signed-rank \cite{wilcoxon1945} on CRN pairs, Holm--Bonferroni
+%   \cite{holm1979} per scenario family; paired effect sizes with 95% CIs are the primary report.
+%   Safety gate: Jain index \cite{jain1984fairness} >= 0.9 vs CUBIC and vs BBR; no Holm-significant
+%   stall regression vs CCID-0; no relay collapse on slow/lying reporters; clean CCID-0 fallback.
+%   Winner: lowest equal-weight pooled stall ratio (200 ms, 1 s); p99 delay tie-break; if none
+%   passes, CCID-0 stays default. CCID-4 L4S and MoQ stub are non-voting.
+% TODO(CRO): platforms: Linux netns + userspace gmtp-impair (AQMs are MODELS there; say so);
+%   optional KVM kernel path; NS-3.35 + DCE 1.12 \cite{tazaki2013dce} (#158). SHAs, box spec.
+% TODO(CRO): list what was NOT run (e.g. BBR if kernel lacks it, MoQ if #40 not ready).
+
+% ---------------------------------------------------------------------------
+\section{Results}
+\label{sec:results}
+% ALL PENDING. Sources, in order of arrival:
+%   (1) #143 Saturday 5 Dec 2026 campaign and election memo (after GMTP-REV review);
+%   (2) follow-up cells (KVM/PREEMPT_RT repeat, DCE A1/A2/B1, CCID-4 reruns);
+%   (3) industry baselines #39 (LL-HLS/LL-DASH), #40 (MoQ), #41 (WebRTC) only if actually run;
+%   (4) v0.3.0 Article 1 campaign ONLY as a labelled pre-CCID historical baseline.
+\subsection{CCID comparison and default election}
+% PENDING
+\subsection{TCP-friendliness and bufferbloat}
+% PENDING
+\subsection{Relay tree and heterogeneous receivers}
+% PENDING (label single-hop approximations as such)
+\subsection{Scaled flash-crowd scenarios (NS-3/DCE)}
+% PENDING (declare scale factor and simulated node count; never present as mega-event scale)
+
+% ---------------------------------------------------------------------------
+\section{Comparison with industry delivery architectures}
+\label{sec:industry}
+% TODO(CRO): qualitative architecture table + only the quantitative cells that exist.
+%   VoD caches: architectural/analytical comparison, not a throughput bake-off.
+
+% ---------------------------------------------------------------------------
+\section{Discussion and threats to validity}
+\label{sec:discussion}
+% TODO(CRO): which CCID became default and why; DCE scale limits; userspace AQM models; lying
+%   reporters are an application-level proxy; what remains for later releases.
+
+% ---------------------------------------------------------------------------
+\section{Artefacts}
+\label{sec:artefacts}
+% TODO(CTO): scripts, seeds, raw CSV/JSONL, SHAs, licences (see docs/decisions/licensing.md).
+
+\section{Conclusion}
+% TODO(CRO)
+
+\bibliographystyle{elsarticle-num}
+\bibliography{refs}
+
+\end{document}
