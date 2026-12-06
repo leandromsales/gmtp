@@ -1,6 +1,6 @@
 # GMTP platform support matrix
 
-This page is the single place that says which operating systems GMTP runs on, through which strategy, how mature each port is, and where its documentation lives. A short summary table, including how each port was tested, is in the root [README.md](https://github.com/leandromsales/gmtp/blob/main/README.md#platform-support). Every per-platform document under `docs/platforms/` starts from [`TEMPLATE.md`](TEMPLATE.md), and every new platform follows [`CONTRIBUTING.md`](CONTRIBUTING.md).
+This page is the single place that says which operating systems GMTP runs on, through which strategy, how mature each port is, and where its documentation lives. A short summary table, including how each port was tested, is in the root [README.md](https://github.com/leandromsales/gmtp/blob/main/README.md). Every per-platform document under `docs/platforms/` starts from [`TEMPLATE.md`](TEMPLATE.md), and every new platform follows [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 Program epic: [#58](https://github.com/leandromsales/gmtp/issues/58). Target repository layout and HAL contract: [#60](https://github.com/leandromsales/gmtp/issues/60) (ADR `docs/architecture/multi-os.md`, not merged yet; this page follows the layout proposed in the issue and will be updated when the ADR lands).
 
