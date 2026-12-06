@@ -5,6 +5,39 @@ Repository for the Global Media Transmission Protocol (GMTP).
 
 Documentation and platform support: see [docs/index.md](docs/index.md) and the [platform support matrix](docs/platforms/README.md).
 
+## Platform support
+
+The table below is a short summary of every platform GMTP targets. The authoritative matrix, with licence notes, install links and issue numbers, is [docs/platforms/README.md](docs/platforms/README.md). Status values follow that matrix and never claim more than its evidence. None of these ports has a release, package or stability promise. How CI exercises them is described in [docs/ci.md](docs/ci.md).
+
+**Status.** Prototype: code exists in this repository and has run in experiments. In progress: an implementation PR is open or code is only partly merged. Planned: an issue exists; no port yet. Study: feasibility work; the outcome may be "not pursued". Excluded: evaluated and rejected.
+
+**Tested how.** Real run: booted or executed on a real OS or VM, with a recorded result. CI run: tests executed on a GitHub-hosted runner (usually loopback). Compile-only: the code builds in CI but was not executed. None: no build or run yet.
+
+| Platform | Version/variant | Strategy | Status | Tested how |
+| --- | --- | --- | --- | --- |
+| Linux host kernel | net-next 7.3, IPv4, IP protocol 100 (254 optional) | In-kernel transport (`SOCK_GMTP`) and netfilter relays | Prototype | Real run: QEMU guests boot a patched `bzImage` and stream H.264 over GMTP ([`app/gstreamer/demo`](app/gstreamer/demo/README.md), results 2 Dec 2026; CI interop job, last green on `main` in [run 46958432493](https://github.com/leandromsales/gmtp/actions/runs/46958432493), 2 Dec 2026, 17:00 America/Maceio). Real run: 100 W-VM trials on AWS m7i.2xlarge with four QEMU/KVM guests, 21–22 Nov 2026, tag [`v0.3.0`](https://github.com/leandromsales/gmtp/releases/tag/v0.3.0). CI also builds the x86_64 `bzImage` (protocol 100 and 254). arm64 and i386 `net/gmtp` are compile-only (defconfig). |
+| Linux NUSE / ns-3 DCE | ns-3.35 + DCE 1.12 + `liblinux.so` | Same kernel code linked for simulation | Prototype | Real run (simulation): 480 DCE trials on AWS m6i.8xlarge, 21–22 Nov 2026, tag `v0.3.0` ([#11](https://github.com/leandromsales/gmtp/issues/11) closed). |
+| Linux PREEMPT_RT | Same kernel with `CONFIG_PREEMPT_RT` | Validation of the in-kernel port | Planned | CI run: workflow `rt.yml` builds the K1 PREEMPT_RT kernel and boots the QEMU demo (last success 2 Dec 2026). No real-time latency claim yet. |
+| Linux user space | Ubuntu 24.04 | GMTP over UDP (`libgmtp`) and `relayd` | Prototype | CI run: `tests/` on ubuntu-24.04 with gcc and clang (plain, ASan+UBSan, TSan), including `libgmtp` and `relayd` loopback. Portable tests also run under qemu-user for i686, aarch64 and s390x. |
+| GStreamer plugin | Linux, macOS 15, Windows Server 2022, FreeBSD 14.2 | `gst-plugin-gmtp` (kernel `SOCK_GMTP` and/or `libgmtp`) | Prototype | Real run on Linux with the kernel backend in the QEMU demo (2 Dec 2026). CI run: `gst-inspect-1.0 gmtp` and the GMTP-over-UDP loopback test on Linux, macOS, Windows and FreeBSD. |
+| Windows user space | Windows Server 2022 | `libgmtp` (Winsock2) and portable `relayd` | Prototype | CI run: tests with MSVC and ClangCL on windows-2022. |
+| Windows raw IP, WSK, WFP, SPI, WSL 2 | — | Raw-IP or kernel ports | Planned | None |
+| Windows NDIS | — | Protocol or filter driver | Study | None |
+| Windows LSP, TDI | — | Deprecated Microsoft APIs | Excluded | None |
+| Android (apps) | NDK arm64-v8a, API 24 | User-space GMTP over UDP (JNI/AAR planned) | Planned | Compile-only: CI builds `tests/` with the Android NDK; no device or emulator run. |
+| Android (kernel) | GKI KMI vendor module | In-kernel module | Study | None |
+| macOS | macOS 15, Apple silicon | POSIX `libgmtp` and `relayd` | Prototype | CI run: tests with Apple clang arm64 and ASan+UBSan on macos-15. |
+| iOS, iPadOS, tvOS | XCFramework / Network.framework | Packaging of the POSIX library | Planned | None |
+| FreeBSD user space | FreeBSD 14.2 | POSIX `libgmtp` and `relayd` | Prototype | CI run: `tests/` in a FreeBSD 14.2 VM (`vmactions/freebsd-vm`). |
+| FreeBSD kernel | KLD + `pfil(9)` | In-kernel transport and relays | Planned | None |
+| ARM Cortex-M4 | Bare metal, freestanding | Wire codec only (not a full port) | — | Compile-only: CI compiles selected `core/` files with `arm-none-eabi-gcc`; not executed on hardware. |
+| Zephyr | Out-of-tree module | Registered socket backend | Planned | None |
+| Apache NuttX | Out-of-tree | usrsock daemon, then a native port | Planned | None |
+| RIOT | Out-of-tree | GNRC network-protocol module | Planned | None |
+| lwIP | Out-of-tree | RAW API (IP protocol) and UDP | Planned | None |
+| FreeRTOS+TCP | Out-of-tree | GMTP over UDP | Planned | None |
+| Web browsers | WASM core and edge gateways | WebTransport, WebRTC DataChannel, WebSocket, or Direct Sockets | In progress | None. Reference code merged in [PR #122](https://github.com/leandromsales/gmtp/pull/122); the WASM core and the gateways are still open, and CI does not run a browser session. |
+
 Contents
 ========
 - Introduction
