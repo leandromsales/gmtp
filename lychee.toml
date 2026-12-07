@@ -26,6 +26,11 @@ exclude = [
   '^https://www\.gnu\.org/',
   '^https://www\.fsf\.org/',
   '^https://www\.planalto\.gov\.br/',
+  # www.nongnu.org returned HTTP 429 to the weekly scheduled link check
+  # (run 47872463194, issue #175) even after lychee's five retries. The
+  # lwIP 2.1 pbuf citation in docs/architecture/multi-os.md returns HTTP 200
+  # outside GitHub Actions.
+  '^https://www\.nongnu\.org/',
   # Gitiles HTML pages often return HTTP 503 to CI runners; the ACK URLs in the
   # Android GKI study were opened on 2026-12-02 and are also fetched as TEXT/JSON
   # by os/android/gki/check_kmi_symbols.py.
