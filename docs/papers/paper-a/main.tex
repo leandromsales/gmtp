@@ -1,0 +1,106 @@
+% Paper A: position paper, sequel to OLS 2009 "Step two in DCCP adoption: The Libraries".
+% Owner: GMTP-CRO (manuscript, claims, statistics, invitations). Technical inputs: GMTP-CTO (#156).
+% Status: SKELETON (4 Dec 2026). No result, number or quote in this file is final.
+%
+% Target venue (plan of record, pending Leandro): ACM SIGCOMM Computer Communication Review (CCR).
+%   Submission type to choose: short technical paper (strictly <= 6 two-column pages excl. refs, peer reviewed)
+%   or editorial note (not peer reviewed). Implicit deadlines: 1 Dec, 1 Mar, 1 Jun, 1 Sep;
+%   2 Dec 2026 to 1 Mar 2027 -> July 2027 issue. Source: https://ccronline.sigcomm.org/instructions-for-submission/
+% Template: ACM Master Article template (acmart), as in the CCR sample
+%   https://github.com/schmiste/ccr-template (ccr-example.tex uses \documentclass[sigconf]{acmart}).
+% Do NOT compile locally (project rule). Build happens in the venue/CI toolchain only.
+
+\documentclass[sigconf]{acmart}
+\setcopyright{none}
+\settopmatter{printacmref=false}
+\renewcommand\footnotetextcopyrightpermission[1]{}
+\pagestyle{plain}
+
+\begin{document}
+
+% TODO(CRO): working title from the CTO outline; CRO may change it. Not final.
+\title{After DCCP: Why Congestion-Controlled Datagram Transport Was Not Adopted, and What a Portable Implementation Must Do Differently}
+
+% Author list: Leandro only until Leandro names co-authors in his own words.
+% Do NOT invite anyone (no outreach of any kind) before that. Candidate list is in
+% bot-gmtp cto/paper-a-position-outline.md section 3 and needs Leandro's confirmation.
+\author{Leandro Melo de Sales}
+\affiliation{%
+  \institution{TODO(CRO): affiliation as Leandro states it}
+  \country{Brazil}}
+\email{TODO}
+
+\begin{abstract}
+TODO(CRO): ~100 words (CCR asks for an abstract of about 100 words).
+Claim to state: in 2008--2009 we argued with working Linux code that libraries were the
+missing adoption step for DCCP \cite{sales2008ols,sales2009ols}; DCCP was later orphaned,
+deprecated and removed from Linux \cite{linux-054c4610bd05,linux-b144fcaf46d4,linux-2a63dd0edf38};
+the missing piece was deployment surface, not only the congestion equation; GMTP is now being
+built around that lesson. No performance number belongs in this abstract.
+\end{abstract}
+
+\maketitle
+
+% ---------------------------------------------------------------------------
+\section{Introduction: the delayed goal}
+\label{sec:intro}
+% TODO(CRO): cold open on live sport at mega-event scale (societal problem, latency behind
+%   broadcast). Seed: bot-gmtp docs/survey/introduction-seed.md. EVERY number there must be
+%   re-verified against its primary source at writing time; none is cited here yet.
+% TODO(CRO): one paragraph of thesis statement; one paragraph of contributions
+%   (argument, timeline with primary sources, deployment checklist).
+
+% ---------------------------------------------------------------------------
+\section{What we argued in 2008--2009}
+\label{sec:then}
+% TODO(CRO): two-column-inch recap of OLS 2008 \cite{sales2008ols} and OLS 2009 \cite{sales2009ols}.
+%   Quote only text that appears verbatim in the PDFs (re-read pages before quoting).
+% TODO(CRO): DCCP and its CCIDs: \cite{rfc4340,rfc4341,rfc4342}; TFRC \cite{rfc5348}.
+
+% ---------------------------------------------------------------------------
+\section{What actually happened to DCCP}
+\label{sec:happened}
+% TODO(CTO input, #156 item 1): timeline with primary sources only.
+%   Verified so far: maintainer moved to CREDITS (2021) \cite{linux-054c4610bd05};
+%   deprecation notice (2023) \cite{linux-b144fcaf46d4}; "net: Retire DCCP socket." (2025)
+%   \cite{linux-2a63dd0edf38}; net-next pull for 6.16 merged \cite{linux-1b98f357dadd}.
+%   PENDING: merge into 2.6.14 (needs primary source), the exact rationale text of the retirement
+%   series (re-read the commit message before paraphrasing), distro defaults (needs sources).
+% TODO(CRO): state explicitly what this section does NOT claim (no attack on the kernel community).
+
+% ---------------------------------------------------------------------------
+\section{Why ``better'' transports keep losing}
+\label{sec:losing}
+% TODO(CTO input, #156 item 2): SCTP \cite{rfc4960,rfc9260}, UDP-Lite, MPTCP, QUIC \cite{rfc9000}
+%   adoption facts with citations (kernel status, OS availability, middleboxes). PENDING sources.
+% TODO(CRO): incentive argument (applications ship on the already-open path; operators invest in
+%   VoD caches that do not help unsought live objects). Each operator claim needs the operator's
+%   own public documentation. Keep it shorter than Section 3. Do not become the #50 survey.
+
+% ---------------------------------------------------------------------------
+\section{GMTP, told as a deployment problem}
+\label{sec:gmtp}
+% TODO(CTO input, #156 item 3): honest multi-OS status table (Linux kernel adapter, libgmtp over
+%   UDP \cite{rfc768}, relayd, GStreamer plugin (RTP payloads \cite{rfc3550} if used), PREEMPT_RT; Windows/Android/embedded/WASM labelled
+%   by real status). Each row cites a merged PR/SHA in leandromsales/gmtp. No dates promised.
+% TODO(CRO): pluggable CCIDs (spec docs/spec/congestion-control-ccid.md); CCID-0 kept for
+%   compatibility, new default elected by the #143 campaign. ONE pointer paragraph to Paper B;
+%   no CCID tables here.
+% TODO(CRO): do NOT reuse 2014 simulation percentages as evidence for the 2026 stack.
+
+% ---------------------------------------------------------------------------
+\section{A deployment agenda}
+\label{sec:agenda}
+% TODO(CRO): libraries and plugins first (the 2009 lesson) with UDP encapsulation; relays as an
+%   operator product; measure against LL-HLS/MoQ \cite{draft-ietf-moq-transport-23} in Paper B;
+%   invite public debate (LPC/Netdev/IETF). No victory lap; no standardisation dates.
+
+% ---------------------------------------------------------------------------
+\section{Conclusion}
+\label{sec:conclusion}
+% TODO(CRO)
+
+\bibliographystyle{ACM-Reference-Format}
+\bibliography{refs}
+
+\end{document}
