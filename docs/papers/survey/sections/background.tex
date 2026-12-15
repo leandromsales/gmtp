@@ -1,0 +1,52 @@
+% Section II: Background and vocabulary. DRAFT 0.1 (15 Dec 2026).
+% The per-stage latency anatomy is attributed to Bentaleb et al. and not redone here.
+
+\section{Background and Vocabulary}
+\label{sec:background}
+
+\subsection{The Live Pipeline and the Vocabulary of Latency}
+
+A live stream travels from the camera to the viewer's screen through capture and encoding, packaging into segments or chunks, contribution and ingest to an origin, distribution through one or more delivery tiers, the last-mile network, and finally the player's buffer, decoder and renderer. Bentaleb et al.\ group the delays of these stages into content preparation, content delivery and content consumption latency \cite{bentaleb2026one}, and we adopt that vocabulary. We write \emph{glass-to-glass latency} for the whole path from the camera lens to the viewer's screen. A viewer experiences it relative to some reference: the event on the field (\emph{delay to the field}) or another feed of the same event such as free-to-air television (\emph{delay to a reference feed}). Press measurements of mega-events are almost always of the second kind \cite{canaltech2026delay,terra2026opener}.
+
+The survey adds one notion that the per-stage literature does not name. For a set of viewers watching the same event, the \emph{latency spread} is the distribution of their individual delays; we report it as the difference between chosen percentiles. Two viewers on the same platform, or on two platforms carrying the same feed, can differ by tens of seconds \cite{terra2026opener}. Table~\ref{tab:vocab} fixes the terms used in the rest of the paper.
+
+\begin{table}[t]
+\caption{Vocabulary used in this survey.}
+\label{tab:vocab}
+\centering
+\small
+\begin{tabularx}{\columnwidth}{@{}p{2.2cm}Y@{}}
+\toprule
+Term & Meaning \\
+\midrule
+Glass-to-glass latency & Delay from the camera lens to the viewer's screen. \\
+Preparation, delivery, consumption latency & Delays of content preparation, delivery and consumption, after \cite{bentaleb2026one}. \\
+Delay to a reference & Delay of a viewer's screen relative to the event or to another feed of it. \\
+Latency spread & Distribution of the delays of the viewers of one event, summarised by percentile differences (this survey). \\
+Concurrency & Number of viewers watching at the same instant, as counted by a platform. \\
+Flash crowd & A sudden, large increase in the number of players, for example at kick-off \cite{bentaleb2026one}. \\
+Origin offload & Share of requests or bytes served without reaching the origin. \\
+Origin shield & An intermediate caching tier between origin and CDN that reduces origin load \cite{bentaleb2026one}. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{HTTP Adaptive Streaming and Its Low-Latency Profiles}
+
+Most live video reaches viewers as HTTP adaptive streaming. HTTP Live Streaming is specified in RFC~8216 \cite{rfc8216}, with a second edition under development in the IETF \cite{pantos2026hls2}; DASH and the Common Media Application Format are the other pillars \cite{bentaleb2026one}. The client downloads a playlist or manifest and then small media segments, and a player normally keeps some segments in its buffer. A vendor describes the consequence: with segments of 6 to 10~s and a buffer of at least three segments, the architecture itself accounts for 15 to 30~s of delay \cite{cloudflare2025moq}. Segment duration is therefore a first-order design choice; Netflix, for example, describes using 2-second segments to balance compression efficiency, infrastructure load and latency \cite{netflix2025live1}.
+
+Low-latency profiles shorten the unit of delivery. Low-Latency HLS adds mechanisms such as partial segments and playlist delta updates \cite{tang2026low}, and low-latency DASH relies on CMAF chunks sent with chunked transfer encoding \cite{bentaleb2026one}. Vendors report end-to-end figures for such profiles: about 3~s for LL-HLS according to one CDN \cite{cloudflare2025moq} and 4 to 6~s for HLS/DASH/CMAF low latency according to another \cite{akamai2025msl5}. These are claims by the vendors about their own configurations and are not directly comparable. An industry survey of 486 respondents reports that 28\% plan to deploy Media over QUIC within a year, against 2\% using it in production \cite{bitmovin2026report}.
+
+\subsection{Scale: Concurrency, Flash Crowds and Delivery Tiers}
+
+Delivery tiers exist to absorb scale. A CDN serves repeated requests for the same segment from caches, so that origin load grows with the number of distinct segments rather than with the number of viewers; request coalescing and origin shields help when many players ask for a segment that is not yet cached \cite{bentaleb2026one}. The difficulty of live events is that audiences arrive together. Bentaleb et al.\ summarise an operator's observation of more than 100{,}000 live sports events, in which the audience of an NBA final grew from a few hundred at tip-off to a peak of 2.04 million viewers in the third quarter \cite{bentaleb2026one}. At the largest events the reported concurrency is one to two orders of magnitude higher \cite{noticiasdatv2026record,techcrunch2023hotstar}.
+
+The infrastructure behind such audiences is large and increasingly placed inside access networks. A 2010 description of one CDN counted more than 61{,}000 servers in nearly 1{,}000 networks \cite{nygren2010akamai}; Netflix reports Open Connect servers in more than 6{,}000 locations, in Internet exchanges or embedded in ISP networks, and uses them for live delivery \cite{netflix2025live1}. Measurement studies document the growth of such off-net deployments \cite{gigis2021hypergiants,bottger2018openconnect,calder2013google}. Whether a given ISP can host one is a separate question (Section~\ref{sec:taxonomy}).
+
+\subsection{Transport and Network Building Blocks}
+
+Four families of building blocks recur in the taxonomy. First, QUIC, specified in RFCs~9000 to~9002 \cite{rfc9000,rfc9001,rfc9002} and used with HTTP/3 \cite{rfc9114} and datagrams \cite{rfc9221}, was designed and deployed at scale at Google \cite{langley2017quic}; a comparative study measured production QUIC against TCP at three large operators \cite{yu2021production}. Second, IP multicast, specified in RFC~1112 \cite{rfc1112}, with source-specific multicast \cite{rfc4607} and automatic multicast tunnelling for crossing unicast-only networks \cite{rfc7450}. Its slow commercial deployment by carriers was analysed in 2000 \cite{diot2000multicast,almeroth2000evolution}. Third, anycast routing, in which several sites announce the same prefix \cite{rfc4786,rfc7094}; its performance in a CDN and in DNS has been measured \cite{calder2015anycastcdn,li2018anycast,koch2021anycast}. Fourth, UDP-based transports must follow the usage guidelines of RFC~8085 \cite{rfc8085}.
+
+\subsection{Synchronization}
+
+Synchronization is studied at three levels: inside a stream, between streams at one receiver, and between receivers, the last known as inter-destination media synchronization (IDMS) \cite{kanellopoulos2019idms}. A user study with 36 participants examined how noticeable and annoying synchronization differences are for people watching the same video in different places while chatting, and found that users with voice chat notice the differences sooner than users with text chat \cite{geerts2011sync}. IDMS has mostly been studied for small groups. The survey asks what changes when the groups are millions of viewers on different CDNs and platforms (Section~\ref{sec:spread}).
