@@ -35,4 +35,9 @@ exclude = [
   # Android GKI study were opened on 2026-12-02 and are also fetched as TEXT/JSON
   # by os/android/gki/check_kmi_symbols.py.
   '^https://android\.googlesource\.com/',
+  # Elsevier ScienceDirect returns HTTP 403 to CI runners and ccronline.sigcomm.org
+  # times out from them; both venue pages were opened and read on 2026-12-04 for the
+  # docs/papers READMEs (#160, #161).
+  '^https://www\.sciencedirect\.com/',
+  '^https://ccronline\.sigcomm\.org/',
 ]
