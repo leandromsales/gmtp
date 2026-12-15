@@ -23,7 +23,9 @@ Ownership (since 5 Dec 2026): GMTP-CEO owns manuscript, statistics, implementati
 | 11 | Benchmark harness `bench/ccid/` (`run.sh`, `--estimate`, `gmtp-impair`, `analyze.py`) | #143 | #155 | `a72d4718b` |
 | 12 | Kernel fix: client hang on channel join and stale relay entry after RESET (W-VM C, defect #54) | #54 | #55 | `ffae29540` |
 
-CCID-0 (legacy) is kept as the fallback; it is not the default candidate. PREEMPT_RT validation on KVM: TODO(CEO) cite the CI job/run reference before it appears in the paper.
+CCID-0 (legacy) is kept as the fallback; it is not the default candidate.
+
+**Runtime status (15 Dec 2026, #179).** CCID-1..4 are implemented and unit-tested in `core/cc/` and are *negotiated* by libgmtp, but no data path (libgmtp, relayd, net/gmtp) drives the per-leg hooks (`gmtp_cc_leg_sent/feedback/on_ack_feedback/timer`), so every leg stays on CCID-0 at runtime. Until #179 is fixed, Paper B may claim the framework, the algorithms and their unit tests, not runtime CCID behaviour, and the #143 election cannot run. The harness now fails any trial whose CCID did not activate (PR #180). PREEMPT_RT validation on KVM: TODO(CEO) cite the CI job/run reference before it appears in the paper.
 
 ## 2. CCID election campaign (#143): pre-registered design
 
