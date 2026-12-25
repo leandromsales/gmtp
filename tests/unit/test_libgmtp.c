@@ -94,6 +94,10 @@ struct loop_ctx {
 	int err;
 	int recvd;
 	int want_ccid;
+	int npkts;
+	uint64_t rate_max;
+	uint64_t elapsed_ns;
+	struct gmtp_cc_metrics tx_metrics;
 	uint16_t port;
 	const char *bind_host;
 	char buf[256];
@@ -660,6 +664,237 @@ static int run_ccid_negotiate(const char *host, int ccid)
 	return rc;
 }
 
+
+static int apply_ccid_params(gmtp_socket *s, int ccid, uint64_t rate_min,
+			     uint64_t rate_max, uint32_t fb_ms)
+{
+	struct gmtp_cc_params_user u;
+	int rc;
+
+	memset(&u, 0, sizeof(u));
+	u.struct_size = (uint32_t)sizeof(u);
+	u.mask = GMTP_CC_P_RATE_MIN | GMTP_CC_P_RATE_MAX | GMTP_CC_P_FB_INTERVAL;
+	u.rate_min = rate_min;
+	u.rate_max = rate_max;
+	u.fb_interval_ms = fb_ms;
+	rc = gmtp_setsockopt(s, GMTP_SO_CC_PARAMS, &u, sizeof(u));
+	if (rc != GMTP_OK)
+		return rc;
+	return gmtp_setsockopt(s, GMTP_SO_CCID, &ccid, sizeof(ccid));
+}
+
+static void *server_fn_ccid_active(void *arg)
+{
+	struct loop_ctx *c = (struct loop_ctx *)arg;
+	gmtp_socket *s, *ch;
+	struct gmtp_cc_metrics m;
+	uint8_t payload[1000];
+	uint64_t t_conf = 0;
+	int rc, i, confirmed = 0;
+
+	memset(payload, 0x5A, sizeof(payload));
+	s = gmtp_socket_new(0);
+	if (!s) {
+		ctx_lock(c);
+		c->err = GMTP_ENOMEM;
+		c->ready = 1;
+		c->done = 1;
+		ctx_unlock(c);
+		return 0;
+	}
+	rc = apply_ccid_params(s, c->want_ccid, 4000, c->rate_max, 5);
+	if (rc == GMTP_OK)
+		rc = gmtp_bind(s, c->bind_host, 0);
+	if (rc != GMTP_OK) {
+		ctx_lock(c);
+		c->err = rc;
+		c->ready = 1;
+		c->done = 1;
+		ctx_unlock(c);
+		gmtp_socket_free(s);
+		return 0;
+	}
+	{
+		struct gmtp_lib_endpoint ep;
+
+		if (gmtp_getsockname(s, &ep) == GMTP_OK) {
+			ctx_lock(c);
+			c->port = ep.port;
+			ctx_unlock(c);
+		}
+	}
+	rc = gmtp_listen(s, 1);
+	if (rc != GMTP_OK) {
+		ctx_lock(c);
+		c->err = rc;
+		c->ready = 1;
+		c->done = 1;
+		ctx_unlock(c);
+		gmtp_socket_free(s);
+		return 0;
+	}
+	(void)gmtp_set_recv_timeout(s, 5000);
+	ctx_lock(c);
+	c->ready = 1;
+	ctx_unlock(c);
+	ch = gmtp_accept(s);
+	if (!ch) {
+		ctx_lock(c);
+		c->err = GMTP_ETIMEDOUT;
+		c->done = 1;
+		ctx_unlock(c);
+		gmtp_socket_free(s);
+		return 0;
+	}
+	/* Before any feedback arrives, TX leg must still run CCID-0 (spec 8.5). */
+	memset(&m, 0, sizeof(m));
+	if (gmtp_socket_get_cc_info(ch, &m) != GMTP_OK || m.ccid != 0) {
+		ctx_lock(c);
+		c->err = GMTP_EPROTO;
+		c->done = 1;
+		ctx_unlock(c);
+		gmtp_socket_free(ch);
+		gmtp_socket_free(s);
+		return 0;
+	}
+	rc = GMTP_OK;
+	for (i = 0; i < c->npkts; i++) {
+		int n = gmtp_send(ch, payload, sizeof(payload));
+
+		if (n < 0) {
+			rc = n;
+			break;
+		}
+		if (!confirmed) {
+			if (gmtp_socket_get_cc_info(ch, &m) == GMTP_OK &&
+			    m.ccid == (uint8_t)c->want_ccid) {
+				confirmed = 1;
+				t_conf = gmtp_hal_now_ns();
+			} else {
+				gmtp_sleep_ms(3);
+			}
+		}
+	}
+	if (rc == GMTP_OK && !confirmed) {
+		gmtp_sleep_ms(20);
+		(void)gmtp_send(ch, payload, sizeof(payload));
+	}
+	memset(&m, 0, sizeof(m));
+	if (rc == GMTP_OK)
+		rc = gmtp_socket_get_cc_info(ch, &m);
+	ctx_lock(c);
+	c->err = rc;
+	c->tx_metrics = m;
+	c->elapsed_ns = t_conf ? (gmtp_hal_now_ns() - t_conf) : 0;
+	c->done = 1;
+	ctx_unlock(c);
+	gmtp_socket_free(ch);
+	gmtp_socket_free(s);
+	return 0;
+}
+
+static int run_ccid_active(const char *host, int ccid, uint64_t rate_max,
+			   int npkts, uint64_t min_elapsed_ns)
+{
+	struct loop_ctx c;
+	gmtp_tid tid;
+	gmtp_socket *cl;
+	struct gmtp_cc_metrics tx_m, rx_m;
+	uint8_t rxbuf[1200];
+	uint64_t elapsed_ns = 0;
+	uint16_t port;
+	int rc, err, i, recvd = 0;
+
+	memset(&c, 0, sizeof(c));
+	memset(&tx_m, 0, sizeof(tx_m));
+	memset(&rx_m, 0, sizeof(rx_m));
+	c.bind_host = host;
+	c.want_ccid = ccid;
+	c.rate_max = rate_max;
+	c.npkts = npkts;
+	ctx_init(&c);
+	if (gmtp_lib_init() != GMTP_OK) {
+		ctx_destroy(&c);
+		return GMTP_EIO;
+	}
+	if (gmtp_thread_start(&tid, server_fn_ccid_active, &c) != 0) {
+		gmtp_lib_shutdown();
+		ctx_destroy(&c);
+		return GMTP_EIO;
+	}
+	rc = wait_ready(&c);
+	ctx_lock(&c);
+	port = c.port;
+	if (rc == GMTP_OK && port == 0)
+		rc = GMTP_EADDRNOTAVAIL;
+	ctx_unlock(&c);
+	if (rc != GMTP_OK) {
+		(void)gmtp_thread_join(tid);
+		gmtp_lib_shutdown();
+		ctx_destroy(&c);
+		return rc;
+	}
+	cl = gmtp_socket_new(0);
+	if (!cl) {
+		(void)gmtp_thread_join(tid);
+		gmtp_lib_shutdown();
+		ctx_destroy(&c);
+		return GMTP_ENOMEM;
+	}
+	rc = apply_ccid_params(cl, ccid, 4000, rate_max, 5);
+	if (rc == GMTP_OK)
+		rc = gmtp_bind(cl, host, 0);
+	if (rc == GMTP_OK)
+		rc = gmtp_set_recv_timeout(cl, 3000);
+	if (rc == GMTP_OK)
+		rc = gmtp_connect(cl, host, port);
+	for (i = 0; rc == GMTP_OK && i < npkts; i++) {
+		int n = gmtp_recv(cl, rxbuf, sizeof(rxbuf));
+
+		if (n < 0) {
+			rc = n;
+			break;
+		}
+		recvd++;
+	}
+	if (rc == GMTP_OK)
+		rc = gmtp_socket_get_cc_info(cl, &rx_m);
+	gmtp_socket_free(cl);
+	if (gmtp_thread_join(tid) != 0 && rc >= 0)
+		rc = GMTP_EIO;
+	ctx_lock(&c);
+	err = c.err;
+	tx_m = c.tx_metrics;
+	elapsed_ns = c.elapsed_ns;
+	ctx_unlock(&c);
+	if (rc >= 0 && err)
+		rc = err;
+	if (rc >= 0) {
+		if (recvd < npkts ||
+		    tx_m.ccid != (uint8_t)ccid ||
+		    rx_m.ccid != (uint8_t)ccid ||
+		    tx_m.n_feedback < 1 ||
+		    tx_m.allowed_rate < 4000 ||
+		    tx_m.allowed_rate > rate_max ||
+		    tx_m.pacing_rate < 4000 ||
+		    tx_m.pacing_rate > rate_max ||
+		    (min_elapsed_ns && elapsed_ns < min_elapsed_ns)) {
+			printf("  ccid%d-active mismatch: tx.ccid=%u rx.ccid=%u n_fb=%u allowed=%llu pacing=%llu elapsed_ms=%llu\n",
+			       ccid, (unsigned)tx_m.ccid, (unsigned)rx_m.ccid,
+			       (unsigned)tx_m.n_feedback,
+			       (unsigned long long)tx_m.allowed_rate,
+			       (unsigned long long)tx_m.pacing_rate,
+			       (unsigned long long)(elapsed_ns / 1000000ull));
+			rc = GMTP_EPROTO;
+		} else {
+			rc = GMTP_OK;
+		}
+	}
+	gmtp_lib_shutdown();
+	ctx_destroy(&c);
+	return rc;
+}
+
 static int run_named(const char *name)
 {
 	if (strcmp(name, "api") == 0) {
@@ -679,6 +914,26 @@ static int run_named(const char *name)
 	if (strcmp(name, "ccid4-negotiate") == 0)
 		return print_rc(name, run_ccid_negotiate("127.0.0.1",
 							 GMTP_CCID_LOWLAT));
+	if (strcmp(name, "ccid1-active") == 0)
+		return print_rc(name, run_ccid_active("127.0.0.1",
+						      GMTP_CCID_TFRC_SP,
+						      400000, 30, 0));
+	if (strcmp(name, "ccid2-active") == 0)
+		return print_rc(name, run_ccid_active("127.0.0.1",
+						      GMTP_CCID_CUBIC,
+						      400000, 30, 0));
+	if (strcmp(name, "ccid3-active") == 0)
+		return print_rc(name, run_ccid_active("127.0.0.1",
+						      GMTP_CCID_BBR,
+						      400000, 30, 0));
+	if (strcmp(name, "ccid4-active") == 0)
+		return print_rc(name, run_ccid_active("127.0.0.1",
+						      GMTP_CCID_LOWLAT,
+						      400000, 30, 0));
+	if (strcmp(name, "ccid2-pacing") == 0)
+		return print_rc(name, run_ccid_active("127.0.0.1",
+						      GMTP_CCID_CUBIC,
+						      50000, 20, 100000000ull));
 	if (strcmp(name, "loopback-v4") == 0)
 		return print_rc(name, run_loopback("127.0.0.1"));
 	if (strcmp(name, "loopback-v6") == 0)

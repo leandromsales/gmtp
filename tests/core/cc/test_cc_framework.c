@@ -589,6 +589,11 @@ GMTP_TEST(test_negotiation_unicast)
 	GMTP_CHECK_EQ_U(gmtp_cc_leg_on_select(&down, sel, (size_t)sn, zeros),
 			GMTP_OK);
 	GMTP_CHECK_EQ_U(down.selected_ccid, 128);
+	GMTP_CHECK_EQ_U(down.neg_state, GMTP_CC_NEG_CONFIRMED);
+	GMTP_CHECK_EQ_U(down.ops_active->ccid, 128);
+	GMTP_CHECK(gmtp_cc_leg_fb_due(&down, 1000));
+	GMTP_CHECK_EQ_U(gmtp_cc_leg_build_fb(&down, &fb, 1000), GMTP_OK);
+	GMTP_CHECK_EQ_U(fb.ccid, 128);
 	GMTP_CHECK_EQ_U(up.neg_state, GMTP_CC_NEG_SELECTED);
 	/* Upstream stays on CCID-0 until FEEDBACK element. */
 	GMTP_CHECK_EQ_U(up.ops_active->ccid, 0);
@@ -601,8 +606,9 @@ GMTP_TEST(test_negotiation_unicast)
 	/* Hand-over seeded with start_rate (20000), not cold start 1000. */
 	GMTP_CHECK_EQ_U(((struct dummy_priv *)up.ctx.priv)->rate, 20000);
 	fb.recv_rate = 18000;
-	gmtp_cc_leg_feedback(&up, &fb, 2000);
+	gmtp_cc_leg_on_ack_feedback(&up, &fb, 18000, 2000);
 	GMTP_CHECK_EQ_U(((struct dummy_priv *)up.ctx.priv)->rate, 18000);
+	GMTP_CHECK_EQ_U(((struct dummy_priv *)up.ctx.priv)->nfb, 2);
 
 	/* Nonce mismatch is ignored. */
 	sel[6] ^= 0xFF;

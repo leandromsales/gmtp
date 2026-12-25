@@ -637,6 +637,30 @@ void gmtp_cc_leg_timer(struct gmtp_cc_leg_state *l, uint64_t now_ns)
 	update_exclusion(l, now_ns);
 }
 
+bool gmtp_cc_leg_fb_due(const struct gmtp_cc_leg_state *l, uint64_t now_ns)
+{
+	if (!l || !l->ops_active || !l->ops_active->fb_due)
+		return 0;
+	return l->ops_active->fb_due(&l->ctx, now_ns);
+}
+
+int gmtp_cc_leg_build_fb(struct gmtp_cc_leg_state *l, struct gmtp_cc_fb *out,
+			 uint64_t now_ns)
+{
+	if (!l || !out || !l->ops_active || !l->ops_active->build_fb)
+		return GMTP_EINVAL;
+	l->ops_active->build_fb(&l->ctx, out, now_ns);
+	return GMTP_OK;
+}
+
+uint64_t gmtp_cc_leg_next_timer_ns(const struct gmtp_cc_leg_state *l,
+				   uint64_t now_ns)
+{
+	if (!l || !l->ops_active || !l->ops_active->next_timer_ns)
+		return 0;
+	return l->ops_active->next_timer_ns(&l->ctx, now_ns);
+}
+
 uint64_t gmtp_cc_leg_rate(const struct gmtp_cc_leg_state *l)
 {
 	uint64_t r, cap;
@@ -938,11 +962,19 @@ int gmtp_cc_leg_on_select(struct gmtp_cc_leg_state *l, const uint8_t *el, size_t
 	}
 	l->selected_ccid = s.ccid;
 	l->ops_selected = gmtp_cc_find(l->core, s.ccid);
-	l->neg_state = GMTP_CC_NEG_SELECTED;
 	if (s.flags & GMTP_CC_SEL_F_ECN)
 		l->params.ecn = (s.flags & GMTP_CC_SEL_F_L4S) ? 2 : 1;
 	else
 		l->params.ecn = 0;
+	if (s.fb_interval_ms)
+		l->params.fb_interval_ms = s.fb_interval_ms;
+	if (l->ctx.role == GMTP_CC_ROLE_RX && l->ops_selected) {
+		if (l->ops_selected != l->ops_active)
+			(void)activate(l, l->ops_selected, gmtp_hal_now_ns(), 0);
+		l->neg_state = GMTP_CC_NEG_CONFIRMED;
+	} else {
+		l->neg_state = GMTP_CC_NEG_SELECTED;
+	}
 	return GMTP_OK;
 }
 
@@ -970,12 +1002,18 @@ void gmtp_cc_leg_on_ack_feedback(struct gmtp_cc_leg_state *l,
 	if (!l)
 		return;
 	gmtp_hal_memset(&fb, 0, sizeof(fb));
-	if (elem_or_null && elem_or_null->ccid == l->selected_ccid &&
-	    l->neg_state == GMTP_CC_NEG_SELECTED) {
-		l->acks_without_elem = 0;
-		confirm_tx(l, now_ns);
-		gmtp_cc_leg_feedback(l, elem_or_null, now_ns);
-		return;
+	if (elem_or_null && elem_or_null->ccid == l->selected_ccid) {
+		if (l->neg_state == GMTP_CC_NEG_SELECTED) {
+			l->acks_without_elem = 0;
+			confirm_tx(l, now_ns);
+			gmtp_cc_leg_feedback(l, elem_or_null, now_ns);
+			return;
+		}
+		if (l->neg_state == GMTP_CC_NEG_CONFIRMED &&
+		    l->selected_ccid != GMTP_CCID_LEGACY) {
+			gmtp_cc_leg_feedback(l, elem_or_null, now_ns);
+			return;
+		}
 	}
 	if (l->neg_state == GMTP_CC_NEG_SELECTED) {
 		l->acks_without_elem++;
