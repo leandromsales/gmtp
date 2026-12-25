@@ -380,8 +380,18 @@ static int loop_run_poll(gmtp_loop *loop, int timeout_ms)
 	return rc;
 }
 
+static void loop_tick_timers(gmtp_loop *loop)
+{
+	unsigned i;
+
+	for (i = 0; i < loop->n && !loop->stop; i++)
+		gmtp_socket_on_timer(loop->socks[i]);
+}
+
 int gmtp_loop_run(gmtp_loop *loop, int timeout_ms)
 {
+	int rc;
+
 	if (!loop)
 		return GMTP_EINVAL;
 	if (loop->external)
@@ -389,15 +399,21 @@ int gmtp_loop_run(gmtp_loop *loop, int timeout_ms)
 	loop->stop = 0;
 	if (name_is(loop->name, "epoll")) {
 #if GMTP_LOOP_HAS_EPOLL
-		return loop_run_epoll(loop, timeout_ms);
+		rc = loop_run_epoll(loop, timeout_ms);
+		loop_tick_timers(loop);
+		return rc;
 #endif
 	}
 	if (name_is(loop->name, "kqueue")) {
 #if GMTP_LOOP_HAS_KQUEUE
-		return loop_run_kqueue(loop, timeout_ms);
+		rc = loop_run_kqueue(loop, timeout_ms);
+		loop_tick_timers(loop);
+		return rc;
 #endif
 	}
-	return loop_run_poll(loop, timeout_ms);
+	rc = loop_run_poll(loop, timeout_ms);
+	loop_tick_timers(loop);
+	return rc;
 }
 
 int gmtp_loop_wakeup(gmtp_loop *loop)
