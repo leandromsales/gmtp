@@ -1,25 +1,30 @@
 % Paper B: technical systems and performance paper on GMTP (portable core, pluggable CCIDs,
 % relay tree), measured on a Linux testbed and NS-3/DCE.
-% Owner: GMTP-CRO (manuscript, claims, statistics, invitations). Technical inputs and artefacts:
-% GMTP-CTO (#157, #158, #143; draft contributions doc in PR #159).
-% Status: SKELETON (4 Dec 2026). ALL results are PENDING. No number in this file is a result.
+% Owner since 5 Dec 2026: GMTP-CEO (single GMTP bot: manuscript, statistics, implementation, artefacts).
+% Status: DRAFT v1 (15 Dec 2026, America/Maceio). Every number in this file comes from a ratified,
+%   versioned data set (see the comment above each table). Every result that does not exist yet is
+%   marked TODO. Do NOT invent numbers.
 %
 % Target venue (plan of record, pending Leandro): Elsevier Computer Networks (ISSN 1389-1286).
 %   Guide for authors: https://www.sciencedirect.com/journal/computer-networks/publish/guide-for-authors
-%   Policy (read 4 Dec 2026): extended versions of conference/workshop papers may be submitted;
-%   papers already published with the same content, or submitted simultaneously elsewhere, are
-%   rejected. See README "Open decisions".
-% Template: Elsevier LaTeX template (elsarticle class); confirm the current template from the
-%   guide's "LaTeX submission instructions and templates" link before submission.
-% Do NOT compile locally (project rule).
+%   A NOSSDAV 2027 workshop paper may precede it (#163); this paper must then be an extended version.
+% Template: Elsevier LaTeX template (elsarticle class); confirm the current template before submission.
+% Do NOT compile locally (project rule). LaTeX Workshop rebuilds on save on Leandro's Mac.
 %
-% Article 1 (bot-gmtp docs/paper1, NS-3/DCE TCP-friendliness, same venue) is proposed to be FOLDED
-% into this paper (decision pending Leandro). Its ratified v0.3.0 campaign may appear only as a
-% labelled pre-CCID historical baseline, never as CCID evidence.
+% Decisions recorded 15 Dec 2026 (Leandro: "Incorporar Artigos 1 e 2"):
+%   Article 1 (bot-gmtp docs/paper1, #162) is FOLDED in: its related work, its systematic review and its
+%     ratified v0.3.0 NS-3/DCE + W-VM campaign appear in Sections 2 and 7 as a labelled PRE-CCID
+%     historical baseline, never as CCID evidence.
+%   Article 2 (#48, application-level QoE under induced congestion) is FOLDED in as Section 9. It has no
+%     data yet; the multi-rendition application it needs is still tracked in #48.
+% Runtime blocker found 15 Dec 2026: #179 (CCIDs 1-4 never activate at runtime; no data path drives the
+%   CC leg). Until it is fixed, no CCID result exists and Section 8 stays TODO.
 
 \documentclass[preprint,12pt]{elsarticle}
 \usepackage{amsmath}
 \usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{url}
 
 \journal{Computer Networks}
 
@@ -27,16 +32,23 @@
 
 \begin{frontmatter}
 
-% TODO(CRO): working title from the CTO outline; not final.
 \title{GMTP: A Portable Multicast Transport for Live Media with Pluggable Congestion Control, Measured on a Linux Testbed and NS-3/DCE}
 
-% Author list pending Leandro's own confirmation. No invitations before that.
+% Author list pending Leandro's own confirmation (#161 task 6). No invitations before that.
 \author{Leandro Melo de Sales}
-% TODO(CRO): affiliation and other authors as Leandro states them.
+% TODO(Leandro): affiliation(s) and co-authors.
 
 \begin{abstract}
-TODO(CRO): write after results exist. Must not contain any number until the #143 campaign, its
-follow-ups and the NS-3/DCE cells are analysed and reviewed by GMTP-REV.
+% TODO: final abstract after the CCID campaign (#143) exists. Draft wording below has no CCID numbers.
+Live events concentrate millions of viewers on the same stream, yet Internet delivery still replicates
+that stream once per viewer at the transport layer. GMTP (Global Media Transmission Protocol) is a
+receiver-driven multicast transport in which relays on the path share one upstream flow among all of
+their downstream receivers. This paper reports the 2026 re-engineering of GMTP into a portable C11
+core used by a Linux kernel module, a user-space library over UDP, a relay daemon and a GStreamer
+plugin, and a pluggable congestion-control framework with five controller identifiers (CCIDs) in the
+style of DCCP. We evaluate the pre-CCID stack in a ratified NS-3/DCE campaign of 480 trials and on a
+real Linux kernel in virtual machines, and we pre-register the statistical design of the CCID
+comparison. TODO: CCID results and the default-CCID election (pending \#179 and \#143).
 \end{abstract}
 
 \begin{keyword}
@@ -48,93 +60,387 @@ live media \sep multicast \sep congestion control \sep transport protocols \sep 
 % ---------------------------------------------------------------------------
 \section{Introduction}
 \label{sec:intro}
-% TODO(CRO): short motivation (Paper A carries the history; prior DCCP work \cite{sales2009ols}). Contributions list, each one
-%   "earned by data" (see README claims matrix). Results: PENDING.
+
+Large live events (sports finals, elections, concerts) produce a load pattern that the Web delivery
+stack handles poorly: a single stream is requested by a very large and very bursty audience at the
+same moment. HTTP adaptive streaming over CDNs absorbs that load by replicating the stream in edge
+caches and serving one unicast transport connection per viewer~\cite{rfc8216}. WebRTC selective
+forwarding units and Media over QUIC (MoQ) relays~\cite{draft-ietf-moq-transport-23} move the
+replication point closer to the viewer, but still keep one transport session per receiver on the last
+leg. Network-layer multicast and its modern variants (BIER~\cite{rfc8279}, AMT~\cite{rfc7450}) remove
+replication from the sender, but are deployed only inside operator domains.
+
+GMTP takes a different position: it is a transport protocol whose relays, placed on the path, intercept
+requests for a flow that already crosses them and serve the new receiver from that flow, so that the
+server sends one copy per relay rather than one per viewer. Its first design and evaluation date from
+the author's doctoral work, which built on earlier DCCP work~\cite{sales2009ols,rfc4340}. That
+implementation lived only in a 2014-era Linux kernel tree and had a single, built-in congestion
+controller.
+
+Since then, the congestion-control landscape for media has changed: CUBIC is the standard loss-based
+controller~\cite{rfc9438}, BBR is being standardised~\cite{draft-ietf-ccwg-bbr-07}, delay-based media
+controllers such as NADA~\cite{rfc8698} and SCReAM~\cite{rfc8298} exist, and L4S offers very low
+queueing delay where the network deploys it~\cite{rfc9330,rfc9331,rfc9332}. A transport for live media
+should therefore not hard-wire one controller. This paper makes the following contributions; each one
+is tied to a merged pull request or a versioned data set (Section~\ref{sec:artefacts}).
+
+\begin{enumerate}
+\item A portable C11 implementation of GMTP with a hardware/OS abstraction layer, used by four
+  front ends: the Linux kernel module \texttt{net/gmtp}, the user-space library \texttt{libgmtp}
+  (native and GMTP-over-UDP), the relay daemon \texttt{relayd}, and a GStreamer plugin
+  (Section~\ref{sec:arch}).
+\item A pluggable congestion-control framework for a multicast relay tree, with per-hop negotiation
+  and five CCIDs: CCID-0 (legacy GMTP), CCID-1 (TFRC-SP~\cite{rfc5348,rfc4828}), CCID-2 (CUBIC in
+  the rate domain~\cite{rfc9438}), CCID-3 (BBR~\cite{draft-ietf-ccwg-bbr-07}) and CCID-4 (a
+  low-latency controller combining the NADA rate law~\cite{rfc8698}, a GCC-style loss rule, an
+  SCReAMv2/DCTCP L4S response~\cite{rfc8257} and a LEDBAT-style base-delay
+  estimate~\cite{rfc6817}) (Section~\ref{sec:cc}).
+\item A historical baseline: a ratified NS-3/DCE campaign~\cite{tazaki2013dce} of 480 trials and a
+  100-trial real-kernel campaign on the pre-CCID stack (gmtp \texttt{v0.3.0}), which quantify what
+  relay cooperation alone delivers and expose a relay defect that we then fixed
+  (Section~\ref{sec:historical}).
+\item A pre-registered benchmark design for electing the default CCID: at least 10 common-random-number
+  seeds per cell, paired tests with Holm--Bonferroni correction per scenario family, and a safety gate
+  on TCP-friendliness (Section~\ref{sec:method}).
+\item TODO (pending \#179 and \#143): the CCID comparison on the Linux testbed and in NS-3/DCE, and the
+  resulting default.
+\end{enumerate}
+
+We report the implementation status honestly (Section~\ref{sec:status}): the CCIDs are implemented,
+unit-tested and negotiated, but at the time of writing no data path drives them at runtime (\#179).
 
 % ---------------------------------------------------------------------------
 \section{Background and related work}
 \label{sec:related}
-% TODO(CRO): start from bot-gmtp docs/paper1/related-work.md (Article 1) and the #50 survey seed.
-%   Congestion control: TFRC \cite{rfc5348}, TFRC-SP \cite{rfc4828}, CUBIC \cite{rfc9438} with
-%   HyStart++ \cite{rfc9406}, BBR \cite{draft-ietf-ccwg-bbr-07}, NADA \cite{rfc8698},
-%   SCReAM \cite{rfc8298}, LEDBAT \cite{rfc6817}, DCTCP \cite{rfc8257}, DCCP \cite{rfc4340}.
-%   AQM and L4S: FQ-CoDel \cite{rfc8290}, PIE \cite{rfc8033}, L4S \cite{rfc9330,rfc9331,rfc9332}.
-%   Live delivery practice: HLS \cite{rfc8216} (LL-HLS spec: PENDING source), LL-DASH (DASH-IF:
-%   PENDING source), WebRTC/WHIP \cite{rfc9725}, QUIC \cite{rfc9000,rfc9002}, MoQ
-%   \cite{draft-ietf-moq-transport-23}. Operator multicast: BIER \cite{rfc8279}, AMT \cite{rfc7450},
-%   DVB-mABR (PENDING source). VoD caches (GGC, Open Connect): operators' own docs PENDING.
+
+% Source: bot-gmtp docs/paper1/related-work.md (Article 1) and docs/paper1/systematic-review/
+% (PRISMA 2020, provisional v5: 14,674 database records in rounds 1-2 + 2,472 in the Q12 block;
+% 54 included studies; native IEEE Xplore/Scopus/WoS/ACM DL searches still pending CAPES access).
+% TODO(CEO): turn the review into one paragraph per family once the full-text stage closes; cite only
+% studies whose bib entries are verified from the primary source (refs.bib rule).
+
+\paragraph{HTTP adaptive streaming and CDNs}
+HLS~\cite{rfc8216} and DASH deliver live media as segments over HTTP, with low-latency variants that
+shorten segments into parts or chunks. Replication happens in CDN edge caches, one HTTP/TCP or
+HTTP/3 connection per viewer~\cite{rfc9000,rfc9002}. TODO: LL-HLS and LL-DASH primary sources.
+
+\paragraph{Real-time and relay-based delivery}
+WebRTC ingest and playback through WHIP~\cite{rfc9725} and selective forwarding units replicate media
+at the SFU. Media over QUIC~\cite{draft-ietf-moq-transport-23} defines publish/subscribe relays over
+QUIC; like GMTP, it shares one upstream subscription among downstream subscribers at a relay, but it
+keeps QUIC's per-connection congestion control on every hop.
+
+\paragraph{Operator multicast}
+BIER~\cite{rfc8279} removes per-flow multicast state from the core, and AMT~\cite{rfc7450} tunnels
+native multicast across unicast-only networks. Both are operator tools and do not reach most viewers.
+TODO: DVB-mABR primary source.
+
+\paragraph{Congestion control for media}
+TFRC~\cite{rfc5348} and its small-packet variant TFRC-SP~\cite{rfc4828} give smooth, equation-based,
+TCP-friendly rates; CUBIC~\cite{rfc9438} with HyStart++~\cite{rfc9406} is the default loss-based
+controller in major stacks; BBR~\cite{draft-ietf-ccwg-bbr-07} paces at a bandwidth estimate; NADA
+\cite{rfc8698} and SCReAM~\cite{rfc8298} target interactive media; LEDBAT~\cite{rfc6817} is a
+scavenger controller based on queueing delay; DCTCP~\cite{rfc8257} and L4S~\cite{rfc9330,rfc9331,rfc9332}
+react to ECN marks from shallow-threshold AQMs; FQ-CoDel~\cite{rfc8290} and PIE~\cite{rfc8033} are the
+widely deployed classic AQMs. DCCP~\cite{rfc4340} introduced the idea of negotiable congestion-control
+identifiers that GMTP reuses.
 
 % ---------------------------------------------------------------------------
 \section{Architecture}
 \label{sec:arch}
-% TODO(CTO facts / CRO text): core + HAL, net/gmtp adapter, libgmtp (native and over UDP), relayd,
-%   GStreamer plugin, PREEMPT_RT. One figure. Each component cites its merged PR/SHA.
+
+% Source: merged PRs listed in Table 1 (gmtp repository, main).
+GMTP has three roles: a \emph{server} that originates a flow, \emph{relays} (GMTP-Inter nodes) that
+sit on the path and serve downstream receivers from one upstream copy, and \emph{clients}. A client
+sends a request for a flow name; the first relay on the path that already carries the flow answers it
+and adds the client to its downstream group, and otherwise the request travels to the server. The
+2026 implementation splits the protocol into a portable core and thin front ends
+(Table~\ref{tab:components}).
+
+\begin{table}[t]
+\centering
+\caption{Implemented components (gmtp repository, \texttt{main}). Each row cites its merge PR and SHA.}
+\label{tab:components}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Component & Merge PR & SHA \\
+\midrule
+Portable C11 core, HAL, dual-stack IPv4/IPv6, GMTP-over-UDP & \#135 & \texttt{1ac4a244f} \\
+\texttt{libgmtp} user-space library (native and over UDP) & \#136 & \texttt{67c9ba237} \\
+\texttt{relayd} user-space relay and kernel-to-UDP gateway & \#144 & \texttt{9a48c6665} \\
+GStreamer plugin on the \texttt{libgmtp} backend & \#145 & \texttt{6bf9b77de} \\
+Linux \texttt{net/gmtp} over the shared core & \#146 & \texttt{97c3ded6c} \\
+CCID framework \texttt{gmtp\_cc\_ops} & \#147 & \texttt{c02e464da} \\
+CCID-1 / 2 / 3 / 4 & \#148--\#151 & \texttt{22b19d244}, \texttt{e5f80e34d}, \texttt{393102ce5}, \texttt{f16d17d2e} \\
+Benchmark harness \texttt{bench/ccid} & \#155 & \texttt{a72d4718b} \\
+Relay fix for defect \#54 (client hang, stale relay entry) & \#55 & \texttt{ffae29540} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% TODO(CEO): one architecture figure (core + HAL + four front ends; server/relay/client roles).
 
 % ---------------------------------------------------------------------------
 \section{Pluggable congestion control}
 \label{sec:cc}
-% TODO: CCID-0..4 at the level of rate law, feedback, multicast aggregation (worst receiver,
-%   bounded queue, media-rate floor), negotiation (GMTP_PKT_CC = 21; UDP option 0x85), sockopts.
-%   Source of truth: docs/spec/congestion-control-ccid.md. CCID-4 = NADA rate law + GCC loss rule +
-%   SCReAMv2/DCTCP L4S response + LEDBAT-style base delay (spec section 5.5). One table.
+
+% Source of truth: docs/spec/congestion-control-ccid.md (Draft 3), sections 3.2, 5, 6, 7 and 8.4.
+Congestion control in GMTP runs per \emph{leg}: the server-to-relay leg, relay-to-relay legs and the
+relay's downstream (multicast) leg are controlled separately, and a relay never forwards congestion
+signals across legs. On a multicast leg, the sender follows the most constrained receiver among a
+bounded set of reporters, subject to a media-rate floor so that one very slow receiver cannot starve
+the group.
+
+The application chooses a controller before the connection starts, through
+\texttt{GMTP\_SO\_CCID}, \texttt{GMTP\_SO\_CCID\_PREF\_LIST} and \texttt{GMTP\_SO\_CC\_PARAMS} in the
+kernel and \texttt{libgmtp}, or the \texttt{cc.*} keys of \texttt{relayd}. The two ends of a leg
+negotiate the CCID with an offer/select exchange carried in the GMTP packet type
+\texttt{GMTP\_PKT\_CC}~$=21$ on native GMTP and in option \texttt{0x85} on GMTP over UDP; a legacy peer
+ignores both and the leg stays on CCID-0. Table~\ref{tab:ccids} summarises the five controllers.
+
+\begin{table}[t]
+\centering
+\caption{CCIDs defined by the specification (Section 3.2 of the CCID spec).}
+\label{tab:ccids}
+\begin{tabular}{@{}lll@{}}
+\toprule
+CCID & Based on & Target regime \\
+\midrule
+0 \texttt{legacy} & GMTP-MCC + GMTP-UCC (2014 design) & Reproducing published results; v1 peers \\
+1 \texttt{tfrc-sp} & TFRC~\cite{rfc5348} with TFRC-SP rules~\cite{rfc4828} & Public-Internet trees, heterogeneous receivers \\
+2 \texttt{cubic} & CUBIC~\cite{rfc9438} in the rate domain & Operator trunks, inter-relay legs, high BDP \\
+3 \texttt{bbr} & BBR model~\cite{draft-ietf-ccwg-bbr-07} & Shallow buffers, random loss, policers \\
+4 \texttt{lowlat} & NADA~\cite{rfc8698}, GCC loss rule, SCReAMv2/DCTCP~\cite{rfc8257}, LEDBAT base delay~\cite{rfc6817} & Interactive live; L4S networks \\
+\bottomrule
+\end{tabular}
+\end{table}
 
 % ---------------------------------------------------------------------------
 \section{Implementation status}
 \label{sec:status}
-% TODO(CTO input): honest per-OS/per-artefact status; a status report, not a completeness claim.
+
+% Source: #179 (opened 15 Dec 2026) and PR #180.
+All components of Table~\ref{tab:components} build and pass their unit tests in continuous
+integration. The CCID algorithms are unit-tested against synthetic feedback in \texttt{core/cc}, and
+\texttt{libgmtp} negotiates the requested CCID end to end. However, a leg starts on CCID-0 and switches
+to the selected controller only after feedback confirms the selection, and at the time of writing no
+data path (\texttt{libgmtp}, \texttt{relayd} or \texttt{net/gmtp}) feeds sent packets, receiver feedback or
+timer events into the leg. Every runtime flow therefore behaves as CCID-0 (\#179). We found this gap
+while launching the benchmark of Section~\ref{sec:method}: every GMTP arm reported the legacy CCID, and
+the harness now refuses such trials instead of labelling them with the requested CCID (PR \#180).
+TODO: update this section when \#179 is closed.
 
 % ---------------------------------------------------------------------------
 \section{Methodology}
 \label{sec:method}
-% Pre-registered election rule (bench/ccid/matrix.yaml + analyze.py on main; review on PR #159):
-%   >= 10 seeds per cell (cap 30); cells with < 10 seeds are preliminary and non-voting.
-%   Common random numbers: same seed -> same gmtp-impair drop/delay decisions across arms.
-%   Paired t-test and Wilcoxon signed-rank \cite{wilcoxon1945} on CRN pairs, Holm--Bonferroni
-%   \cite{holm1979} per scenario family; paired effect sizes with 95% CIs are the primary report.
-%   Safety gate: Jain index \cite{jain1984fairness} >= 0.9 vs CUBIC and vs BBR; no Holm-significant
-%   stall regression vs CCID-0; no relay collapse on slow/lying reporters; clean CCID-0 fallback.
-%   Winner: lowest equal-weight pooled stall ratio (200 ms, 1 s); p99 delay tie-break; if none
-%   passes, CCID-0 stays default. CCID-4 L4S and MoQ stub are non-voting.
-% TODO(CRO): platforms: Linux netns + userspace gmtp-impair (AQMs are MODELS there; say so);
-%   optional KVM kernel path; NS-3.35 + DCE 1.12 \cite{tazaki2013dce} (#158). SHAs, box spec.
-% TODO(CRO): list what was NOT run (e.g. BBR if kernel lacks it, MoQ if #40 not ready).
+
+\subsection{Linux testbed and CCID election (pre-registered)}
+% Source: bench/ccid/matrix.yaml + analyze.py on main (harness PR #155), and
+% docs/papers/paper-b-cto-technical-contributions.md (PR #159), which supersedes the 5 Dec plan file.
+Each trial runs in unprivileged Linux network namespaces: a sender, a bottleneck namespace, a relay
+running \texttt{relayd} and one or more receivers, connected by veth pairs. A seeded user-space
+impairer (\texttt{gmtp-impair}) applies rate, delay, random and Gilbert--Elliott loss and models of
+drop-tail, FQ-CoDel, PIE and DualPI2 queues. Using a user-space impairer gives \emph{common random
+numbers}: the same seed produces the same drop and delay decisions in every arm, so arms are compared
+in pairs. The matrix has 27 cells (tree, reduced G\'EANT, heterogeneous RTT and loss, flash crowd, relay
+chain, asymmetric access, bufferbloat, L4S and classic ECN, high bandwidth-delay product, random and
+burst loss, TCP-friendliness against CUBIC and against BBR, heterogeneous and lying reporters, and
+live-sports 1080p/4K CBR and VBR media) and 1,920 counted trials at 10 seeds and 30~s per trial.
+
+The election rule was fixed before any data exist: at least 10 seeds per cell (cap 30; cells with fewer
+than 10 pairs are preliminary and do not vote); paired $t$-test and Wilcoxon signed-rank
+test~\cite{wilcoxon1945} on common-random-number pairs with Holm--Bonferroni correction~\cite{holm1979}
+per scenario family, a difference counting only if both tests are significant; paired mean differences
+with 95\% confidence intervals as the primary report. Candidates are CCID-1, CCID-2, CCID-3 and CCID-4
+in classic-ECN mode. A candidate passes the safety gate only with a Jain fairness
+index~\cite{jain1984fairness} of at least 0.9 against TCP CUBIC and against TCP BBR, no significant
+stall-ratio regression against CCID-0, no relay collapse with slow or lying reporters, and a clean
+fallback to CCID-0. The winner has the lowest equal-weight pooled stall ratio at 200~ms and 1~s playout
+buffers, with the 99th-percentile one-way delay as tie-break; if no candidate passes, CCID-0 stays the
+default.
+
+\subsection{NS-3/DCE}
+% Source: #158 and bench/ccid/NS3.md. Pinned: ns-3.35, DCE 1.12 (18fb3feb...), liblinux.so from the
+% net-next NUSE tree. TODO: pre-registered DCE grid (PR #159 section 3) once #158 is provisioned.
+Direct Code Execution~\cite{tazaki2013dce} runs the Linux kernel implementation of GMTP unmodified
+inside ns-3. We use the pinned ns-3.35 and DCE~1.12 stack with the GMTP kernel tree built as a library.
+
+\subsection{Historical campaign (gmtp v0.3.0, pre-CCID)}
+\label{sec:hist-method}
+% Source: bot-gmtp docs/paper1/experimental-design.md and docs/paper1/campaign/ (ratified by Leandro
+% 22 Nov 2026 01:59 BRT, ledger 03ab5cc; re-run fc69c64). Build: gmtp tag v0.3.0 (c4631dcec;
+% libsim-linux-5.10.47.so sha256 a19f554a...).
+The historical campaign recreates the scenarios of the thesis in DCE on gmtp \texttt{v0.3.0}: A1, a
+backbone bottleneck shared by a GMTP group of 10 receivers and concurrent TCP CUBIC flows; A2, a binary
+tree with level $L=0,\dots,4$ (10, 30, 70, 150 and 310 receivers, 10 per LAN); and B1, a reduced
+G\'EANT map with $N\in\{20,50,100,200\}$ receivers and two server placements $S\in\{1,3\}$. Each cell
+compares full GMTP (relays cooperate), GMTP without cooperation (an ablation in which every receiver is
+served by the server) and TCP CUBIC (one connection per receiver), with 10 seeds per configuration.
+Means are compared with Welch and Mann--Whitney tests with Holm correction within each comparison. In
+\texttt{v0.3.0} the unicast congestion control (UCC) is a static 100~Mbit/s cap, so this campaign
+evaluates relay cooperation and not congestion control. A second set (W-A in DCE and W-VM on four
+QEMU/KVM guests running a net-next 7.3 kernel with GMTP) reproduces the topologies of an earlier
+master's dissertation on the real kernel.
 
 % ---------------------------------------------------------------------------
-\section{Results}
+\section{Historical baseline: relay cooperation without congestion control}
+\label{sec:historical}
+
+% All numbers in this section: bot-gmtp docs/paper1/campaign/campaign-analysis.md sections 1-6 and
+% summary-ci.csv (mean +- sd over 10 seeds; a1-nocoop has n=9 after one non-deterministic SIGSEGV).
+% Label everywhere: gmtp v0.3.0, PRE-CCID, UCC static cap (Delta = 0).
+
+All 480 DCE trials produced a result; 479 ended normally, and one (A1, GMTP without cooperation,
+seed~5) crashed non-deterministically and is excluded. Table~\ref{tab:hist} shows three representative
+cells.
+
+\begin{table}[t]
+\centering
+\caption{Historical DCE campaign (gmtp \texttt{v0.3.0}, pre-CCID; mean over 10 seeds, 9 for A1
+no-coop). IC: continuity index. Server tx: bytes sent by the server per trial.}
+\label{tab:hist}
+\begin{tabular}{@{}llrrrrr@{}}
+\toprule
+Cell & Arm & Goodput/rx & Mean delay & p95 delay & IC & Server tx \\
+ & & (kbit/s) & (ms) & (ms) & & (MB) \\
+\midrule
+\multirow{3}{*}{A1 (10 rx)} & GMTP & 2,232.0 & 21.3 & 41.4 & 1.000 & 18.5 \\
+ & no-coop & 755.6 & 88.8 & 118.2 & 0.141 & 62.0 \\
+ & TCP CUBIC & 2,203.3 & 22.3 & 48.2 & 0.965 & 172.8 \\
+\midrule
+\multirow{3}{*}{A2 $L=4$ (310 rx)} & GMTP & 2,232.2 & 20.6 & 26.4 & 0.998 & 163.7 \\
+ & no-coop & 482.8 & 360.4 & 363.1 & 0.018 & 575.7 \\
+ & TCP CUBIC & 387.6 & 243.3 & 1,391.7 & 0.009 & 595.4 \\
+\midrule
+\multirow{3}{*}{B1 $N=200$, $S=3$} & GMTP & 929.7 & 47.9 & 59.1 & 1.000 & 91.2 \\
+ & no-coop & 121.1 & 484.6 & 511.6 & 0.011 & 326.5 \\
+ & TCP CUBIC & 193.8 & 3,745.6 & 5,742.0 & 0.021 & 212.1 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+With few receivers the three arms are close: in A1, GMTP and CUBIC deliver almost the same goodput
+(difference 28.7~kbit/s, Welch 95\% CI $[-3.2, 60.6]$), while GMTP lowers the 95th-percentile delay by
+6.85~ms (CI $[-10.61, -3.08]$) and the start-up time from 0.162~s to 0.020~s. The difference is the
+load on the server and the network: in A1 the server sends 18.5~MB with GMTP against 172.8~MB with
+CUBIC, and the control traffic per receiver over all links falls from 880,122 to 20,514~bytes.
+Notably, the concurrent CUBIC flows on the shared bottleneck obtained 72.14~Mbit/s when competing with
+GMTP and 53.38~Mbit/s when competing with the per-receiver CUBIC arm (difference 18.76~Mbit/s, CI
+$[17.86, 19.66]$): one shared GMTP flow leaves more capacity to cross traffic than ten unicast flows.
+
+As the audience grows, unicast collapses and cooperation does not. At A2 $L=4$ (310 receivers) GMTP
+keeps 2,232~kbit/s per receiver with a 26.4~ms p95 delay and a continuity index of 0.998, against
+387.6~kbit/s, 1,391.7~ms and 0.009 for CUBIC, while the server keeps 9.2 connections on average
+instead of 307.8. In B1 with 200 receivers the server keeps 12 connections and the p95 delay stays at
+59.1~ms, against 5,742.0~ms for CUBIC. The ablation shows that cooperation, not the protocol framing, is
+what matters: without it, GMTP degrades like unicast (B1 $N=200$, $S=3$: 121.1~kbit/s, IC 0.011).
+
+These results compare architectures (one shared flow per relay versus one transport connection per
+viewer) under a static rate cap; they say nothing about congestion control, and the TCP arm is not a
+modern HTTP adaptive streaming stack. They motivate the CCID work of Section~\ref{sec:cc} and the
+fair-baseline design of Section~\ref{sec:qoe}.
+
+\paragraph{Scaling of control overhead with relays (W-A)}
+In the W-A topology in DCE (one or three relays, 1 to 20 receivers per relay, 2~Mbit/s media), every
+receiver obtained 1,859~kbit/s with no loss and a mean delay between 20.7 and 23.9~ms, while the control
+bytes per receiver fell from 749,465 (one receiver per relay) to 69,585 (20 receivers per relay)
+because the relay's control exchange with the server is shared.
+
+\paragraph{Real kernel (W-VM) and the relay defect}
+On four QEMU/KVM guests running the GMTP kernel, 100 of 100 trials produced a result and 98 finished on
+their own. Four relay-scenario trials showed receivers that stopped or never received data. We traced
+them to two kernel defects (\#54): a client hang when joining the multicast channel on the receive
+path while a spinlock was held, and an unlocked client-table insert that could lose a record and leave
+a stale relay entry after a server RESET. The fix (PR \#55, merged as \texttt{ffae29540}) removed the
+failure in a local reproduction with 30 trials per condition: 8 of 30 failures on the unfixed tree
+against 0 of 30 with the fix at a 1~s client-start gap ($p=0.0023$), and 21 of 30 against 0 of 30 at a
+2~ms gap ($p=1.8\times10^{-9}$). The frozen campaign rows remain labelled as pre-fix \texttt{v0.3.0}.
+% TODO(Leandro, pending since 22 Nov): re-run the four W-VM C rows on the fixed kernel, or report them
+% as v0.3.0 with the defect documented (current text does the latter).
+
+% ---------------------------------------------------------------------------
+\section{CCID comparison and default election}
 \label{sec:results}
-% ALL PENDING. Sources, in order of arrival:
-%   (1) #143 Saturday 5 Dec 2026 campaign and election memo (after GMTP-REV review);
-%   (2) follow-up cells (KVM/PREEMPT_RT repeat, DCE A1/A2/B1, CCID-4 reruns);
-%   (3) industry baselines #39 (LL-HLS/LL-DASH), #40 (MoQ), #41 (WebRTC) only if actually run;
-%   (4) v0.3.0 Article 1 campaign ONLY as a labelled pre-CCID historical baseline.
-\subsection{CCID comparison and default election}
-% PENDING
+% TODO: BLOCKED by #179 (no runtime CCID). Then #143 campaign (AWS cost forecast posted on #143;
+% Leandro pre-authorised up to USD 50 on 15 Dec 2026). Sources in order of arrival:
+%   (1) #143 netns campaign, 27 cells x 10 seeds, election memo after the review pass;
+%   (2) follow-up cells (KVM kernel with qdiscs and BBR; seed escalation per the pre-registered rule);
+%   (3) NS-3/DCE cells (#158) with declared scale factors.
+\subsection{Election result}
+% TODO
 \subsection{TCP-friendliness and bufferbloat}
-% PENDING
+% TODO
 \subsection{Relay tree and heterogeneous receivers}
-% PENDING (label single-hop approximations as such)
-\subsection{Scaled flash-crowd scenarios (NS-3/DCE)}
-% PENDING (declare scale factor and simulated node count; never present as mega-event scale)
+% TODO (label single-hop approximations as such)
+\subsection{Scaled flash crowds in NS-3/DCE}
+% TODO (declare scale factor and simulated node count)
+
+% ---------------------------------------------------------------------------
+\section{Application-level QoE under induced congestion}
+\label{sec:qoe}
+% Folded from Article 2 (#48), decision 15 Dec 2026. No data yet. The application prototype
+% (multi-rendition flows, MEDIADESC/DATAPULL handlers, ABR ladder) is still tracked in #48.
+A transport-only comparison of GMTP sockets with raw TCP is not a fair test of live-streaming quality
+of experience. We therefore pose the following open question and report its answer whichever way it
+goes: does GMTP-based delivery keep start-up delay, end-to-end latency, rebuffering, quality switches
+and origin load better than state-of-practice live delivery as congestion grows? The design uses the
+same topologies as Sections~\ref{sec:method} and~\ref{sec:historical} (A1/A2, B1 and C1--C4), with
+progressively induced congestion (cross traffic, capacity drops and loss bursts), and compares a GMTP
+application that uses current codecs and an ABR ladder with runnable baselines in their documented,
+recommended configurations: LL-HLS/LL-DASH behind edge caches at least, and WebRTC SFU and MoQ where
+they can be run faithfully. Baselines that cannot be run faithfully are compared architecturally only.
+TODO: results (depends on \#48 implementation and \#179).
 
 % ---------------------------------------------------------------------------
 \section{Comparison with industry delivery architectures}
 \label{sec:industry}
-% TODO(CRO): qualitative architecture table + only the quantitative cells that exist.
-%   VoD caches: architectural/analytical comparison, not a throughput bake-off.
+% Architectural (qualitative) comparison; quantitative only for cells actually run. VoD caches are
+% compared architecturally (origin bytes, join time, cache-miss structure), never as a throughput
+% bake-off. Market baselines: #39 (LL-HLS/LL-DASH), #40 (MoQ), #41 (WebRTC), #42/#43.
+\begin{table}[t]
+\centering
+\caption{Where each architecture replicates a live stream and what its transport controls (qualitative).}
+\label{tab:industry}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Architecture & Replication point & Transport state per viewer \\
+\midrule
+HLS/DASH over CDN~\cite{rfc8216} & Edge cache & One HTTP connection (TCP or QUIC) \\
+WebRTC SFU (WHIP~\cite{rfc9725}) & SFU & One media session \\
+MoQ relays~\cite{draft-ietf-moq-transport-23} & Relay & One QUIC connection on the last hop \\
+BIER~\cite{rfc8279} / AMT~\cite{rfc7450} & Network (operator domain) & None in the core \\
+GMTP & On-path relay & Membership in the relay's downstream group \\
+\bottomrule
+\end{tabular}
+\end{table}
+% TODO: quantitative rows only after #39-#41 baselines are actually run.
 
 % ---------------------------------------------------------------------------
 \section{Discussion and threats to validity}
 \label{sec:discussion}
-% TODO(CRO): which CCID became default and why; DCE scale limits; userspace AQM models; lying
-%   reporters are an application-level proxy; what remains for later releases.
+% Pre-declared limitations (PR #159 section 2.6):
+The Linux testbed models AQMs in user space rather than with kernel queueing disciplines; tree,
+G\'EANT and chain cells of the netns harness use a single relay with the cell's bottleneck delay and
+rate (a single-hop approximation); lying reporters are emulated at the application level; and TCP BBR
+is available only on hosts whose kernel provides it, which is why the election runs on such hosts. The
+historical campaign evaluates a pre-CCID build with a static rate cap and a per-receiver TCP baseline,
+so it measures the effect of relay cooperation, not congestion control or modern adaptive streaming.
+Simulated audiences are small (at most 310 receivers in A2 and 200 in B1) and are never presented as
+mega-event scale. TODO: discuss the elected CCID once it exists.
 
 % ---------------------------------------------------------------------------
 \section{Artefacts}
 \label{sec:artefacts}
-% TODO(CTO): scripts, seeds, raw CSV/JSONL, SHAs, licences (see docs/decisions/licensing.md).
+% TODO(CEO): public artefact DOI before submission. Current locations:
+%   code: github.com/leandromsales/gmtp (main), PRs in Table 1;
+%   historical campaign: bot-gmtp docs/paper1/campaign/ (campaign.csv, campaign.jsonl, summary-ci.csv,
+%     figures/, f4/), provenance in PROVENANCE.md;
+%   CCID campaign: s3://bot-gmtp-957069781364/workspace/ccid-campaign/<campaign-id>/ with a per-shard
+%     SHA-256 manifest (pending).
+Code, scripts, seeds, raw per-trial results and their provenance will be published with the paper.
 
 \section{Conclusion}
-% TODO(CRO)
+% TODO
 
 \bibliographystyle{elsarticle-num}
 \bibliography{refs}

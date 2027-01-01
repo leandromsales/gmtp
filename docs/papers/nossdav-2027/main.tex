@@ -1,0 +1,35 @@
+% NOSSDAV 2027 workshop paper skeleton (6 pages + 1 page refs, double-blind).
+% Plan and variants: README.md in this folder. Gate 20 Dec 2026 (#163). Do NOT compile locally.
+% Anonymisation: no author names, no "our previous work [Sales 2009]" in first person, no repo URL.
+% Every number must come from #143 (Variant A) or the ratified v0.3.0 campaign (Variant B).
+\documentclass[sigconf,anonymous,review]{acmart}
+\settopmatter{printacmref=false}
+\renewcommand\footnotetextcopyrightpermission[1]{}
+
+\begin{document}
+
+\title{TODO: title (Variant A or B, see README.md)}
+\author{Anonymous Author(s)}
+\affiliation{\institution{Submission ID TODO}\country{}}
+
+\begin{abstract}
+TODO (no numbers until the gate passes).
+\end{abstract}
+
+\maketitle
+
+\section{Introduction}
+% ~0.75 page
+\section{GMTP and per-leg congestion control}
+% ~1.25 pages; Variant B: relay cooperation instead
+\section{Method}
+% ~1 page; pre-registered rule (Variant A) or ratified DCE/W-VM method (Variant B)
+\section{Results}
+% ~2.25 pages
+\section{Lessons and limitations}
+% ~0.5 page
+
+\bibliographystyle{ACM-Reference-Format}
+\bibliography{../paper-b/refs}
+
+\end{document}

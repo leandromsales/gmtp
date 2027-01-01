@@ -1,6 +1,6 @@
 # Paper B: systems and performance paper
 
-**Status:** skeleton, created 4 Dec 2026 (America/Maceio). **All results are PENDING.**
+**Status:** draft v1, 15 Dec 2026 (America/Maceio); skeleton created 4 Dec 2026. Introduction, background, architecture, CC, status, method and the historical (v0.3.0, pre-CCID) results are written with ratified numbers only. **CCID results are PENDING** and blocked by [#179](https://github.com/leandromsales/gmtp/issues/179).
 
 **Working title (draft):** *GMTP: A Portable Multicast Transport for Live Media with Pluggable Congestion Control, Measured on a Linux Testbed and NS-3/DCE*
 
@@ -26,10 +26,11 @@
 3. **Industry baselines**: #39 (LL-HLS/LL-DASH), #40 (MoQ), #41 (WebRTC), and #42/#43 (operator multicast, hybrid P2P-CDN), only if actually run. Otherwise they are labelled architectural or analytical.
 4. **Article 1 (bot-gmtp `docs/paper1/`)**, if the fold decision is accepted: its design, related work and systematic review. Its ratified gmtp `v0.3.0` campaign may appear **only** as a labelled pre-CCID historical baseline.
 
-## Open decisions (Leandro)
+## Decisions
 
-1. Fold Article 1 into Paper B: [#162](https://github.com/leandromsales/gmtp/issues/162). The CRO recommends yes.
-2. NOSSDAV 2027 workshop paper or skip: [#163](https://github.com/leandromsales/gmtp/issues/163). The CRO recommends a conditional go with a go/no-go gate on 20 Dec 2026.
+1. Fold Article 1 into Paper B: **decided yes** by Leandro on 15 Dec 2026 ("Incorporar Artigos 1 e 2"), [#162](https://github.com/leandromsales/gmtp/issues/162). Its related work and systematic review feed Section 2; its ratified v0.3.0 campaign is Section 7 (historical baseline, labelled pre-CCID).
+2. Fold Article 2 ([#48](https://github.com/leandromsales/gmtp/issues/48)): **decided yes** on the same date. Its research question and fair-baseline design are Section 9; no data yet; the application work stays in #48.
+3. NOSSDAV 2027: **go** (Leandro, 15 Dec 2026), subject to the 20 Dec gate ([#163](https://github.com/leandromsales/gmtp/issues/163)). Plan and skeleton: [../nossdav-2027/](../nossdav-2027/README.md).
 
 ## Author list
 
