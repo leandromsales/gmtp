@@ -1,0 +1,29 @@
+# NOSSDAV 2027 Submission — Version B (On-Path Relay Cooperation)
+
+## Venue & CFP Compliance
+- **Venue:** 37th ACM NOSSDAV 2027 (April 2, 2027, Ghent, Belgium)
+- **Submission Deadline:** January 11, 2027 (AoE) — HotCRP: https://nossdav27.hotcrp.com/
+- **Format:** ACM `sigconf` double-column, double-blind anonymous review (`\documentclass[sigconf,anonymous,review]{acmart}`)
+- **Page Limit:** Up to **6 printed pages** + **1 page solely for references**
+
+## Scope (Version B)
+This manuscript evaluates **in-kernel on-path relay cooperation** in GMTP using **only ratified v0.3.0 campaign data** (480 ns-3 DCE trials across A1, A2, B1, W-A + 100 real-kernel QEMU/KVM trials in W-VM + controlled 30-trial/condition post-fix stress reproduction).
+It makes **no claims regarding adaptive congestion control or pluggable CCIDs** (explicitly states the static 100 Mbit/s unicast rate cap, $\Delta = 0$).
+
+## Data Provenance (Internal — omitted from `main.tex` for double-blind review)
+- Primary ratified ledger: `bot-gmtp/docs/paper1/campaign/PROVENANCE.md` (ratified 2026-11-22)
+- Summary statistics & CIs: `bot-gmtp/docs/paper1/campaign/summary-ci.csv` and `campaign-analysis.md`
+- Regenerate figures locally:
+  ```bash
+  python3 scripts/gen_figures.py \
+    --csv /path/to/summary-ci.csv \
+    --out figures
+  ```
+
+## Building
+Do **not** compile LaTeX manually on the bot box; let repository CI or LaTeX Workshop compile `main.tex`.
+
+## Remaining `\todo` Items (Author Action Before Submission)
+1. Confirm final title, author list, affiliations, and artifact release plan (for camera-ready).
+2. Decide whether to include a full 100-trial post-fix W-VM re-run or keep the 30-trial/condition stress reproduction in Section 4.5.
+3. Verify compiled page count in CI PDF artifact (must be $\le 6$ pages body + $\le 1$ page references) and remove `\todo` highlights before uploading to HotCRP.
