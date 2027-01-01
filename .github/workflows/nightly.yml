@@ -22,9 +22,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: OUT="$PWD/out/fuzz" bash tests/scripts/run-fuzz.sh 3600
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: fuzz-long
@@ -43,11 +43,11 @@ jobs:
           - { name: ipproto-100, fragment: "" }
           - { name: ipproto-254, fragment: ci/kernel/ipproto-254.fragment }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: |
-          sudo apt-get update
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources || true; sudo apt-get -o Acquire::Retries=3 update
           sudo apt-get install -y --no-install-recommends flex bison bc libelf-dev libssl-dev cpio dwarves
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: linux/host/linux-net-next-latest
           key: host-tree-${{ hashFiles('linux/checkout-trees.sh', 'linux/patches/host-linux-net-next-latest/**') }}
@@ -55,7 +55,7 @@ jobs:
           frag=()
           [ -n "${{ matrix.fragment }}" ] && frag=(--fragment "${{ matrix.fragment }}")
           bash ci/kernel-build.sh --arch x86_64 --target bzImage "${frag[@]}" --out "$PWD/out/k"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: nightly-bzImage-${{ matrix.name }}
           path: out/k/arch/x86/boot/bzImage
@@ -78,13 +78,13 @@ jobs:
     env:
       GMTP_IPPROTO: ${{ matrix.proto }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           name: nightly-bzImage-ipproto-${{ matrix.proto }}
           path: out/k
       - run: |
-          sudo apt-get update
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources || true; sudo apt-get -o Acquire::Retries=3 update
           sudo apt-get install -y --no-install-recommends qemu-system-x86 busybox-static cpio ffmpeg file \
             build-essential autoconf automake libtool pkg-config libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
             gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
@@ -99,7 +99,7 @@ jobs:
           clients=1; [ "${{ matrix.relay }}" = on ] && clients=2
           bash ci/interop.sh --kernel out/k/bzImage --relay ${{ matrix.relay }} --clients "$clients" \
             --netem ${{ matrix.netem }} --out "$PWD/out/interop/run" --summary "$GITHUB_STEP_SUMMARY" "${allow[@]}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: nightly-interop-${{ matrix.proto }}-${{ matrix.relay }}-${{ matrix.netem }}
