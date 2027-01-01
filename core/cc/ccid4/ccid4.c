@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
+/* SPDX-License-Identifier: GPL-2.0-only OR Apache-2.0 */
 /*
  * ccid4.c - CCID-4 (`lowlat`): NADA rate law, GCC loss bound and
  * experimental L4S response (#142, docs/spec/congestion-control-ccid.md

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
+/* SPDX-License-Identifier: GPL-2.0-only OR Apache-2.0 */
 /*
  * gmtp-relayd - portable GMTP relay / kernel-to-UDP gateway (#65).
  *

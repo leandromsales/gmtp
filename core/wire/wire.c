@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
+/* SPDX-License-Identifier: GPL-2.0-only OR Apache-2.0 */
 /*
  * wire.c - portable Profile 1 codec. Reads and writes bytes explicitly so
  * the result is the same on every compiler, word size and endianness.

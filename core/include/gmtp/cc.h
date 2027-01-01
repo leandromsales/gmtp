@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
+/* SPDX-License-Identifier: GPL-2.0-only OR Apache-2.0 */
 /*
  * cc.h - portable CCID congestion-control framework (#138, #47;
  * docs/spec/congestion-control-ccid.md Sections 6-9 and 4.5).

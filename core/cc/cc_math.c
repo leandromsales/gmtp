@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
+/* SPDX-License-Identifier: GPL-2.0-only OR Apache-2.0 */
 /*
  * cc_math.c - fixed-point helpers of docs/spec/congestion-control-ccid.md
  * Section 4.5. No 128-bit type, no 64-bit / or % (ADR-0001 R8).

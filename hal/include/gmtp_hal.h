@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
+/* SPDX-License-Identifier: GPL-2.0-only OR Apache-2.0 */
 /*
  * gmtp_hal.h - Hardware/OS Abstraction Layer (HAL) contract of the
  * portable GMTP core.

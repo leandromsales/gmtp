@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
+/* SPDX-License-Identifier: GPL-2.0-only OR Apache-2.0 */
 /*
  * libgmtp.h - public C API of the portable user-space GMTP-over-UDP
  * library (issue #64, ADR-0001, docs/spec/gmtp-over-udp.md Profile 1).

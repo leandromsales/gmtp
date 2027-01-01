@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
+/* SPDX-License-Identifier: GPL-2.0-only OR Apache-2.0 */
 /*
  * Thread-safe user-space HAL for libgmtp / relayd / GStreamer (#138).
  * Uses libc, pthreads (POSIX) and CRITICAL_SECTION (Windows).

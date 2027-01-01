@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
+/* SPDX-License-Identifier: GPL-2.0-only OR Apache-2.0 */
 /*
  * cc_wire.c - parse and build CC elements, the native CC packet
  * variable part, the ACK/FEEDBACK extension and UDP option 0x85

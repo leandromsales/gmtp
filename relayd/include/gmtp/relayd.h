@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
+/* SPDX-License-Identifier: GPL-2.0-only OR Apache-2.0 */
 /*
  * relayd.h - portable user-space GMTP relay/cache daemon and
  * IP-100/UDP gateway (issue #65, ADR-0001).
