@@ -244,6 +244,11 @@ add_test(NAME libgmtp.ccid1_negotiate COMMAND test_libgmtp ccid1-negotiate)
 add_test(NAME libgmtp.ccid2_negotiate COMMAND test_libgmtp ccid2-negotiate)
 add_test(NAME libgmtp.ccid3_negotiate COMMAND test_libgmtp ccid3-negotiate)
 add_test(NAME libgmtp.ccid4_negotiate COMMAND test_libgmtp ccid4-negotiate)
+add_test(NAME libgmtp.ccid1_active COMMAND test_libgmtp ccid1-active)
+add_test(NAME libgmtp.ccid2_active COMMAND test_libgmtp ccid2-active)
+add_test(NAME libgmtp.ccid3_active COMMAND test_libgmtp ccid3-active)
+add_test(NAME libgmtp.ccid4_active COMMAND test_libgmtp ccid4-active)
+add_test(NAME libgmtp.ccid2_pacing COMMAND test_libgmtp ccid2-pacing)
 add_test(NAME libgmtp.loopback_v6 COMMAND test_libgmtp loopback-v6)
 add_test(NAME libgmtp.mcast_v4 COMMAND test_libgmtp mcast-v4)
 add_test(NAME libgmtp.ipv6_only_netns COMMAND test_libgmtp ipv6-only-netns)
@@ -251,6 +256,8 @@ set_tests_properties(
   libgmtp.api libgmtp.loopback_v4 libgmtp.loopback_v6
   libgmtp.mcast_v4 libgmtp.ipv6_only_netns libgmtp.ccid1_negotiate
   libgmtp.ccid2_negotiate libgmtp.ccid3_negotiate libgmtp.ccid4_negotiate
+  libgmtp.ccid1_active libgmtp.ccid2_active libgmtp.ccid3_active
+  libgmtp.ccid4_active libgmtp.ccid2_pacing
   PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
 
 # relayd (#65): portable user-space relay and IP-100/UDP gateway.

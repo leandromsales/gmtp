@@ -525,6 +525,11 @@ void gmtp_cc_leg_sent(struct gmtp_cc_leg_state *l, uint32_t bytes, bool app_limi
 void gmtp_cc_leg_data(struct gmtp_cc_leg_state *l, uint32_t seq, uint32_t tstamp_ms,
 		      uint32_t bytes, uint8_t ecn, uint64_t now_ns);
 void gmtp_cc_leg_timer(struct gmtp_cc_leg_state *l, uint64_t now_ns);
+bool gmtp_cc_leg_fb_due(const struct gmtp_cc_leg_state *l, uint64_t now_ns);
+int  gmtp_cc_leg_build_fb(struct gmtp_cc_leg_state *l, struct gmtp_cc_fb *out,
+			  uint64_t now_ns);
+uint64_t gmtp_cc_leg_next_timer_ns(const struct gmtp_cc_leg_state *l,
+				   uint64_t now_ns);
 uint64_t gmtp_cc_leg_rate(const struct gmtp_cc_leg_state *l);
 uint64_t gmtp_cc_leg_pacing(const struct gmtp_cc_leg_state *l);
 uint32_t gmtp_cc_leg_transm_r(const struct gmtp_cc_leg_state *l);

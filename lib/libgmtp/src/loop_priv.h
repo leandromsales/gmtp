@@ -11,5 +11,6 @@ void gmtp_loop_release(gmtp_loop *loop);
 
 intptr_t gmtp_socket_os_handle(const gmtp_socket *s);
 void gmtp_socket_on_readable(gmtp_socket *s);
+void gmtp_socket_on_timer(gmtp_socket *s);
 
 #endif
