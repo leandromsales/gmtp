@@ -1,6 +1,7 @@
 % Paper A: position paper, sequel to OLS 2009 "Step two in DCCP adoption: The Libraries".
-% Owner: GMTP-CRO (manuscript, claims, statistics, invitations). Technical inputs: GMTP-CTO (#156).
-% Status: SKELETON (4 Dec 2026). No result, number or quote in this file is final.
+% Owner: GMTP-CEO (single GMTP bot since 5 Dec 2026) for Leandro Melo de Sales.
+% Status: FIRST DRAFT (15 Dec 2026, America/Maceio). Not reviewed. Every TODO must be resolved
+%   or removed before submission. No result, number or quote is final until re-checked at submission.
 %
 % Target venue (plan of record, pending Leandro): ACM SIGCOMM Computer Communication Review (CCR).
 %   Submission type to choose: short technical paper (strictly <= 6 two-column pages excl. refs, peer reviewed)
@@ -9,6 +10,9 @@
 % Template: ACM Master Article template (acmart), as in the CCR sample
 %   https://github.com/schmiste/ccr-template (ccr-example.tex uses \documentclass[sigconf]{acmart}).
 % Do NOT compile locally (project rule). Build happens in the venue/CI toolchain only.
+%
+% Evidence rules: every citation in refs.bib was opened at its source (see the note field).
+%   Press figures in Section 1 are reported, single-device observations, not measurements.
 
 \documentclass[sigconf]{acmart}
 \setcopyright{none}
@@ -16,27 +20,30 @@
 \renewcommand\footnotetextcopyrightpermission[1]{}
 \pagestyle{plain}
 
+\newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
+
 \begin{document}
 
-% TODO(CRO): working title from the CTO outline; CRO may change it. Not final.
+% Working title from the 2 Dec 2026 outline; Leandro may change it (coauthor question Q1).
 \title{After DCCP: Why Congestion-Controlled Datagram Transport Was Not Adopted, and What a Portable Implementation Must Do Differently}
 
-% Author list: Leandro only until Leandro names co-authors in his own words.
-% Do NOT invite anyone (no outreach of any kind) before that. Candidate list is in
-% bot-gmtp cto/paper-a-position-outline.md section 3 and needs Leandro's confirmation.
+% Author list: Leandro only until Leandro names co-authors in his own words (questions Q2-Q4).
+% Do NOT invite anyone (no outreach of any kind) before that.
 \author{Leandro Melo de Sales}
 \affiliation{%
-  \institution{TODO(CRO): affiliation as Leandro states it}
+  \institution{\todo{affiliation as Leandro states it (Q5)}}
   \country{Brazil}}
-\email{TODO}
+\email{\todo{e-mail (Q5)}}
 
 \begin{abstract}
-TODO(CRO): ~100 words (CCR asks for an abstract of about 100 words).
-Claim to state: in 2008--2009 we argued with working Linux code that libraries were the
-missing adoption step for DCCP \cite{sales2008ols,sales2009ols}; DCCP was later orphaned,
-deprecated and removed from Linux \cite{linux-054c4610bd05,linux-b144fcaf46d4,linux-2a63dd0edf38};
-the missing piece was deployment surface, not only the congestion equation; GMTP is now being
-built around that lesson. No performance number belongs in this abstract.
+In 2009 we argued, with working Linux code, that libraries were the missing step for the
+adoption of the Datagram Congestion Control Protocol (DCCP). Sixteen years later DCCP was
+removed from Linux, its retirement commit stating that it had been maintained ``for a decade
+without any real users''. Using primary sources, we reconstruct that history and argue that
+DCCP's congestion control was not what failed: its deployment surface was. Live video at
+mega-event scale still arrives tens of seconds behind broadcast television, so the problem
+DCCP addressed has not gone away. We derive a deployment checklist and report, honestly,
+how far a new transport, GMTP, has got against it.
 \end{abstract}
 
 \maketitle
@@ -44,61 +51,260 @@ built around that lesson. No performance number belongs in this abstract.
 % ---------------------------------------------------------------------------
 \section{Introduction: the delayed goal}
 \label{sec:intro}
-% TODO(CRO): cold open on live sport at mega-event scale (societal problem, latency behind
-%   broadcast). Seed: bot-gmtp docs/survey/introduction-seed.md. EVERY number there must be
-%   re-verified against its primary source at writing time; none is cited here yet.
-% TODO(CRO): one paragraph of thesis statement; one paragraph of contributions
-%   (argument, timeline with primary sources, deployment checklist).
+
+On 29 June 2026, a single YouTube live stream of a FIFA World Cup match, Brazil versus Japan on
+the Brazilian channel Caz\'eTV, was reported to have reached more than 21 million simultaneously
+connected devices~\cite{ndtv2026}. Many of those viewers saw each goal after their neighbours did.
+A test during the tournament's opening match found the Caz\'eTV feed on YouTube 15--20\,s behind
+free-to-air TV Globo, and the broadcaster's own streaming service 6--8\,s behind it~\cite{canaltech2026};
+the weekly \emph{Veja} reported a lag of 15 to 40\,s for the channel~\cite{veja2026}. The problem is
+not Brazilian: at Super Bowl LIX the best streaming platform averaged 26\,s behind the action on
+the field, according to a report by a vendor that tracks it every year~\cite{svg2025}.
+
+These are press and industry figures. They come from single devices in single places, and the
+audience count is YouTube's own, not an audited rating. We use them to frame a problem, not as
+measurements. They also carry a counterpoint that we take seriously: a record audience shows
+that latency did not keep viewers away. We therefore treat latency at this scale as a problem of
+quality of experience and fairness between viewers, not as a proven cause of lost audience.
+
+Congestion-controlled, unreliable datagram delivery of live media was exactly the problem DCCP
+was designed for~\cite{rfc4340}. In 2008 and 2009 we presented, at the Linux Symposium,
+measurements of the Linux DCCP implementation~\cite{sales2008ols} and the work of adding DCCP to
+user-space multimedia libraries~\cite{sales2009ols}. Our claim then was that the kernel
+implementation was not enough, and that applications would only use DCCP if the libraries they
+already used supported it. In 2025 DCCP was removed from Linux~\cite{linux-2a63dd0edf38}.
+
+This paper revisits that claim. Our thesis is that DCCP's failure was one of \emph{deployment
+surface}, not of congestion control: a new IP protocol, implemented in one kernel, reachable
+mostly through its socket API, with no path through middleboxes that its users could count on,
+and no operator with a reason to run it. We make three contributions:
+\begin{enumerate}
+\item a timeline of DCCP in Linux built only from primary sources (Section~\ref{sec:happened});
+\item an argument, from the transports that did and did not spread, about which properties
+  decide adoption (Section~\ref{sec:losing});
+\item a deployment checklist, and an honest account of where GMTP~\cite{iana-protocol-numbers},
+  a transport for live media that we have rebuilt in 2026, stands against it
+  (Sections~\ref{sec:gmtp} and~\ref{sec:agenda}).
+\end{enumerate}
+This is a position paper. It contains no new performance results; those belong to a companion
+systems paper (Section~\ref{sec:gmtp}).
 
 % ---------------------------------------------------------------------------
 \section{What we argued in 2008--2009}
 \label{sec:then}
-% TODO(CRO): two-column-inch recap of OLS 2008 \cite{sales2008ols} and OLS 2009 \cite{sales2009ols}.
-%   Quote only text that appears verbatim in the PDFs (re-read pages before quoting).
-% TODO(CRO): DCCP and its CCIDs: \cite{rfc4340,rfc4341,rfc4342}; TFRC \cite{rfc5348}.
+
+DCCP was published as RFC~4340 in 2006~\cite{rfc4340}. It offers an unreliable flow of datagrams
+with reliable connection setup and teardown, ECN, feature negotiation and a choice of congestion
+control, identified by a Congestion Control ID (CCID): TCP-like congestion control in
+CCID~2~\cite{rfc4341} and TCP-Friendly Rate Control (TFRC)~\cite{rfc5348} in CCID~3~\cite{rfc4342}.
+
+At the 2008 Linux Symposium we measured the Linux DCCP implementation against TCP and UDP over a
+wireless network with mobile devices~\cite{sales2008ols}. As we summarised a year later, DCCP flows
+were fair to TCP flows, while UDP was aggressive enough that, in some situations, neither TCP nor
+DCCP could transmit any data~\cite{sales2009ols}.
+
+The 2009 paper turned to applications. We added DCCP support to GNU CommonCPP, CCRTP, GNU uCommon,
+the GStreamer framework and Farsight~2, so that applications built on them, such as the softphone
+Twinkle and the Telepathy framework, could use it~\cite{sales2009ols}. The motivation was stated in
+one sentence that we quote as printed: ``it does not make sense provide DCCP in the Linux kernel and
+nobody use it''~\cite[p.~239]{sales2009ols}.
+% TODO: decide whether to keep the verbatim quote (it contains the 2009 grammar errors) or paraphrase (Q6).
+
+In hindsight, the 2009 argument was right about the direction and too narrow in scope. Libraries
+lower the cost for a developer who has already decided to use DCCP. They do not help a packet cross
+a NAT, they do not make DCCP exist on the other operating systems an application must ship on, and
+they do not give anyone a commercial reason to run it.
 
 % ---------------------------------------------------------------------------
 \section{What actually happened to DCCP}
 \label{sec:happened}
-% TODO(CTO input, #156 item 1): timeline with primary sources only.
-%   Verified so far: maintainer moved to CREDITS (2021) \cite{linux-054c4610bd05};
-%   deprecation notice (2023) \cite{linux-b144fcaf46d4}; "net: Retire DCCP socket." (2025)
-%   \cite{linux-2a63dd0edf38}; net-next pull for 6.16 merged \cite{linux-1b98f357dadd}.
-%   PENDING: merge into 2.6.14 (needs primary source), the exact rationale text of the retirement
-%   series (re-read the commit message before paraphrasing), distro defaults (needs sources).
-% TODO(CRO): state explicitly what this section does NOT claim (no attack on the kernel community).
+
+Table~\ref{tab:timeline} lists the events, each with a primary source. We read every commit
+message at its source before paraphrasing it.
+
+\begin{table}[t]
+\caption{DCCP in Linux, from primary sources.}
+\label{tab:timeline}
+\small
+\begin{tabular}{@{}lp{0.72\columnwidth}@{}}
+\toprule
+When & Event \\
+\midrule
+Aug 2005 & ``[DCCP]: Initial implementation'' by Arnaldo Carvalho de Melo, committed by David S.\ Miller~\cite{linux-7c657876b63c}. \\
+Oct 2005 & First released in Linux 2.6.14~\cite{linux-v2.6.14}; the commit is in v2.6.14 and not in v2.6.13. \\
+2006 & RFC~4340--4342 published~\cite{rfc4340,rfc4341,rfc4342}. \\
+Nov 2012 & DCCP-UDP, a UDP encapsulation for NAT traversal, published as RFC~6773~\cite{rfc6773}. \\
+Jan 2021 & Last maintainer moved to CREDITS; DCCP becomes orphaned~\cite{linux-054c4610bd05}. \\
+Jun 2023 & Deprecation notice printed on socket creation; removal scheduled for 2025~\cite{linux-b144fcaf46d4}. \\
+Apr 2025 & ``net: Retire DCCP socket.''~\cite{linux-2a63dd0edf38}. \\
+May 2025 & Pulled with net-next for Linux 6.16~\cite{linux-1b98f357dadd}; the retirement commit is in v6.16 and not in v6.15. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The initial commit came from Arnaldo Carvalho de Melo, a co-author of our 2008 and 2009 papers;
+its message records that earlier development had taken place in a separate Subversion
+repository~\cite{linux-7c657876b63c}. DCCP was first released in Linux 2.6.14~\cite{linux-v2.6.14},
+as our 2009 paper also stated~\cite{sales2009ols}.
+
+The end is documented in the kernel's own words. The 2023 deprecation commit notes that DCCP had
+not been well maintained for seven years, that it ``only receives updates for bugs, and major
+distros disable it by default'', and that its removal would allow a better organisation of TCP
+fields~\cite{linux-b144fcaf46d4}. The 2025 retirement commit adds that DCCP had become ``a playground
+for syzbot'', that only one individual had contacted the netdev mailing list after the deprecation
+notice, that research on Multipath DCCP was taking place outside the upstream community with a
+proprietary scheduler, and concludes: ``Maintaining DCCP for a decade without any real users has
+become a burden''~\cite{linux-2a63dd0edf38}. The DCCP netfilter modules were kept on request.
+
+Two points matter for our argument. First, the stated reasons are about use and maintenance, not
+about the protocol's congestion control: nobody claimed that CCID~2 or CCID~3 did not work.
+Second, the standards body had, by 2012, defined the very escape hatch that later transports relied
+on, a UDP encapsulation~\cite{rfc6773}.
+\todo{Verify from a primary source whether Linux ever merged RFC~6773 (DCCP-UDP); if not, state it.}
+\todo{Find primary sources for distribution defaults (e.g., the kernel configuration of major distributions) before saying more than the commit message does.}
+
+We are not criticising the kernel community. Removing an unmaintained protocol with no users is
+the responsible decision, and it is consistent with what we argued in 2009: an implementation that
+nobody uses does not survive.
 
 % ---------------------------------------------------------------------------
 \section{Why ``better'' transports keep losing}
 \label{sec:losing}
-% TODO(CTO input, #156 item 2): SCTP \cite{rfc4960,rfc9260}, UDP-Lite, MPTCP, QUIC \cite{rfc9000}
-%   adoption facts with citations (kernel status, OS availability, middleboxes). PENDING sources.
-% TODO(CRO): incentive argument (applications ship on the already-open path; operators invest in
-%   VoD caches that do not help unsought live objects). Each operator claim needs the operator's
-%   own public documentation. Keep it shorter than Section 3. Do not become the #50 survey.
+
+DCCP is not an isolated case. The transports that spread at the edge of the Internet share two
+properties that DCCP lacked in practice: they cross middleboxes, either by running over UDP or by
+looking like TCP, and they reach applications without waiting for every operating system kernel.
+
+SCTP~\cite{rfc4960,rfc9260} is the closest relative. Like DCCP, it is a separate IP protocol.
+Its standards later defined a UDP encapsulation for end-host to end-host communication~\cite{rfc6951},
+and its most visible deployment on the Internet is inside WebRTC data channels~\cite{rfc8831}, where
+SCTP runs over DTLS~\cite{rfc8261}, which itself runs over UDP. SCTP survived in browsers by being
+carried in UDP and implemented in user space.
+\todo{Source for ``most visible deployment'' and for ``implemented in user space'' in browsers (e.g., browser source or a measurement study); otherwise soften.}
+
+Multipath TCP~\cite{rfc8684} took the other path: it is a set of TCP extensions, and the protocol is
+designed to fall back to regular TCP when the extensions cannot be used, so a middlebox that does not
+understand it still sees TCP. QUIC~\cite{rfc9000} is ``UDP-based'' in its title: it went over UDP and
+puts congestion control, reliability and security in the endpoint, typically in a library linked into
+the application.
+\todo{Primary sources for QUIC deployment share and for user-space implementations; for Linux MPTCP upstream (version and commit); for UDP-Lite~\cite{rfc3828} adoption, or drop UDP-Lite.}
+
+The pattern is that a transport is adopted when the application developer can ship it. A kernel
+protocol with its own IP protocol number requires every operating system, every NAT and every
+firewall on the path to cooperate before the first user benefits. A protocol over UDP, linked into
+the application, requires none of them.
+
+Incentives decide the rest. Applications use whatever path is already open, and for live video that
+has meant HTTP adaptive streaming over TCP, and increasingly over QUIC. Large operators have invested
+in caches inside ISP networks, which serve video on demand well; a live object is requested by
+everyone at the same instant and cannot be pre-positioned, so live delivery hides its fan-out cost
+in player buffers measured in tens of seconds (Section~\ref{sec:intro}).
+\todo{Cite operators' own documentation for in-network caches (e.g., Netflix Open Connect, Google Global Cache), a primary source for HTTP adaptive streaming of live sport, and LL-HLS; keep this paragraph shorter than Section~\ref{sec:happened}.}
 
 % ---------------------------------------------------------------------------
 \section{GMTP, told as a deployment problem}
 \label{sec:gmtp}
-% TODO(CTO input, #156 item 3): honest multi-OS status table (Linux kernel adapter, libgmtp over
-%   UDP \cite{rfc768}, relayd, GStreamer plugin (RTP payloads \cite{rfc3550} if used), PREEMPT_RT; Windows/Android/embedded/WASM labelled
-%   by real status). Each row cites a merged PR/SHA in leandromsales/gmtp. No dates promised.
-% TODO(CRO): pluggable CCIDs (spec docs/spec/congestion-control-ccid.md); CCID-0 kept for
-%   compatibility, new default elected by the #143 campaign. ONE pointer paragraph to Paper B;
-%   no CCID tables here.
-% TODO(CRO): do NOT reuse 2014 simulation percentages as evidence for the 2026 stack.
+
+GMTP is a transport for live media distribution over a tree of relays, designed in our doctoral
+work. It holds IP protocol number 100 in the IANA registry~\cite{iana-protocol-numbers}.
+\todo{Cite the 2014 thesis and the GMTP journal/conference papers with verified metadata.}
+Its first implementation repeated DCCP's deployment profile: a Linux kernel module, evaluated
+in simulation. We do not reuse the simulation results of that period as evidence for the current
+implementation.
+\todo{Confirm the description of the first implementation (kernel module, NS-2 evaluation) against the thesis.}
+
+The 2026 programme restructures GMTP around deployment. A portable core is shared by the Linux kernel
+adapter, by \texttt{libgmtp}, a user-space library that carries GMTP over UDP~\cite{gmtp-pr136}, and
+by \texttt{relayd}, a relay daemon; a GStreamer plugin exposes it to media pipelines; congestion
+control is pluggable, in the style of DCCP's CCIDs, as specified in the repository's draft
+specification~\cite{gmtp-ccid-spec}.
+
+Table~\ref{tab:platforms} shows what has actually been run. It follows the platform table of the
+project's README at a fixed commit~\cite{gmtp-readme} and never claims more than that table's
+evidence. Only the Linux kernel implementation has run outside a CI runner: in QEMU/KVM guests
+streaming H.264, in 100 trials with four guests on a cloud instance, and, linked into ns-3 DCE, in
+480 simulation trials, both at release \texttt{v0.3.0}~\cite{gmtp-readme}. Windows, macOS and
+FreeBSD have only run the user-space test suite over loopback in CI; Android and an ARM Cortex-M4
+target have only been compiled.
+
+\begin{table}[t]
+\caption{GMTP platform status, from the project README~\cite{gmtp-readme}. ``Real'': run on a real
+or virtual OS with a recorded result. ``CI'': tests on a hosted CI runner, usually loopback.
+``Build'': compiled in CI, never executed.}
+\label{tab:platforms}
+\small
+\begin{tabular}{@{}p{0.30\columnwidth}p{0.36\columnwidth}p{0.22\columnwidth}@{}}
+\toprule
+Platform & Strategy & Tested \\
+\midrule
+Linux kernel (net-next) & In-kernel socket, netfilter relays & Real (QEMU/KVM) \\
+Linux in ns-3 DCE & Same kernel code, simulated & Real (simulation) \\
+Linux PREEMPT\_RT & Same kernel, RT config & CI (build, boot) \\
+Linux user space & \texttt{libgmtp} over UDP, \texttt{relayd} & CI \\
+GStreamer plugin & Kernel or \texttt{libgmtp} backend & Real on Linux kernel; CI elsewhere \\
+Windows Server 2022 & \texttt{libgmtp} (Winsock2), \texttt{relayd} & CI \\
+macOS 15 & \texttt{libgmtp}, \texttt{relayd} & CI \\
+FreeBSD 14.2 & \texttt{libgmtp}, \texttt{relayd} & CI \\
+Android (NDK, arm64) & User space over UDP & Build \\
+ARM Cortex-M4 & Wire codec only & Build \\
+Web browsers & WASM core, gateways & None (reference code) \\
+RTOS, BSD/Windows kernels & Various & None (planned) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The table is the point of this section. Against the checklist of Section~\ref{sec:agenda}, GMTP now
+has a UDP path, a library and a media plugin that build and pass tests on more than one operating
+system, which DCCP never had in practice; it does not yet have a single real deployment, a browser
+path that runs, or operators running its relays.
+
+Congestion control is deliberately out of scope here. GMTP keeps its original controller for
+compatibility, and the choice of a default among the pluggable controllers depends on a comparative
+campaign against TCP and against Media over QUIC~\cite{draft-ietf-moq-transport-23} that will be
+reported in a companion systems paper.
+\todo{Name the companion paper once its venue is fixed (Paper B, issue \#161); no CCID numbers here.}
 
 % ---------------------------------------------------------------------------
 \section{A deployment agenda}
 \label{sec:agenda}
-% TODO(CRO): libraries and plugins first (the 2009 lesson) with UDP encapsulation; relays as an
-%   operator product; measure against LL-HLS/MoQ \cite{draft-ietf-moq-transport-23} in Paper B;
-%   invite public debate (LPC/Netdev/IETF). No victory lap; no standardisation dates.
+
+We close with what we would tell our 2009 selves. A new transport for live media should treat the
+following as requirements, not as later work.
+
+\begin{enumerate}
+\item \textbf{UDP first.} Encapsulation in UDP~\cite{rfc768} must be a first-class mode from the start,
+  not a later RFC. The native IP protocol is an optimisation for networks that allow it.
+\item \textbf{The library is the product.} A user-space library that the application ships with,
+  on every operating system the application targets; the kernel implementation follows demand.
+\item \textbf{Meet developers in their frameworks.} Plugins for the media frameworks and RTP~\cite{rfc3550}
+  stacks they already use. This was the 2009 lesson, and it still holds.
+\item \textbf{Give operators something to run.} A relay that an ISP or CDN can deploy and measure, so
+  that someone other than the protocol's authors has a reason to keep it alive.
+\item \textbf{Measure against what is deployed.} Glass-to-glass comparisons against HTTP adaptive
+  streaming, WebRTC and Media over QUIC~\cite{draft-ietf-moq-transport-23}, not only against TCP.
+\item \textbf{Plan for maintenance.} Upstream into a kernel only with users and a maintainer behind
+  it; the retirement of DCCP shows what happens otherwise~\cite{linux-2a63dd0edf38}.
+\end{enumerate}
+
+None of these items depends on a better congestion equation. We invite the transport and Linux
+networking communities to dispute them, and we intend to bring the argument, with code, to the
+venues where DCCP was built.
+\todo{Name the venues only after Leandro decides (Q8); no standardisation dates.}
 
 % ---------------------------------------------------------------------------
 \section{Conclusion}
 \label{sec:conclusion}
-% TODO(CRO)
+
+DCCP solved a real problem and was removed from Linux two decades after it was merged, because
+almost nobody used it. The libraries we added in 2009 were necessary and not sufficient. The
+transports that spread did so over UDP or disguised as TCP, and in code that applications ship
+themselves. Live video at the largest scale still arrives tens of seconds late. GMTP is being
+rebuilt around that lesson, and we have tried to report exactly how far that has got: only its
+Linux kernel implementation has really run, and the rest is work in progress.
+
+\begin{acks}
+\todo{Acknowledgements and funding, as Leandro states them (Q7).}
+\end{acks}
 
 \bibliographystyle{ACM-Reference-Format}
 \bibliography{refs}

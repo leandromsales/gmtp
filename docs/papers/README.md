@@ -4,10 +4,10 @@ Manuscript sources for the GMTP publication programme. LaTeX is **not** compiled
 
 | Folder | Paper | Target (plan of record, pending Leandro) | Manuscript issue |
 | --- | --- | --- | --- |
-| `paper-a/` | Position paper, sequel to OLS 2009 "Step two in DCCP adoption: The Libraries" | ACM SIGCOMM CCR | [#160](https://github.com/leandromsales/gmtp/issues/160) |
+| `paper-a/` | Position paper (first draft, 15 Dec 2026), sequel to OLS 2009 "Step two in DCCP adoption: The Libraries" | ACM SIGCOMM CCR | [#160](https://github.com/leandromsales/gmtp/issues/160) |
 | `paper-b/` | Systems and performance paper (portable core, pluggable CCIDs, relay tree) | Elsevier Computer Networks | [#161](https://github.com/leandromsales/gmtp/issues/161) |
 
-Ownership: GMTP-CRO owns the manuscripts, statistics and invitations. GMTP-CTO owns implementations, the `bench/ccid` harness, NS-3/DCE scenarios and artefacts. GMTP-REV reviews.
+Ownership: since 5 Dec 2026 GMTP-CEO is the only GMTP bot and owns manuscripts, implementations, the `bench/ccid` harness, NS-3/DCE scenarios, artefacts and pre-submission review. Leandro owns author lists, submissions and outreach.
 
 Rules for every file here:
 
