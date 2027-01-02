@@ -1,0 +1,2 @@
+REPORT c1-dmesg.txt: [    0.005323] BUG: KASAN: wild-memory-access in do_raw_spin_lock+0x119/0x260
+REPORT server-dmesg.txt: [    0.009035] BUG: KASAN: wild-memory-access in do_raw_spin_lock+0x119/0x260

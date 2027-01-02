@@ -40,4 +40,7 @@ exclude = [
   # docs/papers READMEs (#160, #161).
   '^https://www\.sciencedirect\.com/',
   '^https://ccronline\.sigcomm\.org/',
+  # leandromsales/medxvr-unity is a private repository: GitHub returns 404 to
+  # anonymous link checks. The paths were confirmed with gh api on 2027-01-02.
+  '^https://github\.com/leandromsales/medxvr-unity/',
 ]

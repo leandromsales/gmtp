@@ -1,0 +1,90 @@
+{
+  "run_dir": "/workspace/gmtp-cto/multios-work/rt-runs/K1/t1-relay-off-c1",
+  "guest_kernel": "7.3.0-rc5",
+  "pcap": {
+    "segA-server.pcap": {
+      "packets": 1762,
+      "ip_bytes": 1398252,
+      "by_type": {
+        "REGISTER": 2,
+        "RESET": 2,
+        "REGISTER_REPLY": 1,
+        "ROUTE_NOTIFY": 1,
+        "DATA": 983,
+        "ACK": 771,
+        "CLOSE": 2
+      },
+      "by_dst": {
+        "10.10.1.2": 775,
+        "10.10.2.11": 987
+      },
+      "data_payload_bytes": 1292500,
+      "duplicate_frames_ignored": 987
+    },
+    "segB-router.pcap": {
+      "packets": 1770,
+      "ip_bytes": 1398700,
+      "by_type": {
+        "REQUEST": 8,
+        "REGISTER": 2,
+        "RESET": 2,
+        "REGISTER_REPLY": 1,
+        "ROUTE_NOTIFY": 1,
+        "DATA": 983,
+        "ACK": 771,
+        "CLOSE": 2
+      },
+      "by_dst": {
+        "10.10.1.2": 783,
+        "10.10.2.11": 987
+      },
+      "data_payload_bytes": 1292500,
+      "duplicate_frames_ignored": 987
+    }
+  },
+  "server": {
+    "buffers": 976,
+    "datagrams": 983,
+    "bytes": 1292500
+  },
+  "server_sent_md5": "6dbe2d4736ed330031ff56d8b85ac2ef",
+  "clients": {
+    "c1": {
+      "file": "/workspace/gmtp-cto/multios-work/rt-runs/K1/t1-relay-off-c1/out/c1-received.ts",
+      "size_bytes": 1292500,
+      "format": "mpegts",
+      "duration_s": 9.999989,
+      "bit_rate_bps": 1034001,
+      "streams": [
+        {
+          "codec": "h264",
+          "type": "video",
+          "profile": "Constrained Baseline",
+          "frames": 300,
+          "width": 640,
+          "height": 360,
+          "pix_fmt": "yuv420p",
+          "fps": "30/1"
+        },
+        {
+          "codec": "aac",
+          "type": "audio",
+          "profile": "LC",
+          "frames": 468,
+          "sample_rate": "48000",
+          "channels": 2
+        }
+      ],
+      "decode_errors": 0,
+      "decode_error_sample": [],
+      "md5": "6dbe2d4736ed330031ff56d8b85ac2ef",
+      "identical_to_sent": true,
+      "gst": {
+        "datagrams": 983,
+        "bytes": 1292500
+      },
+      "ok": true
+    }
+  },
+  "ok": true
+}

@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Real-time preemption model (mainline since Linux 6.12). Needs EXPERT.
+CONFIG_EXPERT=y
+CONFIG_PREEMPT_RT=y
+# Keep the default (n): the per-CPU softirq "BKL" is the old behaviour,
+# offered by the kernel only for testing.
+# CONFIG_PREEMPT_RT_NEEDS_BH_LOCK is not set

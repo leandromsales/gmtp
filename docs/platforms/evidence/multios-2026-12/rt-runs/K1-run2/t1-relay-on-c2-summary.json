@@ -1,0 +1,57 @@
+{
+  "run_dir": "/workspace/gmtp-cto/multios-work/rt-runs/K1-run2/t1-relay-on-c2",
+  "guest_kernel": "7.3.0-rc5",
+  "pcap": {
+    "segA-server.pcap": {
+      "packets": 2,
+      "ip_bytes": 132,
+      "by_type": {
+        "REGISTER": 1,
+        "RESET": 1
+      },
+      "by_dst": {
+        "10.10.1.2": 1,
+        "10.10.1.1": 1
+      },
+      "data_payload_bytes": 0,
+      "duplicate_frames_ignored": 1
+    },
+    "segB-router.pcap": {
+      "packets": 2,
+      "ip_bytes": 148,
+      "by_type": {
+        "REQUEST": 1,
+        "REQUESTNOTIFY": 1
+      },
+      "by_dst": {
+        "10.10.1.2": 1,
+        "10.10.2.12": 1
+      },
+      "data_payload_bytes": 0,
+      "duplicate_frames_ignored": 1
+    }
+  },
+  "server": null,
+  "server_sent_md5": null,
+  "clients": {
+    "c2": {
+      "file": "/workspace/gmtp-cto/multios-work/rt-runs/K1-run2/t1-relay-on-c2/out/c2-received.ts",
+      "size_bytes": 0,
+      "format": null,
+      "duration_s": 0.0,
+      "bit_rate_bps": 0,
+      "streams": [],
+      "decode_errors": 3,
+      "decode_error_sample": [
+        "[in#0 @ 0x56027c9eedc0] Error opening input: Invalid data found when processing input",
+        "Error opening input file /workspace/gmtp-cto/multios-work/rt-runs/K1-run2/t1-relay-on-c2/out/c2-received.ts.",
+        "Error opening input files: Invalid data found when processing input"
+      ],
+      "md5": "d41d8cd98f00b204e9800998ecf8427e",
+      "identical_to_sent": false,
+      "gst": null,
+      "ok": false
+    }
+  },
+  "ok": false
+}
