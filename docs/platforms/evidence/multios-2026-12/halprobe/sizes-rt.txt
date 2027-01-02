@@ -1,0 +1,6 @@
+CONFIG_PREEMPT_RT=y CONFIG_PREEMPT_DYNAMIC=y CONFIG_PROVE_LOCKING=y CONFIG_DEBUG_SPINLOCK=y 
+rt-lockdep: timer_list=80 spinlock_t=128 rwlock_t=144 work_struct=72 delayed_work=168 mutex=128 hrtimer=80 raw_spinlock_t=64 socket_lock_t=320 align_timer=8 align_spin=8 align_work=8
+CONFIG_PREEMPT_RT=y CONFIG_PREEMPT_DYNAMIC=y CONFIG_DEBUG_OBJECTS_TIMERS=y CONFIG_PROVE_LOCKING=y CONFIG_LOCK_STAT=y CONFIG_DEBUG_SPINLOCK=y 
+rt-worst: timer_list=88 spinlock_t=144 rwlock_t=160 work_struct=80 delayed_work=184 mutex=144 hrtimer=80 raw_spinlock_t=72 socket_lock_t=360 align_timer=8 align_spin=8 align_work=8
+CONFIG_PREEMPT_RT=y CONFIG_PREEMPT_DYNAMIC=y 
+rt: timer_list=40 spinlock_t=32 rwlock_t=48 work_struct=32 delayed_work=88 mutex=32 hrtimer=80 raw_spinlock_t=4 socket_lock_t=88 align_timer=8 align_spin=8 align_work=8

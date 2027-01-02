@@ -1,0 +1,140 @@
+{
+  "run_dir": "/workspace/gmtp-cto/multios-work/rt-runs/K2/t1-relay-on-c2",
+  "guest_kernel": "7.3.0-rc5",
+  "pcap": {
+    "segA-server.pcap": {
+      "packets": 993,
+      "ip_bytes": 1352480,
+      "by_type": {
+        "REGISTER": 1,
+        "REGISTER_REPLY": 1,
+        "ROUTE_NOTIFY": 1,
+        "ACK": 5,
+        "DATA": 983,
+        "CLOSE": 1,
+        "RESET": 1
+      },
+      "by_dst": {
+        "10.10.1.2": 8,
+        "10.10.1.1": 985
+      },
+      "data_payload_bytes": 1292876,
+      "duplicate_frames_ignored": 989
+    },
+    "segB-router.pcap": {
+      "packets": 863,
+      "ip_bytes": 978146,
+      "by_type": {
+        "REQUEST": 2,
+        "REQUESTNOTIFY": 3,
+        "ACK": 4,
+        "DATA": 704,
+        "FEEDBACK": 141,
+        "ELECT_REQUEST": 1,
+        "ELECT_RESPONSE": 1,
+        "CLOSE": 7
+      },
+      "by_dst": {
+        "10.10.1.2": 151,
+        "10.10.2.11": 5,
+        "239.192.0.0": 704,
+        "10.10.2.12": 3
+      },
+      "data_payload_bytes": 925712,
+      "duplicate_frames_ignored": 736
+    }
+  },
+  "server": {
+    "buffers": 976,
+    "datagrams": 983,
+    "bytes": 1292876
+  },
+  "server_sent_md5": "fffca982cdc06d0f6f6f19a27d996aa6",
+  "clients": {
+    "c1": {
+      "file": "/workspace/gmtp-cto/multios-work/rt-runs/K2/t1-relay-on-c2/out/c1-received.ts",
+      "size_bytes": 925712,
+      "format": "mpegts",
+      "duration_s": 9.999989,
+      "bit_rate_bps": 740570,
+      "streams": [
+        {
+          "codec": "h264",
+          "type": "video",
+          "profile": "Constrained Baseline",
+          "frames": 184,
+          "width": 640,
+          "height": 360,
+          "pix_fmt": "yuv420p",
+          "fps": "30/1"
+        },
+        {
+          "codec": "aac",
+          "type": "audio",
+          "profile": "LC",
+          "frames": 310,
+          "sample_rate": "48000",
+          "channels": 2
+        }
+      ],
+      "decode_errors": 324,
+      "decode_error_sample": [
+        "[h264 @ 0x55a32562b900] top block unavailable for requested intra mode",
+        "[h264 @ 0x55a32562b900] error while decoding MB 18 0",
+        "[h264 @ 0x55a32562b900] out of range intra chroma pred mode",
+        "[h264 @ 0x55a32562b900] error while decoding MB 26 13",
+        "[h264 @ 0x55a32562b900] corrupted macroblock 36 17 (total_coeff=16)"
+      ],
+      "md5": "15771304d901cd67bec8f68b7f543f14",
+      "identical_to_sent": false,
+      "gst": {
+        "datagrams": 704,
+        "bytes": 925712
+      },
+      "ok": false
+    },
+    "c2": {
+      "file": "/workspace/gmtp-cto/multios-work/rt-runs/K2/t1-relay-on-c2/out/c2-received.ts",
+      "size_bytes": 824380,
+      "format": "mpegts",
+      "duration_s": 8.613333,
+      "bit_rate_bps": 765678,
+      "streams": [
+        {
+          "codec": "h264",
+          "type": "video",
+          "profile": "Constrained Baseline",
+          "frames": 166,
+          "width": 640,
+          "height": 360,
+          "pix_fmt": "yuv420p",
+          "fps": "30/1"
+        },
+        {
+          "codec": "aac",
+          "type": "audio",
+          "profile": "LC",
+          "frames": 289,
+          "sample_rate": "48000",
+          "channels": 2
+        }
+      ],
+      "decode_errors": 358,
+      "decode_error_sample": [
+        "[h264 @ 0x5572a7842900] non-existing PPS 0 referenced",
+        "    Last message repeated 1 times",
+        "[h264 @ 0x5572a7842900] decode_slice_header error",
+        "[h264 @ 0x5572a7842900] non-existing PPS 0 referenced",
+        "[h264 @ 0x5572a7842900] decode_slice_header error"
+      ],
+      "md5": "ff6570029dc74e8eae7043468a95f261",
+      "identical_to_sent": false,
+      "gst": {
+        "datagrams": 627,
+        "bytes": 824380
+      },
+      "ok": false
+    }
+  },
+  "ok": false
+}

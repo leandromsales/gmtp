@@ -1,0 +1,108 @@
+2026-12-02 02:59:10 encoding a 10s test clip
+2026-12-02 02:59:11 kernel 7.3.0-rc5 relay=off clients=1 seconds=10 netem_a='' netem_b='' out=/workspace/gmtp-cto/multios-work/qemu-runs/ci-interop-direct
+2026-12-02 02:59:43 guests finished after 32 s
+2026-12-02 02:59:43 c1 exit 0
+2026-12-02 02:59:43 router exit 0
+2026-12-02 02:59:43 server exit 0
+{
+  "run_dir": "/workspace/gmtp-cto/multios-work/qemu-runs/ci-interop-direct",
+  "guest_kernel": "7.3.0-rc5",
+  "pcap": {
+    "segA-server.pcap": {
+      "packets": 1948,
+      "ip_bytes": 1407708,
+      "by_type": {
+        "REGISTER": 1,
+        "REGISTER_REPLY": 1,
+        "ROUTE_NOTIFY": 1,
+        "DATA": 981,
+        "ACK": 961,
+        "CLOSE": 2,
+        "RESET": 1
+      },
+      "by_dst": {
+        "10.10.1.2": 964,
+        "10.10.2.11": 984
+      },
+      "data_payload_bytes": 1290808,
+      "duplicate_frames_ignored": 984
+    },
+    "segB-router.pcap": {
+      "packets": 1952,
+      "ip_bytes": 1407932,
+      "by_type": {
+        "REQUEST": 4,
+        "REGISTER": 1,
+        "REGISTER_REPLY": 1,
+        "ROUTE_NOTIFY": 1,
+        "DATA": 981,
+        "ACK": 961,
+        "CLOSE": 2,
+        "RESET": 1
+      },
+      "by_dst": {
+        "10.10.1.2": 968,
+        "10.10.2.11": 984
+      },
+      "data_payload_bytes": 1290808,
+      "duplicate_frames_ignored": 984
+    }
+  },
+  "server": {
+    "buffers": 974,
+    "datagrams": 981,
+    "bytes": 1290808
+  },
+  "server_sent_md5": "a5c47a6ac3890de8f73bc2fd70f595c6",
+  "clients": {
+    "c1": {
+      "file": "/workspace/gmtp-cto/multios-work/qemu-runs/ci-interop-direct/out/c1-received.ts",
+      "size_bytes": 1290808,
+      "format": "mpegts",
+      "duration_s": 9.999989,
+      "bit_rate_bps": 1032647,
+      "streams": [
+        {
+          "codec": "h264",
+          "type": "video",
+          "profile": "Constrained Baseline",
+          "frames": 300,
+          "width": 640,
+          "height": 360,
+          "pix_fmt": "yuv420p",
+          "fps": "30/1"
+        },
+        {
+          "codec": "aac",
+          "type": "audio",
+          "profile": "LC",
+          "frames": 468,
+          "sample_rate": "48000",
+          "channels": 2
+        }
+      ],
+      "decode_errors": 0,
+      "decode_error_sample": [],
+      "md5": "a5c47a6ac3890de8f73bc2fd70f595c6",
+      "identical_to_sent": true,
+      "gst": {
+        "datagrams": 981,
+        "bytes": 1290808
+      },
+      "ok": true
+    }
+  },
+  "ok": true
+}
+### GMTP interop: relay off, 1 client(s), netem clean, IP protocol 100
+
+Guest kernel `7.3.0-rc5`, demo exit 0.
+
+| Node | GMTP datagrams | Bytes | Identical to sent | Decode errors | OK |
+| --- | ---: | ---: | :---: | ---: | :---: |
+| server (sent) | 981 | 1290808 | | | |
+| c1 | 981 | 1290808 | yes | 0 | yes |
+
+- `segA-server.pcap`: 1948 packets on IP protocol 100 (ACK 961, CLOSE 2, DATA 981, REGISTER 1, REGISTER_REPLY 1, RESET 1, ROUTE_NOTIFY 1)
+- `segB-router.pcap`: 1952 packets on IP protocol 100 (ACK 961, CLOSE 2, DATA 981, REGISTER 1, REGISTER_REPLY 1, REQUEST 4, RESET 1, ROUTE_NOTIFY 1)
+RC=0

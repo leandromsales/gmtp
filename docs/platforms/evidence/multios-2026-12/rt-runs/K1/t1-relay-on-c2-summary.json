@@ -1,0 +1,138 @@
+{
+  "run_dir": "/workspace/gmtp-cto/multios-work/rt-runs/K1/t1-relay-on-c2",
+  "guest_kernel": "7.3.0-rc5",
+  "pcap": {
+    "segA-server.pcap": {
+      "packets": 54,
+      "ip_bytes": 46764,
+      "by_type": {
+        "REGISTER": 5,
+        "RESET": 7,
+        "REGISTER_REPLY": 1,
+        "ROUTE_NOTIFY": 1,
+        "REQUESTNOTIFY": 1,
+        "ACK": 3,
+        "DATA": 33,
+        "CLOSE": 3
+      },
+      "by_dst": {
+        "10.10.1.2": 12,
+        "10.10.1.1": 38,
+        "10.10.2.12": 2,
+        "239.192.0.0": 1,
+        "10.10.2.11": 1
+      },
+      "data_payload_bytes": 43428,
+      "duplicate_frames_ignored": 65
+    },
+    "segB-router.pcap": {
+      "packets": 48,
+      "ip_bytes": 20350,
+      "by_type": {
+        "REQUEST": 8,
+        "REQUESTNOTIFY": 10,
+        "REGISTER": 4,
+        "ACK": 4,
+        "ELECT_REQUEST": 1,
+        "ELECT_RESPONSE": 1,
+        "DATA": 13,
+        "FEEDBACK": 2,
+        "CLOSE": 3,
+        "RESET": 2
+      },
+      "by_dst": {
+        "10.10.1.2": 19,
+        "10.10.2.11": 9,
+        "10.10.2.12": 8,
+        "239.192.0.0": 12
+      },
+      "data_payload_bytes": 17108,
+      "duplicate_frames_ignored": 41
+    }
+  },
+  "server": {
+    "buffers": 975,
+    "datagrams": 33,
+    "bytes": 43428
+  },
+  "server_sent_md5": "e9e3c642facfec90556a53f198b63934",
+  "clients": {
+    "c1": {
+      "file": "/workspace/gmtp-cto/multios-work/rt-runs/K1/t1-relay-on-c2/out/c1-received.ts",
+      "size_bytes": 15792,
+      "format": "mpegts",
+      "duration_s": 0.021322,
+      "bit_rate_bps": 5925147,
+      "streams": [
+        {
+          "codec": null,
+          "type": null,
+          "profile": null,
+          "frames": 0
+        },
+        {
+          "codec": "mp3",
+          "type": "audio",
+          "profile": null,
+          "frames": 0,
+          "sample_rate": "0",
+          "channels": 0
+        }
+      ],
+      "decode_errors": 19,
+      "decode_error_sample": [
+        "[mp3float @ 0x56196fc7e7c0] Header missing",
+        "    Last message repeated 2 times",
+        "[mp3float @ 0x56196fc9e600] Header missing",
+        "[aist#0:1/mp3 @ 0x56196fc9bec0] [dec:mp3float @ 0x56196fc9ddc0] Error submitting packet to decoder: Invalid data found when processing input",
+        "[mp3float @ 0x56196fc9e600] Header missing"
+      ],
+      "md5": "42afb4f0b744ef2ada33e9328dc6e819",
+      "identical_to_sent": false,
+      "gst": {
+        "datagrams": 12,
+        "bytes": 15792
+      },
+      "ok": false
+    },
+    "c2": {
+      "file": "/workspace/gmtp-cto/multios-work/rt-runs/K1/t1-relay-on-c2/out/c2-received.ts",
+      "size_bytes": 15792,
+      "format": "mpegts",
+      "duration_s": 0.021322,
+      "bit_rate_bps": 5925147,
+      "streams": [
+        {
+          "codec": null,
+          "type": null,
+          "profile": null,
+          "frames": 0
+        },
+        {
+          "codec": "mp3",
+          "type": "audio",
+          "profile": null,
+          "frames": 0,
+          "sample_rate": "0",
+          "channels": 0
+        }
+      ],
+      "decode_errors": 19,
+      "decode_error_sample": [
+        "[mp3float @ 0x560d2a1f47c0] Header missing",
+        "    Last message repeated 2 times",
+        "[mp3float @ 0x560d2a214600] Header missing",
+        "[aist#0:1/mp3 @ 0x560d2a211ec0] [dec:mp3float @ 0x560d2a213dc0] Error submitting packet to decoder: Invalid data found when processing input",
+        "[mp3float @ 0x560d2a214600] Header missing"
+      ],
+      "md5": "42afb4f0b744ef2ada33e9328dc6e819",
+      "identical_to_sent": false,
+      "gst": {
+        "datagrams": 12,
+        "bytes": 15792
+      },
+      "ok": false
+    }
+  },
+  "ok": false
+}

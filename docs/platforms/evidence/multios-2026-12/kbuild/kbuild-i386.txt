@@ -1,0 +1,7 @@
+CONFIG_PREEMPT_DYNAMIC=y
+CONFIG_GMTP=y
+CONFIG_GMTP_IPPROTO=100
+CONFIG_GMTP_INTER=y
+net/gmtp warnings: 74, errors: 0
+kernel build OK (i386 gmtp, base defconfig)
+RC=0

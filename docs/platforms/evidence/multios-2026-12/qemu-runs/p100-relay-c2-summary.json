@@ -1,0 +1,141 @@
+{
+  "run_dir": "/workspace/gmtp-cto/multios-work/qemu-runs/p100-relay-c2",
+  "guest_kernel": "7.3.0-rc5",
+  "pcap": {
+    "segA-server.pcap": {
+      "packets": 993,
+      "ip_bytes": 1351740,
+      "by_type": {
+        "REGISTER": 2,
+        "RESET": 2,
+        "REGISTER_REPLY": 1,
+        "ROUTE_NOTIFY": 1,
+        "ACK": 4,
+        "DATA": 982,
+        "CLOSE": 1
+      },
+      "by_dst": {
+        "10.10.1.2": 8,
+        "10.10.1.1": 985
+      },
+      "data_payload_bytes": 1292124,
+      "duplicate_frames_ignored": 988
+    },
+    "segB-router.pcap": {
+      "packets": 997,
+      "ip_bytes": 1317986,
+      "by_type": {
+        "REQUEST": 5,
+        "REQUESTNOTIFY": 6,
+        "REGISTER": 1,
+        "ACK": 4,
+        "DATA": 956,
+        "FEEDBACK": 17,
+        "ELECT_REQUEST": 1,
+        "ELECT_RESPONSE": 1,
+        "CLOSE": 6
+      },
+      "by_dst": {
+        "10.10.1.2": 30,
+        "10.10.2.11": 8,
+        "239.192.0.0": 956,
+        "10.10.2.12": 3
+      },
+      "data_payload_bytes": 1257908,
+      "duplicate_frames_ignored": 986
+    }
+  },
+  "server": {
+    "buffers": 976,
+    "datagrams": 982,
+    "bytes": 1292124
+  },
+  "server_sent_md5": "9776649e5ad1fbf64513c247fa21b4f8",
+  "clients": {
+    "c1": {
+      "file": "/workspace/gmtp-cto/multios-work/qemu-runs/p100-relay-c2/out/c1-received.ts",
+      "size_bytes": 1257908,
+      "format": "mpegts",
+      "duration_s": 9.966655,
+      "bit_rate_bps": 1009693,
+      "streams": [
+        {
+          "codec": "h264",
+          "type": "video",
+          "profile": "Constrained Baseline",
+          "frames": 260,
+          "width": 640,
+          "height": 360,
+          "pix_fmt": "yuv420p",
+          "fps": "30/1"
+        },
+        {
+          "codec": "aac",
+          "type": "audio",
+          "profile": "LC",
+          "frames": 445,
+          "sample_rate": "48000",
+          "channels": 2
+        }
+      ],
+      "decode_errors": 372,
+      "decode_error_sample": [
+        "[h264 @ 0x55a01ec45900] non-existing PPS 0 referenced",
+        "    Last message repeated 1 times",
+        "[h264 @ 0x55a01ec45900] decode_slice_header error",
+        "[h264 @ 0x55a01ec45900] non-existing PPS 0 referenced",
+        "[h264 @ 0x55a01ec45900] decode_slice_header error"
+      ],
+      "md5": "fb76d56f386df774263a630078c60b14",
+      "identical_to_sent": false,
+      "gst": {
+        "datagrams": 956,
+        "bytes": 1257908
+      },
+      "ok": false
+    },
+    "c2": {
+      "file": "/workspace/gmtp-cto/multios-work/qemu-runs/p100-relay-c2/out/c2-received.ts",
+      "size_bytes": 664392,
+      "format": "mpegts",
+      "duration_s": 5.333333,
+      "bit_rate_bps": 996588,
+      "streams": [
+        {
+          "codec": "h264",
+          "type": "video",
+          "profile": "Constrained Baseline",
+          "frames": 145,
+          "width": 640,
+          "height": 360,
+          "pix_fmt": "yuv420p",
+          "fps": "30/1"
+        },
+        {
+          "codec": "aac",
+          "type": "audio",
+          "profile": "LC",
+          "frames": 235,
+          "sample_rate": "48000",
+          "channels": 2
+        }
+      ],
+      "decode_errors": 154,
+      "decode_error_sample": [
+        "[h264 @ 0x558a1d997900] non-existing PPS 0 referenced",
+        "    Last message repeated 1 times",
+        "[h264 @ 0x558a1d997900] decode_slice_header error",
+        "[h264 @ 0x558a1d997900] non-existing PPS 0 referenced",
+        "[h264 @ 0x558a1d997900] decode_slice_header error"
+      ],
+      "md5": "b2d680e6779962d79addb25e59e3144f",
+      "identical_to_sent": false,
+      "gst": {
+        "datagrams": 505,
+        "bytes": 664392
+      },
+      "ok": false
+    }
+  },
+  "ok": false
+}

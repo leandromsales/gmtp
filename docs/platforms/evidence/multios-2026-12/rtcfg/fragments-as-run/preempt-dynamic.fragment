@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Non-RT baseline: preemption model chosen on the kernel command line
+# (preempt=full and preempt=lazy for the comparison runs; on x86 the
+# Linux 7.3 tree offers PREEMPT and PREEMPT_LAZY, not PREEMPT_VOLUNTARY).
+CONFIG_PREEMPT_DYNAMIC=y
+# CONFIG_PREEMPT_RT is not set

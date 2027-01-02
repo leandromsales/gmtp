@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# GMTP options common to every PREEMPT_RT validation build (issue #73).
+CONFIG_INET=y
+CONFIG_NETFILTER=y
+CONFIG_GMTP=y
+CONFIG_GMTP_INTER=y

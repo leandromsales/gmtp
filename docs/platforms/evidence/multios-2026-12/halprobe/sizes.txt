@@ -1,0 +1,10 @@
+CONFIG_PREEMPT_DYNAMIC=y 
+base: timer_list=40 spinlock_t=4 rwlock_t=8 work_struct=32 delayed_work=88 mutex=24 hrtimer=80 raw_spinlock_t=4 socket_lock_t=32 align_timer=8 align_spin=4 align_work=8
+CONFIG_PREEMPT_DYNAMIC=y CONFIG_PROVE_LOCKING=y CONFIG_DEBUG_SPINLOCK=y 
+lockdep: timer_list=80 spinlock_t=64 rwlock_t=64 work_struct=72 delayed_work=168 mutex=136 hrtimer=80 raw_spinlock_t=64 socket_lock_t=192 align_timer=8 align_spin=8 align_work=8
+CONFIG_PREEMPT_DYNAMIC=y CONFIG_PROVE_LOCKING=y CONFIG_DEBUG_SPINLOCK=y 
+rt-lockdep: timer_list=80 spinlock_t=64 rwlock_t=64 work_struct=72 delayed_work=168 mutex=136 hrtimer=80 raw_spinlock_t=64 socket_lock_t=192 align_timer=8 align_spin=8 align_work=8
+CONFIG_PREEMPT_DYNAMIC=y CONFIG_DEBUG_OBJECTS_TIMERS=y CONFIG_PROVE_LOCKING=y CONFIG_LOCK_STAT=y CONFIG_DEBUG_SPINLOCK=y 
+rt-worst: timer_list=88 spinlock_t=72 rwlock_t=72 work_struct=80 delayed_work=184 mutex=152 hrtimer=80 raw_spinlock_t=72 socket_lock_t=216 align_timer=8 align_spin=8 align_work=8
+CONFIG_PREEMPT_DYNAMIC=y 
+rt: timer_list=40 spinlock_t=4 rwlock_t=8 work_struct=32 delayed_work=88 mutex=24 hrtimer=80 raw_spinlock_t=4 socket_lock_t=32 align_timer=8 align_spin=4 align_work=8
