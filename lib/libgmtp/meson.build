@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: GPL-2.0-only OR Apache-2.0
 # Meson wrapper for libgmtp (#64). Prefer the CMake project for the
 # full install/pkg-config/export surface; this file builds the same
 # sources so Meson-based consumers can wrap the library.

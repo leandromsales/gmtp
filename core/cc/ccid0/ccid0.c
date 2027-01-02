@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
+/* SPDX-License-Identifier: GPL-2.0-only OR Apache-2.0 */
 /*
  * ccid0.c - CCID-0 (`legacy`) adapter around core/cc/mcc and core/cc/ucc
  * (docs/spec/congestion-control-ccid.md Section 5.1 and Section 2).

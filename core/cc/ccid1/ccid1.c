@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
+/* SPDX-License-Identifier: GPL-2.0-only OR Apache-2.0 */
 /*
  * ccid1.c - CCID-1 (`tfrc-sp`): TFRC (RFC 5348) with TFRC-SP loss rules
  * and limiting-receiver aggregation (#139, docs/spec/congestion-control-ccid.md

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: GPL-2.0-only OR Apache-2.0
 # Portable gmtp-relayd daemon and library (#65).
 #
 #   cmake -S relayd -B out/relayd && cmake --build out/relayd

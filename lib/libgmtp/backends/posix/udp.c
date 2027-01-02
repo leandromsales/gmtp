@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
+/* SPDX-License-Identifier: GPL-2.0-only OR Apache-2.0 */
 #ifndef _DEFAULT_SOURCE
 #define _DEFAULT_SOURCE
 #endif

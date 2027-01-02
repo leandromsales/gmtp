@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
+/* SPDX-License-Identifier: GPL-2.0-only OR Apache-2.0 */
 /*
  * relay.h - flow, client and reporter tables plus reporter election (#61).
  * Tables live in a gmtp_relay_store allocated through the HAL. Lock rank

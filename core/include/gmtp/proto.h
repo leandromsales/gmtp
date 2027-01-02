@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
+/* SPDX-License-Identifier: GPL-2.0-only OR Apache-2.0 */
 /*
  * proto.h - the single definition of the GMTP IP protocol numbers (ADR-0001
  * section 11 and hygiene rule R7). Every other portable file must use these

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
+/* SPDX-License-Identifier: GPL-2.0-only OR Apache-2.0 */
 #include "gmtp/core.h"
 
 void gmtp_core_object_sizes(struct gmtp_core_sizes *out)

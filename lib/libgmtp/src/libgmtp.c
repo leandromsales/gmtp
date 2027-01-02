@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
+/* SPDX-License-Identifier: GPL-2.0-only OR Apache-2.0 */
 /*
  * libgmtp.c - socket-like GMTP-over-UDP Profile 1 API (#64).
  */
