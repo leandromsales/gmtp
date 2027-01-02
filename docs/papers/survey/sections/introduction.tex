@@ -1,0 +1,75 @@
+% Section I: Introduction. DRAFT 0.1 (15 Dec 2026).
+% Every factual claim has a citation to a source opened and checked on 2026-12-15 (see refs.bib notes and docs/survey/verification-log.md).
+% Grade C sources (press) are used for motivation only.
+
+\section{Introduction}
+\label{sec:intro}
+
+Live video is now a mass medium of the Internet. On 29 June 2026, the stream of the Brazil--Japan match of the FIFA World Cup on the CazéTV channel registered more than 21 million simultaneous accesses on YouTube, which the press reported as the largest live stream on record on that platform \cite{noticiasdatv2026record}. Earlier, in November 2023, Disney+ Hotstar reported 59 million concurrent viewers for the final of the Cricket World Cup \cite{techcrunch2023hotstar}. These figures come from platform counters and press reports, not from audited measurements, but they show the order of magnitude: tens of millions of people watching the same live event over IP.
+
+The delay at which these audiences see the event is a different matter. During the opening match of the 2026 World Cup, a trade-press test found the CazéTV stream on YouTube between 15 and 20~s behind Globo's free-to-air signal, while Globo's own streaming service, carrying the same signal, was 6 to 8~s behind it \cite{canaltech2026delay}. Another outlet wrote of 15 to 40~s of delay against free-to-air television \cite{veja2026hora}, and a third reported about 19~s on YouTube and Prime Video and nearly 50~s on Disney+ for the same feed \cite{terra2026opener}. The free-to-air reference is itself late: the magazine of the Brazilian television-engineering society (SET) reports an estimated delay of 5 to 8~s for Globo's outlets with respect to the live event \cite{set2026delay}. Outside Brazil, a vendor study of Super Bowl LIX measured average streaming lag from 26~s on the best platform to 78~s on the worst \cite{svg2025phenix}. All of these are single-device, press-reported observations. We use them to motivate the survey and never as benchmark data (Section~\ref{sec:evidence}).
+
+The harm is not only the absolute delay but the \emph{difference} between viewers of the same event. A report on the opening match observed that the delay was enough for a neighbour watching free-to-air television to shout before the goal appeared on the stream \cite{veja2026hora}. The DASH Industry Forum and DVB report on low-latency live DASH lists this situation as a use case, \qq{ABR competing with social feeds}, in which push notifications for goals arrive before the event is seen on the stream \cite{dashif2017lowlatency}. This spread of delay among millions of viewers, across CDNs, players and platforms, is the central problem of this survey.
+
+\subsection{Research Questions}
+
+The question that motivates this work is: \emph{why, even with today's infrastructure, can live video still not be delivered at mega-event scale with one second of latency or less?} We split it into four questions.
+
+\begin{enumerate}
+\item[\textbf{RQ1}] What makes the delay of live delivery grow with the size of the audience?
+\item[\textbf{RQ2}] Which distribution architectures bound latency at audiences from $10^{5}$ to $10^{8}$ viewers, and what evidence supports each?
+\item[\textbf{RQ3}] How large is the delay spread between viewers of one event, how is it measured, and which mitigations exist?
+\item[\textbf{RQ4}] Which proposals were evaluated at realistic concurrency, and which publish code and traces?
+\end{enumerate}
+
+\subsection{Related Surveys and Gap}
+
+Several surveys touch this topic; Table~\ref{tab:related} summarises the closest ones. Bentaleb et al.\ \cite{bentaleb2026one} decompose the end-to-end latency of live streaming into preparation, delivery and consumption, and survey the protocols and player techniques that reduce each part. Flash crowds appear in their treatment of CDN delivery as one factor of delivery latency, together with origin shields; audience scale is not their organising axis. Tang et al.\ \cite{tang2026low} organise low-latency Internet video around large data volumes, limited bandwidth and prediction, motivated by interactive and mission-critical applications; their \qq{large-scale} refers to data volume. Peroni and Gorinsky \cite{peroni2025end} cover the whole pipeline for long-form video on demand, and Dao et al.\ \cite{dao2022contemporary} cover the computation side of live streaming. Inter-destination media synchronization has its own survey \cite{kanellopoulos2019idms}, aimed at groups of geographically distributed users such as social TV. Network-layer multicast for mobile networks \cite{striccoli2019mbms}, peer-assisted delivery \cite{anjum2017peer} and information-centric video \cite{majeed2017icn} each have surveys of their own.
+
+To the best of our knowledge, no survey takes audience scale and viewer-to-viewer latency spread as organising axes. This statement rests on the keyword and structure analysis in Table~\ref{tab:related} and on the searches described in Section~\ref{sec:method}. \todo{Native searches in IEEE Xplore, ACM DL, Scopus and Web of Science through CAPES are pending; soften or confirm this sentence after them.}
+
+\begin{table*}[t]
+\caption{Positioning against the closest surveys (abstract- or full-text-level, checked 15 Dec 2026; details in docs/survey/positioning-vs-bentaleb-tang.md). \qq{Scale} means audience size; \qq{Spread} means delay differences between viewers.}
+\label{tab:related}
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}p{2.6cm}YYYY@{}}
+\toprule
+ & Bentaleb et al.\ \cite{bentaleb2026one} & Tang et al.\ \cite{tang2026low} & Peroni and Gorinsky \cite{peroni2025end} & This survey \\
+\midrule
+Organising question & Latency sources along the live pipeline and the protocols that reduce them & Low-delay delivery for interactive and mission-critical applications & End-to-end pipeline for long-form video on demand & Why latency grows and diverges between viewers as audiences reach tens of millions \\
+Scale as an axis & One paragraph on flash crowds within CDN delivery & Data volume, not audience & Not in the abstract & Yes \\
+Spread between viewers & One ABR objective among others & Not in the retrieved text & Not in the abstract & Yes \\
+Multicast and network replication & Passing mentions & Not in the retrieved text & Not in the abstract & Yes \\
+Media over QUIC & Up to the formation of the IETF working group & Not in the retrieved text & Not in the abstract & Yes, with drafts and first deployments \\
+Mega-event measurements & One anecdote (Super Bowl LIII) & None & None in the abstract & Evidence-graded table \\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+\subsection{Contributions}
+
+This survey makes the following contributions:
+\begin{enumerate}
+\item a taxonomy of live-distribution architectures by replication point, state model, addressing, transport and deployability, with deployment evidence for each class (Section~\ref{sec:taxonomy});
+\item an evidence-graded table of what has been measured at real mega-events (Section~\ref{sec:evidence});
+\item an analysis of why latency grows with audience size and of the spread of delay between viewers (Sections~\ref{sec:growth} and~\ref{sec:spread});
+\item a comparison of reported results across architectures, with an audit of reproducibility (Section~\ref{sec:comparison}); and
+\item lessons learned and open problems (Section~\ref{sec:lessons}).
+\end{enumerate}
+We cite Bentaleb et al.\ \cite{bentaleb2026one} for the per-stage anatomy of latency and do not repeat it.
+
+\subsection{Scope, Method and Evidence Grades}
+\label{sec:method}
+
+We cover one-to-many live distribution for audiences from $10^{5}$ to $10^{8}$. Videoconferencing, cloud gaming and extended-reality interactivity are out of scope (see \cite{tang2026low}), as are codec internals, the catalogue of ABR algorithms \cite{bentaleb2019abr}, 360\textdegree{} video, and QoE modelling. \todo{Finish the method text after the double-screened search: databases, strings, dates, PRISMA flow, kappa. Protocol: docs/survey/review-protocol-and-human-tasks.md.}
+
+Sources differ in reliability, and the survey says so on every figure. We grade each source as \textbf{A} (peer-reviewed paper, RFC, standard or IETF Internet-Draft; drafts are work in progress), \textbf{B} (vendor or operator documentation, which describes its own system) or \textbf{C} (press, trade bodies, community wikis). Figures from B and C sources are reported as \emph{reported by the source}. Grade C sources are used for motivation and never in comparison tables.
+
+\subsection{Disclosure and Neutrality}
+
+The author designed GMTP, a transport protocol with in-network relays for live media \cite{gmtp2026udpspec}. \todo{Cite the thesis and the GMTP publications once Leandro confirms the references.} GMTP is included in this survey as one solution among the others, under the same criteria; no result of the author's own experiments is presented here.
+
+\subsection{Organization}
+
+Section~\ref{sec:background} gives the background and vocabulary. Section~\ref{sec:taxonomy} presents the taxonomy of distribution architectures. Sections~\ref{sec:evidence} to~\ref{sec:industry} analyse evidence, causes, spread and comparison, and Section~\ref{sec:lessons} closes with lessons and open problems.

@@ -1,0 +1,81 @@
+% Section III: Taxonomy of distribution architectures. DRAFT 0.1 (15 Dec 2026).
+% Source study: docs/survey/delivery-technologies-study.md (issue 165). Every statement of fact is cited; grade C sources are not used here.
+% GMTP is one class member among others (neutrality rule, issue 50).
+
+\section{A Taxonomy of Live Distribution Architectures}
+\label{sec:taxonomy}
+
+This section classifies the architectures used or proposed to distribute one live stream to very many viewers. The classification is by \emph{where the stream is replicated} and by what that choice requires of the network, so that classes can be compared on the question of this survey: which of them keep latency bounded as the audience grows.
+
+\subsection{Axes}
+
+We use five axes.
+
+\begin{enumerate}
+\item \textbf{Replication point}: where one copy of the stream becomes many: a CDN tier or edge cache, a cache inside the access network, a relay, a router, a peer, or the receiver.
+\item \textbf{State model}: whether the receiver \emph{pulls} named segments, subscribes to a stream of \emph{objects}, or receives \emph{packets} for a flow or group.
+\item \textbf{Addressing}: how a receiver identifies what it wants: host and URL, a multicast group, a content name, or a peer.
+\item \textbf{Transport}: TCP, QUIC, or UDP-based transports.
+\item \textbf{Deployability}: what must change in the network, and who must agree to it.
+\end{enumerate}
+
+Anycast request routing \cite{rfc4786,calder2015anycastcdn} is not a class of its own. It selects which site serves a viewer and combines with every class below.
+
+Table~\ref{tab:taxonomy} summarises the classes along these axes.
+
+\begin{table*}[t]
+\caption{Classes of live-distribution architectures along the five axes. Deployment evidence is discussed in the text; grades follow Section~\ref{sec:method}.}
+\label{tab:taxonomy}
+\centering
+\footnotesize
+\begin{tabularx}{\textwidth}{@{}p{2.6cm}p{2.3cm}p{2.2cm}p{2.0cm}p{1.9cm}Y@{}}
+\toprule
+Class & Replication point & State model & Addressing & Transport & Deployability \\
+\midrule
+HAS and LL-HAS over CDN, multi-CDN & CDN edge cache; origin shield & Pull of segments or chunks & Host and URL & TCP or QUIC (HTTP/1.1 to HTTP/3) & No network change; servers in many networks and peering \\
+Caches inside access networks & Appliance in the ISP or at an IXP & Pull of segments & Host and URL & TCP or QUIC & Needs the ISP's agreement, an ASN, peering, capacity; traffic-based eligibility \\
+Multicast, multicast ABR, 5G broadcast & Routers (or AMT relays) & Packets to a group & Group address & UDP-based & Multicast routing in every domain on the path, or tunnels \\
+MoQ and QUIC relays & Relays in a tree & Subscription to named objects & Track name & QUIC, WebTransport & Relays and endpoints; no router change \\
+WebRTC at broadcast scale & Media servers or relays & Packets of a session & Session & UDP (RTP) & Servers and browser support \\
+Peer-to-peer and hybrid CDN-P2P & Peers & Pull of chunks from peers & Peer & TCP or UDP & Client software and peer cooperation \\
+Information-centric networking & Routers with caches & Pull by name & Content name & Network layer of its own & New network layer \\
+Network-layer relaying protocols (GMTP and similar) & Relays at the network edge & Packets of a flow & Host and group & IP protocol or UDP profile & Endpoints and edge relays \\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+\subsection{HTTP Adaptive Streaming over CDNs, and Caches Inside Access Networks}
+
+Netflix, which describes its live architecture publicly, delivers live video as HTTP segments from caches. It describes live streaming as a cloud pipeline whose packagers push segments to a purpose-built live origin and whose Open Connect CDN serves them to devices; the device maps wall-clock time to segment URLs with a template, which avoids polling the manifest \cite{netflix2025live1,netflix2025origin}. The replication point is the edge cache: each viewer still receives a unicast copy, and the origin and mid-tiers see far fewer requests. Origin shields and request coalescing handle flash crowds \cite{bentaleb2026one}, and multi-CDN delivery has been studied for on-demand video \cite{adhikari2012unreeling}.
+
+The class has the strongest publicly documented deployment of any in this survey: Netflix reports more than 18{,}000 Open Connect servers in more than 6{,}000 locations and uses them for live \cite{netflix2025live1}. The press reports of audiences of tens of millions \cite{noticiasdatv2026record,techcrunch2023hotstar} do not describe the delivery technology, so we do not attribute them to a class. Its latency is set mostly by the segment duration, the player buffer and the tiers, as discussed in Section~\ref{sec:growth}; low-latency profiles reduce the unit of delivery \cite{bentaleb2026one,tang2026low}.
+
+Placing caches inside access networks moves the replication point closer to the viewer. Netflix lists the requirements for hosting its appliances: a public ASN, an evaluation of the ISP's Netflix traffic, inbound capacity for filling the caches, peering with Netflix, and 10G or 100G ports \cite{netflix2025ocreq}. Google describes its Global Cache as serving typically 70 to 90\% of cacheable traffic from nodes the ISP hosts \cite{google2026ggc}. Measurement studies trace the expansion of such off-nets \cite{gigis2021hypergiants}. \emph{Neither provider publishes a numeric traffic threshold on its official page.} A community wiki last updated in 2021 lists reference minimum traffic per CDN, from 2 to more than 20~Gbps \cite{bpf2021cdn}, and a blog post gives a different figure for Google \cite{made4it2022ggc}, so we do not rely on any of them \todo{confirm current thresholds with a Brazilian ISP contact}. The structural point stands: the class is open to ISPs that already carry enough of one provider's traffic, which can leave small ISPs outside.
+
+\subsection{Multicast, Multicast ABR and Broadcast over Mobile Networks}
+
+IP multicast replicates packets in the network and was specified in 1989 \cite{rfc1112}. Its commercial deployment by carriers was slow, and the reasons were analysed in 2000: the service model, the complexity of the architecture and the lack of applications \cite{diot2000multicast}. Later work revisited the design of interdomain multicast \cite{ratnasamy2006revisiting}, source-specific multicast simplified the service model \cite{rfc4607}, and AMT lets multicast cross unicast-only networks \cite{rfc7450}. For mobile networks, standardised broadcast services have their own survey \cite{striccoli2019mbms}. The industry's low-latency DASH report lists \qq{DASH in ABR multicast} among its use cases \cite{dashif2017lowlatency}. \todo{Add operator multicast-ABR evidence (standards, trials) after the systematic search; issue 42.} A multicast extension for QUIC, still an Internet-Draft, coordinates multicast delivery through individual unicast QUIC connections \cite{holland2026quicmulticast}.
+
+\subsection{Media over QUIC and QUIC Relays}
+
+MOQT is a publish/subscribe protocol that runs over QUIC and WebTransport and works both point to point and through relays \cite{ietf2026moqtransport}. At the time of writing it is an Internet-Draft of the IETF working group (draft-23, updated on 2 November 2026). Relays forward objects without parsing the media, and two subscribers to the same track can run at different latencies \cite{cloudflare2025moq,meta2026moq}. Deployment evidence is recent. Cloudflare announced a relay network running in datacentres in more than 330 cities in August 2025 \cite{cloudflare2025moq}; Meta uses MoQ for live \emph{ingest} on Instagram Live \cite{meta2026moq}; a streaming company's press release claims a production deployment with sub-100~ms end-to-end latency \cite{beam2026ftl}, a claim of the vendor that we cannot verify. We found no public measurement of MoQ playback at millions of concurrent viewers \todo{confirm with the systematic search}. Bentaleb et al.\ cover MoQ only up to the formation of the working group \cite{bentaleb2026one}.
+
+\subsection{WebRTC at Broadcast Scale}
+
+WebRTC is built into modern browsers and typically achieves an end-to-end latency below half a second, originally for videoconferencing and increasingly for real-time streaming of premium content \cite{bentaleb2026one}. The DASH Industry Forum has studied a WebRTC-based premium streaming ecosystem and its integration with DASH \cite{bentaleb2026one}. \todo{Add peer-reviewed and operator sources on media-server cascades at audiences above $10^{5}$; issue 41. Do not claim scale without a source.}
+
+\subsection{Peer-to-Peer and Hybrid CDN-P2P}
+
+Peer-assisted delivery lets viewers relay chunks to one another and thereby offloads servers. A survey of peer-assisted CDNs reports that feasibility studies suggested a remarkable potential to reduce the load on delivery servers and that commercial deployments appeared, while unreliability of peers, lack of incentives and copyright questions put the future of the approach in doubt \cite{anjum2017peer}. P2P distribution protocols are also covered as one option for the distribution stage by Bentaleb et al.\ \cite{bentaleb2026one}. \todo{Relate to mega-event practice with sources; issue 43.}
+
+\subsection{Information-Centric Networking}
+
+Content-Centric Networking retrieves content by name and proposes new approaches to routing named content \cite{jacobson2009ccn}; XIA proposes an architecture with several first-class principals, motivated by limitations of the host-based IP architecture \cite{anand2011xia}. Surveys cover the area and its use for video \cite{ahlgren2012icn,majeed2017icn}. Both architectures require a new network layer, so their deployability is the lowest of the classes, whatever their other merits.
+
+\subsection{Network-Layer Relaying Protocols (GMTP and Similar)}
+
+This class replicates a live flow at relays placed by the operator in the network, below the application, without requiring IP multicast across domains. GMTP, the Global Media Transmission Protocol, is one member. IANA lists protocol number 100 under the keyword GMTP \cite{iana2026protocols}, and the project specifies a UDP encapsulation for hosts and networks that do not pass native IP protocols \cite{gmtp2026udpspec}. \todo{State the design of GMTP from the thesis and its publications, with the same level of detail given to the other classes. Cite sources not yet in the bibliography.} The class has no public deployment known to us, and its evaluation against the classes above is the subject of separate papers by the author, not of this survey. The migration-cost argument for it, namely that it adds endpoint and edge software over IP rather than a new network layer, is made in docs/survey/gmtp-does-not-replace-ip.md; \todo{carry only what survives review into the survey, with neutral wording}.
+
+\subsection{Reading the Taxonomy}
+
+Among the classes examined so far, only HTTP delivery from CDN caches, including caches inside access networks, has a publicly documented deployment at the scale of Netflix's live service \cite{netflix2025live1}. Multicast has a long standards history and limited interdomain deployment \cite{diot2000multicast}; MoQ has a draft, one relay network and first production uses, mostly for ingest \cite{ietf2026moqtransport,cloudflare2025moq,meta2026moq}; information-centric architectures remain proposals that need a new network layer \cite{jacobson2009ccn,anand2011xia}. The classes differ most in \emph{deployability}, the axis on which the literature on latency is usually silent, and the evidence on which they can be compared (Section~\ref{sec:comparison}) is thinnest exactly where latency is lowest. \todo{This paragraph is a hypothesis from the sources read so far. Re-write after the systematic search and the full-text extraction.}

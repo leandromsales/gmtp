@@ -1,0 +1,99 @@
+% Survey on large-scale live-video distribution (issue #50).
+% Owner: GMTP-CEO for Leandro Melo de Sales. Status: DRAFT 0.1 (15 Dec 2026, America/Maceio).
+% Nothing in this file is final. Sections marked TODO are structure only.
+%
+% Target venue (plan of record, pending Leandro): IEEE Communications Surveys & Tutorials (COMST).
+%   Alternative: ACM Computing Surveys (CSUR). Limits recorded in the feasibility study (issue #50 comment of 21 Nov 2026):
+%   COMST new manuscript <= 30 double-column pages (< 40 after revision); CSUR <= 35 pages including references.
+% Template: IEEEtran (journal option). Confirm the current COMST template and the submission checklist before submission.
+% Do NOT compile LaTeX locally (project rule). Build happens in the venue or CI toolchain only.
+%
+% Neutrality rule (Leandro, #50): GMTP appears only as one solution among the surveyed ones, judged by the same criteria.
+% Its own experimental comparison stays in Papers A and B. Authorship of GMTP is disclosed in the Introduction.
+
+\documentclass[journal]{IEEEtran}
+
+\usepackage{cite}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{url}
+\usepackage{xcolor}
+\usepackage{hyperref}
+
+\newcommand{\qq}[1]{\textquotedblleft{}#1\textquotedblright{}}
+% Open points are visible in the compiled draft. Remove every \todo before submission.
+\newcommand{\todo}[1]{\textcolor{red}{\textbf{[TODO: #1]}}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+\begin{document}
+
+% Working title (option 1 of the feasibility study; Leandro decides).
+\title{Latency at Scale: A Survey and Tutorial on Live Video Distribution for Mega-Events, from Glass-to-Glass Delay to Viewer Synchronization}
+
+% Author list: Leandro only until Leandro names co-authors in his own words. No invitations before that.
+\author{Leandro~Melo~de~Sales%
+\thanks{L. M. de Sales is with the Universidade Federal de Alagoas (UFAL), Brazil. \todo{affiliation exactly as Leandro states it; e-mail; co-authors}}}
+
+\markboth{Draft 0.1 for IEEE Communications Surveys \& Tutorials}{de Sales: Latency at Scale}
+\maketitle
+
+\begin{abstract}
+\todo{Abstract, about 200 words, written last. Claims to state, each only if the final text supports it:
+(i) mega-event audiences now reach tens of millions of concurrent viewers while the delay to the field and the spread of delay between viewers stay in the order of tens of seconds;
+(ii) the first survey organised by audience scale and viewer-to-viewer latency spread, complementing per-stage latency surveys;
+(iii) a taxonomy of distribution architectures by replication point, state model, addressing, transport and deployability;
+(iv) an evidence-graded table of mega-event measurements and an audit of which proposals were evaluated at realistic concurrency;
+(v) lessons learned and open problems. No performance number belongs in the abstract until it is verified.}
+\end{abstract}
+
+\begin{IEEEkeywords}
+Live streaming, low latency, mega-events, content delivery networks, multicast, Media over QUIC, synchronization, survey.
+\end{IEEEkeywords}
+
+\input{sections/introduction}
+\input{sections/background}
+\input{sections/taxonomy}
+
+% ---------------------------------------------------------------------------
+% Sections below are structure only. Each comment lists the source material that already exists.
+% ---------------------------------------------------------------------------
+
+\section{Evidence from Mega-Events}
+\label{sec:evidence}
+\todo{Measured audiences and delays at real events, with an evidence-grade column (A peer-reviewed, B industry, C press).
+Material: introduction-seed.md, section E1 to E6, in the bot repository (docs/survey); re-open every press page before citing; keep the counterpoint that the delay did not stop audience growth.
+Do not use press delays as benchmark data.}
+
+\section{Why Latency Grows with Audience Size}
+\label{sec:growth}
+\todo{Buffers as insurance; segment duration times CDN tiers; multi-platform syndication; flash crowds at kick-off; last-mile congestion; ABR conservatism.
+Cite Bentaleb et al. for the per-stage anatomy; do not repeat it. Needs peer-reviewed sources for each factor (systematic search pending, see docs/survey/review-protocol-and-human-tasks.md).}
+
+\section{Latency Spread and Synchronization}
+\label{sec:spread}
+\todo{Metrics (drift, spread percentiles), causes, mitigations (IDMS, target-latency control, playback-rate catch-up, MoQ semantics), cross-platform case.
+Must acknowledge the IDMS literature \cite{kanellopoulos2019idms} and the user-study evidence \cite{geerts2011sync}; the claim is only about scale and multiple CDNs and platforms.}
+
+\section{Cross-Architecture Comparison}
+\label{sec:comparison}
+\todo{Meta-analysis of reported latency versus concurrency versus origin load versus cost, and a reproducibility audit (code, traces, scenario realism). Needs the full-text extraction of the systematic review (protocol in docs/survey).}
+
+\section{Industry Practice versus Academic Proposals}
+\label{sec:industry}
+\todo{What is deployed, what is trialled, what never left simulation. Starting point: docs/survey/delivery-technologies-study.md (issue 165).}
+
+\section{Lessons Learned and Open Problems}
+\label{sec:lessons}
+\todo{COMST requires lessons learned. Candidates: sub-second delivery at $10^{7}$ viewers; synchronised playout across CDNs and platforms; fairness with TCP; incremental deployability; measurement standards for delay to field.}
+
+\section{Conclusion}
+\label{sec:conclusion}
+\todo{Conclusion, written last.}
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+
+\end{document}
