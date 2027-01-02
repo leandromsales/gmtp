@@ -1,6 +1,6 @@
 # Multi-OS evidence snapshot (2 December 2026)
 
-This folder keeps the small, reproducible part of the multi-OS working directory of the former GMTP-CTO bot (`/workspace/gmtp-cto/multios-work`). That folder was archived on 2 January 2027 and its loose files were reviewed on the same day. The files here support [docs/platforms/linux-rt.md](https://github.com/leandromsales/gmtp/blob/main/docs/platforms/linux-rt.md), issue [#173](https://github.com/leandromsales/gmtp/issues/173) (PREEMPT_RT follow-up) and issue [#172](https://github.com/leandromsales/gmtp/issues/172) (multi-host test).
+This folder keeps the small, reproducible part of the multi-OS working directory of the former GMTP-CTO bot (`/workspace/gmtp-cto/multios-work`). That folder was archived on 2 January 2027 and its loose files were reviewed on the same day. The files here support [docs/platforms/linux-rt.md](../../linux-rt.md), issue [#173](https://github.com/leandromsales/gmtp/issues/173) (PREEMPT_RT follow-up) and issue [#172](https://github.com/leandromsales/gmtp/issues/172) (multi-host test).
 
 The runs are from 2 December 2026 (America/Maceio), on Linux 7.3.0-rc5 (`linux/host/linux-net-next-latest`, net-next `45ad84d2800e`, plus the GMTP patches), under QEMU TCG. They are raw evidence of that day. Where a file here differs from the version committed later under [`os/linux/rt/`](https://github.com/leandromsales/gmtp/tree/main/os/linux/rt), the committed version is the maintained one; the copy here is the earlier state that was actually run.
 

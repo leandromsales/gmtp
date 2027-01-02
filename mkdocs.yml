@@ -40,6 +40,15 @@ exclude_docs: |
   related/
   related-work-ccn/
   setup-instructions/
+  platforms/evidence/multios-2026-12/README.md
+  platforms/evidence/multios-2026-12/qemu-runs/ci-interop-direct-summary.md
+  platforms/evidence/multios-2026-12/qemu-runs/ci-summary.md
+  platforms/evidence/multios-2026-12/rt-runs/K1-run2/t1-relay-off-c1-summary.md
+  platforms/evidence/multios-2026-12/rt-runs/K1-run2/t1-relay-on-c2-summary.md
+  platforms/evidence/multios-2026-12/rt-runs/K1/t1-relay-off-c1-summary.md
+  platforms/evidence/multios-2026-12/rt-runs/K1/t1-relay-on-c2-summary.md
+  platforms/evidence/multios-2026-12/rt-runs/K2/t1-relay-off-c1-summary.md
+  platforms/evidence/multios-2026-12/rt-runs/K2/t1-relay-on-c2-summary.md
   requirements.txt
   constraints.txt
 

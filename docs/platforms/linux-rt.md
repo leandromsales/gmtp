@@ -289,7 +289,7 @@ Merged and compared with `olddefconfig` on `45ad84d2800e`; every option of the f
 
 `.github/workflows/rt.yml` builds K1 (cached by tree, GMTP and fragment hashes), boots it with KVM on a GitHub-hosted runner, runs `validate.sh` (1 trial per scenario, 30 s cyclictest smoke test) and fails on any unlisted report. It has not run on GitHub yet; the KVM step follows the GitHub runner documentation cited in section 7 and is untested here.
 
-The raw logs, pcaps and build trees of the 2 December 2026 runs, and the small summaries, size tables and as-run configurations recovered from the former GMTP-CTO working folder, are indexed in [os/linux/rt/results/multios-2026-12/README.md](https://github.com/leandromsales/gmtp/blob/main/os/linux/rt/results/multios-2026-12/README.md).
+The raw logs, pcaps and build trees of the 2 December 2026 runs, and the small summaries, size tables and as-run configurations recovered from the former GMTP-CTO working folder, are indexed in [evidence/multios-2026-12/README.md](evidence/multios-2026-12/README.md).
 
 The pre-registered items of the method that this first fill does not yet include (diffconfig reports, `host.json`, `seed.txt`, the 10-run latency protocol of section 6, and measured CI run times) remain open; they belong in a later update of this section.
 
