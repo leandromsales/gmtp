@@ -23,7 +23,10 @@ It makes **no claims regarding adaptive congestion control or pluggable CCIDs** 
 ## Building
 Do **not** compile LaTeX manually on the bot box; let repository CI or LaTeX Workshop compile `main.tex`.
 
-## Remaining `\todo` Items (Author Action Before Submission)
-1. Confirm final title, author list, affiliations, and artifact release plan (for camera-ready).
-2. Decide whether to include a full 100-trial post-fix W-VM re-run or keep the 30-trial/condition stress reproduction in Section 4.5.
-3. Verify compiled page count in CI PDF artifact (must be $\le 6$ pages body + $\le 1$ page references) and remove `\todo` highlights before uploading to HotCRP.
+## Camera-Ready Metadata (Omitted from `main.tex` for Double-Blind Review)
+- **Author:** Leandro Melo de Sales (Universidade Federal de Alagoas — UFAL)
+- **W-VM Verification Decision (2027-01-02):** Retain the 30-trial/condition controlled post-fix stress reproduction in Section 4.5 (no additional 100-trial W-VM re-run required for submission).
+
+## Pre-Upload Checklist (HotCRP)
+1. Verify compiled page count from CI / LaTeX Workshop PDF (must be $\le 6$ pages body + $\le 1$ page references).
+2. Confirm final paper title and camera-ready artifact release URL before camera-ready upload (if accepted).

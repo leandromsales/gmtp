@@ -378,7 +378,6 @@ Evaluating adaptive CCIDs on top of cooperative relays is essential future work.
 \paragraph{Simulator fidelity vs.\ real-kernel execution.}
 Campaigns A1, A2, B1, and W-A run inside ns-3 DCE 1.11 on Linux 5.10.47, which executes real kernel C code but abstracts NIC DMA, hardware interrupts, and SMP contention.
 Campaign W-VM partially mitigates this threat on four real Linux \texttt{net-next} 7.3 QEMU/KVM guests---and indeed revealed two SMP locking bugs invisible in DCE---but large-scale ($>100$ receiver) multi-host testbed evaluation remains future work.
-\todo{Decide before camera-ready whether to include a full 100-trial post-fix W-VM re-run or retain the 30-trial/condition controlled stress verification reported in Section~\ref{sec:eval-wvm}.}
 
 \paragraph{Constant-bitrate synthetic media.}
 Our workloads generate constant-bitrate live streams rather than variable-bitrate (VBR) or adaptive-bitrate (ABR) encoded video.
@@ -396,7 +395,6 @@ We presented a controlled three-arm ablation of in-kernel, on-path relay coopera
 Across shared bottlenecks (A1), five-level binary trees up to 310 receivers (A2), and a 27-PoP G\'EANT topology up to 200 receivers (B1), relay cooperation alone sustains full media goodput and near-perfect playback continuity ($\text{IC} \ge 0.993$), slashes 95th-percentile delay by $52.7\times$--$97.2\times$ relative to TCP CUBIC, reduces origin connections by up to $33.5\times$, leaves $+\SI{18.76}{Mbit/s}$ more capacity for coexisting TCP flows, and cuts bottleneck control traffic by up to $8{,}100\times$.
 The simultaneous collapse of the identical non-cooperative GMTP stack proves that these gains arise from transport-layer relay cooperation rather than transport-header differences or rate control.
 Finally, real-kernel VM validation demonstrated that softirq lock discipline in relay join and reset paths is critical for flash-crowd reliability.
-\todo{Confirm final paper title, author list, affiliations, and artifact release URL prior to camera-ready submission.}
 
 \bibliographystyle{ACM-Reference-Format}
 \bibliography{refs}
