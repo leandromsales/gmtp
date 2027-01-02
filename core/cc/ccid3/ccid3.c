@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
+/* SPDX-License-Identifier: GPL-2.0-only OR Apache-2.0 */
 /*
  * ccid3.c - CCID-3 (`bbr`): BBR (draft-ietf-ccwg-bbr-07) in the rate
  * domain with multicast-safe probing (#141, docs/spec/

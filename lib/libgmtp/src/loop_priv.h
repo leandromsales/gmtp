@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
+/* SPDX-License-Identifier: GPL-2.0-only OR Apache-2.0 */
 #ifndef GMTP_LOOP_PRIV_H
 #define GMTP_LOOP_PRIV_H
 
@@ -11,5 +11,6 @@ void gmtp_loop_release(gmtp_loop *loop);
 
 intptr_t gmtp_socket_os_handle(const gmtp_socket *s);
 void gmtp_socket_on_readable(gmtp_socket *s);
+void gmtp_socket_on_timer(gmtp_socket *s);
 
 #endif

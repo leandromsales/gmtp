@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
+/* SPDX-License-Identifier: GPL-2.0-only OR Apache-2.0 */
 #include "gmtp/relay.h"
 
 static void store_lock(struct gmtp_relay_store *s)

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
+/* SPDX-License-Identifier: GPL-2.0-only OR Apache-2.0 */
 /*
  * gmtp_udp.h - GMTP-over-UDP Profile 1 shim (docs/spec/gmtp-over-udp.md,
  * issue #62, extracted as the portable framing of #61).

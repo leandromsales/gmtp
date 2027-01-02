@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
+/* SPDX-License-Identifier: GPL-2.0-only OR Apache-2.0 */
 /*
  * gmtp_udp.c - GMTP-over-UDP shim and receive procedure (spec sections 4
  * and 5.4). Rule ids match the golden vectors in

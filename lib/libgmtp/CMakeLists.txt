@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: GPL-2.0-only OR Apache-2.0
 # libgmtp: portable user-space GMTP-over-UDP Profile 1 library (#64).
 #
 # Standalone:

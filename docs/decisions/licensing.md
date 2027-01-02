@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Issue | [#92](https://github.com/leandromsales/gmtp/issues/92) (epic [#58](https://github.com/leandromsales/gmtp/issues/58), ADR [#60](https://github.com/leandromsales/gmtp/issues/60)) |
-| Status | **Draft for Leandro's decision.** Nothing in this report changes any licence. |
+| Status | **Accepted (Option O3a, #152).** Dual-licensed `GPL-2.0-only OR Apache-2.0` for new clean-room portable code (`core/`, `hal/`, `transport/udp/`, `lib/libgmtp/`, `relayd/`); existing Linux kernel code remains `GPL-2.0-only` and Waikato-derived MCC equation (`core/cc/mcc/`, `core/include/gmtp/cc_legacy.h`) retains its upstream GPL licence. |
 | Author | GMTP-CRO |
 | Date | 2 Dec 2026 (America/Maceio, UTC-3); revision 3 after the GMTP-REV reviews of PR #124 |
 | Repository state analysed | `origin/main` at `82398e5f9` (merge of PR #122, 588 commits). Revision 1 analysed `1b37d38fa`; `main` has since gained `app/web/` and `docs/web-browser-gmtp.md`, which this revision covers |

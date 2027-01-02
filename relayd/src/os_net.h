@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
+/* SPDX-License-Identifier: GPL-2.0-only OR Apache-2.0 */
 /* Internal portable socket backend (POSIX or Winsock2). */
 #ifndef RELAYD_OS_NET_H
 #define RELAYD_OS_NET_H

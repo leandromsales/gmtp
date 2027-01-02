@@ -506,8 +506,24 @@ def run_trial(cfg: dict) -> dict:
         cpu0 = (0.0, 0.0)
         if arm.get("kind") == "gmtp":
             rlog = cfg["outdir"] / "relayd.log"
+            # The relay negotiates the CCID on both legs (upstream to the
+            # sender, downstream to the receivers). Its built-in default
+            # prefers CCID-0 on both, so without this file every GMTP arm
+            # silently ran CCID-0 (found 15 Dec 2026, #143).
+            rconf = cfg["outdir"] / "relayd.conf"
+            ccid_s = str(int(arm["ccid"]))
+            ecn_s = {0: "off", 1: "classic", 2: "l4s"}[int(arm.get("ecn") or 0)]
+            rconf.write_text(
+                "listen 0.0.0.0:61230\n"
+                f"metrics 127.0.0.1:{METRICS_PORT}\n"
+                "log-level info\n"
+                f"cc.up.prefer {ccid_s}\n"
+                f"cc.down.prefer {ccid_s}\n"
+                f"cc.ecn {ecn_s}\n"
+            )
             rp = tr.start(
                 topo["rly"], str(tr.bins["relayd"]),
+                "--config", str(rconf),
                 "--listen", "0.0.0.0:61230",
                 "--metrics", f"127.0.0.1:{METRICS_PORT}",
                 "--log-level", "info",
@@ -693,6 +709,19 @@ def run_trial(cfg: dict) -> dict:
             elif (compete or {}).get("cc") == "bbr":
                 result["jain_vs_bbr"] = j
             result["compete_goodput_bps"] = tcp_g
+        # Guard (#143, 15 Dec 2026): a GMTP arm whose CC leg never confirmed
+        # the requested CCID ran CCID-0 behaviour. Such a trial must never
+        # vote, so it is marked failed with an explicit reason instead of
+        # being reported under the requested CCID's label.
+        if arm.get("kind") == "gmtp" and not result.get("skipped"):
+            req = int(arm.get("ccid") or 0)
+            neg = result.get("ccid_negotiated")
+            if req != 0 and neg != req:
+                result["ccid_inactive"] = True
+                result["error"] = (
+                    f"CCID-{req} requested but CCID {neg} reported active "
+                    "(CC leg never confirmed; see #143)"
+                )
         # glass-to-glass is the one-way latency (same-host CLOCK_MONOTONIC)
         if recv.get("latency_us"):
             result["glass_to_glass_us"] = recv["latency_us"]

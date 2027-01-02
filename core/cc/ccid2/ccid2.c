@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
+/* SPDX-License-Identifier: GPL-2.0-only OR Apache-2.0 */
 /*
  * ccid2.c - CCID-2 (`cubic`): CUBIC (RFC 9438) in the rate domain with
  * HyStart++ (RFC 9406) slow-start exit (#140, docs/spec/

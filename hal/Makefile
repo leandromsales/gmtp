@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: GPL-2.0-only OR Apache-2.0
 #
 # Checks for the GMTP HAL contract (ADR-0001, docs/architecture/multi-os.md).
 #

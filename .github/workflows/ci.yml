@@ -42,7 +42,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install actionlint 1.7.7
         run: |
           curl -sSfL -o /tmp/al.tgz https://github.com/rhysd/actionlint/releases/download/v1.7.7/actionlint_1.7.7_linux_amd64.tar.gz
@@ -62,7 +62,7 @@ jobs:
         cc: [gcc, clang]
         san: [none, "address,undefined", thread]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Configure
         run: |
           args=(-DCMAKE_C_COMPILER=${{ matrix.cc }})
@@ -76,10 +76,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install cross toolchains
         run: |
-          sudo apt-get update
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources || true; sudo apt-get -o Acquire::Retries=3 update
           sudo apt-get install -y --no-install-recommends qemu-user-static \
             gcc-i686-linux-gnu libc6-dev-i386-cross \
             gcc-aarch64-linux-gnu libc6-dev-arm64-cross \
@@ -99,7 +99,7 @@ jobs:
       # aux.c in the vendored kernel history), so check out only what is needed.
       # git refuses the path on Windows (core.protectNTFS) even when it is not
       # checked out, so relax that check for this checkout only.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         env:
           GIT_CONFIG_COUNT: "1"
           GIT_CONFIG_KEY_0: core.protectNTFS
@@ -138,7 +138,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: cmake -S tests -B out/tests -DGMTP_SANITIZE=address,undefined
       - run: cmake --build out/tests -j"$(sysctl -n hw.ncpu)"
       - run: ctest --test-dir out/tests --output-on-failure
@@ -151,7 +151,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: vmactions/freebsd-vm@v1
         with:
           release: "14.2"
@@ -167,7 +167,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Android NDK arm64-v8a (compile only, no device)
         run: |
           cmake -S tests -B out/android \
@@ -175,7 +175,7 @@ jobs:
             -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=24
           cmake --build out/android -j"$(nproc)"
       - name: Install arm-none-eabi
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi libnewlib-arm-none-eabi
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources || true; sudo apt-get -o Acquire::Retries=3 update && sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi libnewlib-arm-none-eabi
       - name: Freestanding wire codec (Cortex-M4)
         run: |
           arm-none-eabi-gcc -std=c11 -Os -Wall -Wextra -Werror -ffreestanding \
@@ -217,7 +217,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: make -C hal check
         run: |
           if [ ! -f hal/Makefile ]; then
@@ -231,10 +231,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Fuzz
         run: OUT="$PWD/out/fuzz" bash tests/scripts/run-fuzz.sh ${{ github.event_name == 'pull_request' && '120' || '600' }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: fuzz-crashes
@@ -246,7 +246,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: OUT="$PWD/out/coverage-run" bash tests/scripts/coverage.sh 90
 
   kernel:
@@ -262,15 +262,15 @@ jobs:
           - { arch: arm64, target: gmtp, name: defconfig, fragment: "" }
           - { arch: i386, target: gmtp, name: defconfig, fragment: "" }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install kernel build dependencies
         run: |
-          sudo apt-get update
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources || true; sudo apt-get -o Acquire::Retries=3 update
           sudo apt-get install -y --no-install-recommends flex bison bc libelf-dev libssl-dev cpio dwarves
           [ "${{ matrix.arch }}" = arm64 ] && sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu
           true
       - name: Restore pinned kernel tree
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: linux/host/linux-net-next-latest
           key: host-tree-${{ hashFiles('linux/checkout-trees.sh', 'linux/patches/host-linux-net-next-latest/**') }}
@@ -289,7 +289,7 @@ jobs:
             tail -n 80 out/k/gmtp-warnings.txt 2>/dev/null || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: matrix.target == 'bzImage'
         with:
           name: bzImage-${{ matrix.name }}
@@ -303,10 +303,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install GStreamer development packages
         run: |
-          sudo apt-get update
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources || true; sudo apt-get -o Acquire::Retries=3 update
           sudo apt-get install -y --no-install-recommends build-essential autoconf automake libtool pkg-config meson ninja-build \
             libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-tools gstreamer1.0-plugins-base
       - name: Autotools build (warnings are errors)
@@ -325,7 +325,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install GStreamer and Meson
         run: brew install meson ninja pkg-config gstreamer
       - name: Meson build and tests
@@ -341,7 +341,7 @@ jobs:
     steps:
       # The full tree contains files with reserved Windows names, so check
       # out only what the plugin and libgmtp need (same pattern as tests-windows).
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         env:
           GIT_CONFIG_COUNT: "1"
           GIT_CONFIG_KEY_0: core.protectNTFS
@@ -415,7 +415,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: vmactions/freebsd-vm@v1
         with:
           release: "14.2"
@@ -442,14 +442,14 @@ jobs:
           # Known relay loss (PR #57 follow-ups): reported, not gating.
           - { relay: "on", clients: 2, allow_fail: "--allow-fail" }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           name: bzImage-ipproto-100
           path: out/k
       - name: Install QEMU and GStreamer
         run: |
-          sudo apt-get update
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources || true; sudo apt-get -o Acquire::Retries=3 update
           sudo apt-get install -y --no-install-recommends qemu-system-x86 busybox-static cpio ffmpeg file \
             build-essential autoconf automake libtool pkg-config libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
             gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
@@ -471,7 +471,7 @@ jobs:
         run: |
           [ -f out/interop/run/summary.md ] || exit 0
           gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file out/interop/run/summary.md
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: interop-relay-${{ matrix.relay }}-c${{ matrix.clients }}
