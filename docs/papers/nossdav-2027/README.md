@@ -25,7 +25,7 @@ Do **not** compile LaTeX manually on the bot box; let repository CI or LaTeX Wor
 
 ## Camera-Ready Metadata (Omitted from `main.tex` for Double-Blind Review)
 - **Author:** Leandro Melo de Sales (Universidade Federal de Alagoas — UFAL)
-- **W-VM Verification Decision (2027-01-02):** Retain the 30-trial/condition controlled post-fix stress reproduction in Section 4.5 (no additional 100-trial W-VM re-run required for submission).
+- **W-VM Post-Fix Verification (2027-01-02):** Completed 200-trial AWS Scenario C post-fix campaign (`100 C-r2M` + `100 C-r50k`, `m7i.2xlarge` Spot in `us-east-1b`, `NestedVirtualization=enabled`; 200/200 clean, 0 loss, `IC=1.0000`, `1.0` server conn; Fisher exact $p = 5.1\times 10^{-5}$ vs. pre-fix). Verified 6,416/6,416 SHA-256 hashes against `manifest/manifest.zip` in `s3://bot-gmtp-957069781364/workspace/wvm-c-100/20270102/`. Results incorporated into Section 4.5 alongside the 30-trial/condition burst-join stress reproduction.
 
 ## Pre-Upload Checklist (HotCRP)
 1. Verify compiled page count from CI / LaTeX Workshop PDF (must be $\le 6$ pages body + $\le 1$ page references).
